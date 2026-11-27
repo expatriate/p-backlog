@@ -8,7 +8,7 @@ import { baseCliEnv } from "../../cli/testing/cli-harness";
 import { projectFile, taskFile } from "../../core/store/testing/temp-dirs";
 import type { TestApp } from "../../server/testing/test-app";
 import { accessDenied, interceptApi, renderApp } from "../testing/render-app";
-import { closeSelected, recordBatches, select } from "../testing/task-list";
+import { openListFilters, closeSelected, recordBatches, select } from "../testing/task-list";
 import { hoverNone } from "../testing/setup";
 
 const FILES = {
@@ -149,7 +149,8 @@ describe("панель массовых действий", () => {
     await closeSelected(app, "не нужно");
     await waitFor(() => expect(screen.queryByText("Разобрать очередь")).toBeNull());
 
-    const autoChip = within(screen.getByRole("group", { name: "Тип" })).getByRole("button", { name: /закрыты агентом/ });
+    await openListFilters(app.user);
+    const autoChip = within(screen.getByRole("group", { name: /^Фильтры/u })).getByRole("button", { name: /закрыты агентом/ });
     expect(autoChip.textContent).toMatch(/\s1$/);
     await app.user.click(autoChip);
 

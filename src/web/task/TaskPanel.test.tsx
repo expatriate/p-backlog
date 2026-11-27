@@ -7,6 +7,7 @@ import { updateTask } from "../../core/store/testing/update-task";
 import { projectFile, taskFile } from "../../core/store/testing/temp-dirs";
 import { TEST_NOW } from "../../server/testing/test-app";
 import { freezeDate } from "../testing/freeze-date";
+import { openListFilters } from "../testing/task-list";
 import { applyPanelStyles } from "../testing/side-panel";
 import { SAVE_WAIT_BEFORE_ASKING_MS } from "../ui/use-leave-guard";
 import { interceptApi, renderApp, type RenderedApp, serverUnreachable } from "../testing/render-app";
@@ -1239,6 +1240,7 @@ describe("черновик описания при уходе с задачи", 
     const app = await renderApp(FILES, "/p/spa/t/SPA-1");
     const panel = await startDraft(app);
 
+    await openListFilters(app.user);
     await app.user.click(within(screen.getByRole("group", { name: "Статус" })).getByRole("button", { name: "сделана" }));
 
     expect(app.route()).toContain("status=");

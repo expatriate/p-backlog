@@ -2,6 +2,7 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { NBSP } from "../../core/i18n/plural";
 import { projectFile, taskFile } from "../../core/store/testing/temp-dirs";
+import { openListFilters } from "../testing/task-list";
 import { renderApp } from "../testing/render-app";
 
 const BOARD_FILES = {
@@ -39,6 +40,7 @@ describe("доска задач", () => {
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getByText(/^Пробел — взять задачу/, { selector: "p" })).toBeDefined();
 
+    await openListFilters(app.user);
     await app.user.click(within(screen.getByRole("group", { name: "Приоритет" })).getByRole("button", { name: "высокий" }));
 
     expect(app.route()).toContain("view=board");

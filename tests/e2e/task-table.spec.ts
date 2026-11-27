@@ -18,3 +18,16 @@ test("открытая по ссылке задача внизу длинной 
   await expect(table.getByRole("row").last()).toContainText("Строка 1");
   await expect(table.getByRole("link", { name: "Строка 1", exact: true })).toBeInViewport();
 });
+
+test("возврат из фильтра вероятности оставляет фокус видимым в низком окне", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 360 });
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Фильтры" }).click();
+  const probability = page.getByRole("button", { name: "Вероятность", exact: true });
+  await probability.click();
+  await page.getByRole("button", { name: "Назад к фильтрам" }).press("Enter");
+
+  await expect(probability).toBeFocused();
+  await expect(probability).toBeInViewport();
+});

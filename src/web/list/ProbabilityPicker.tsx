@@ -1,24 +1,14 @@
 import { useState, type SubmitEvent } from "react";
-import { formatProbabilityFilter, MAX_PROBABILITY, parseProbabilityFilter, type ProbabilityFilter } from "../../core/model/probability";
+import { parseProbabilityFilter, type ProbabilityFilter } from "../../core/model/probability";
 import { useMessages } from "../i18n";
 import { Button } from "../ui/Button";
 import { FieldError, useFieldError } from "../ui/FieldError";
-import { Popover, POPOVER_INITIAL_FOCUS, useClosePopover } from "../ui/Popover";
+import { useClosePopover } from "../ui/Popover";
 import styles from "./Toolbar.module.css";
 
 type PickerProps = { selected: ProbabilityFilter | undefined; onSelect: (filter: ProbabilityFilter | undefined) => void };
 
-export function ProbabilityPicker({ selected, onSelect }: PickerProps) {
-  const { list } = useMessages();
-  const trigger = selected === "none" ? list.probabilityUnestimated : selected ? list.probabilityRange(selected.min ?? 0, selected.max ?? MAX_PROBABILITY) : list.probability;
-  return (
-    <Popover trigger={trigger} width="content">
-      <ProbabilityForm key={selected === undefined ? "" : formatProbabilityFilter(selected)} selected={selected} onSelect={onSelect} />
-    </Popover>
-  );
-}
-
-function ProbabilityForm({ selected, onSelect }: PickerProps) {
+export function ProbabilityForm({ selected, onSelect }: PickerProps) {
   const { list } = useMessages();
   const close = useClosePopover();
   const range = selected === "none" ? undefined : selected;
@@ -48,7 +38,7 @@ function ProbabilityForm({ selected, onSelect }: PickerProps) {
       <div className={styles.probabilityBounds}>
         <label>
           {list.probabilityMin}
-          <input name="min" inputMode="numeric" defaultValue={range?.min} {...field.inputProps} {...POPOVER_INITIAL_FOCUS} />
+          <input name="min" inputMode="numeric" defaultValue={range?.min} {...field.inputProps} />
         </label>
         <label>
           {list.probabilityMax}

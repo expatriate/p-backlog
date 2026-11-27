@@ -207,7 +207,7 @@ function EmptyList({ hasTasks, hiddenOpen, filter, onFilterChange }: { hasTasks:
   return (
     <>
       <p>{list.noMatches}</p>
-      <Button onClick={() => onFilterChange(DEFAULT_FILTER)}>{list.resetFilters}</Button>
+      {filter.query && <Button onClick={() => onFilterChange(DEFAULT_FILTER)}>{isDefaultFilter({ ...filter, query: undefined }) ? list.clearSearch : list.resetSearchAndFilters}</Button>}
     </>
   );
 }

@@ -32,6 +32,7 @@ describe("тулбар фильтров", () => {
     const user = userEvent.setup();
     render(<ToolbarHarness initial={{ statuses: ["backlog", "in-progress"] }} />);
 
+    await user.click(screen.getByRole("button", { name: "Фильтры · 1" }));
     await user.click(statusChip("в работе"));
     await user.click(statusChip("в беклоге"));
 
@@ -40,44 +41,59 @@ describe("тулбар фильтров", () => {
     expect(statusChip("в работе").getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("после снятия исчезнувшего тега фокус остаётся в открытом списке тегов", async () => {
+    const user = userEvent.setup();
+    render(<ToolbarHarness initial={{ tags: ["missing"] }} tags={["ui"]} />);
+    await user.click(screen.getByRole("button", { name: "Теги · 1" }));
+
+    const missing = within(screen.getByRole("group", { name: "Список тегов" })).getByRole("button", { name: "#missing" });
+    missing.focus();
+    await user.keyboard("{Enter}");
+
+    expect(screen.queryByRole("button", { name: "#missing" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Найти тег" }));
+  });
+
   it("фильтр по эпику виден и снимается, даже когда в проекте нет эпиков", async () => {
     const user = userEvent.setup();
     render(<ToolbarHarness initial={{ statuses: ["backlog"], epic: "OF-1" }} />);
 
-    expect(screen.getByRole("button", { name: "Эпик: OF-1" })).toBeDefined();
+    expect(screen.getByRole("button", { name: /^Снять фильтр Эпик:/u }).textContent).toBe("Эпик: OF-1");
 
-    await user.click(screen.getByRole("button", { name: "Сбросить эпик" }));
+    await user.click(screen.getByRole("button", { name: /^Снять фильтр Эпик:/u }));
 
-    expect(screen.queryByRole("button", { name: /^Эпик:/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Снять фильтр Эпик:/u })).toBeNull();
   });
 
-  it("чужой эпик из адреса отмечен в меню отдельным пунктом, фокус открытого меню на нём", async () => {
+  it("чужой эпик из адреса отмечен в меню отдельным пунктом, фокус остаётся в меню", async () => {
     const user = userEvent.setup();
     const epicChoices: EpicChoices = { epics: [{ id: "SPA-1", title: "Эпик загрузки", tone: 1, taskCount: 2 }], withoutEpicCount: 0 };
     render(<ToolbarHarness initial={{ statuses: ["backlog"], epic: "OF-1" }} epicChoices={epicChoices} />);
 
+    await user.click(screen.getByRole("button", { name: "Фильтры · 2" }));
     await user.click(screen.getByRole("button", { name: "Эпик: OF-1" }));
 
     const foreign = within(screen.getByRole("group", { name: "Эпики" })).getByRole("button", { name: /OF-1/ });
     expect(foreign.getAttribute("aria-pressed")).toBe("true");
-    expect(document.activeElement).toBe(foreign);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Назад к фильтрам" }));
     expect(screen.getByRole("button", { name: /SPA-1/ }).getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("снятый чужой эпик не роняет фокус: он переходит на соседнюю кнопку «Теги», а без тегов — в поиск", async () => {
+  it("снятый эпик возвращает фокус на кнопку «Фильтры»", async () => {
     const user = userEvent.setup();
     const { unmount } = render(<ToolbarHarness initial={{ statuses: ["backlog"], epic: "OF-1" }} tags={["ui"]} />);
 
-    screen.getByRole("button", { name: "Сбросить эпик" }).focus();
+    screen.getByRole("button", { name: /^Снять фильтр Эпик:/u }).focus();
     await user.keyboard("{Enter}");
 
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Теги (1)" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Фильтры · 1" }));
     unmount();
 
     render(<ToolbarHarness initial={{ statuses: ["backlog"], epic: "OF-1" }} />);
+    await user.click(screen.getByRole("button", { name: "Фильтры · 2" }));
     await user.click(screen.getByRole("button", { name: "Эпик: OF-1" }));
     await user.click(screen.getByRole("button", { name: "Любой эпик" }));
 
-    expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Поиск задач" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Фильтры · 1" }));
   });
 });

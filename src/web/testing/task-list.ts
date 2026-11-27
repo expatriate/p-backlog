@@ -12,6 +12,10 @@ export const LIST_FILES = {
   "torg-io/TI-1.md": taskFile("TI-1", { title: "Каталог тормозит" }),
 };
 
+export async function openListFilters(user: RenderedApp["user"]) {
+  await user.click(screen.getByRole("button", { name: /^Фильтры(?: · \d+)?$/u }));
+}
+
 export async function rowTitles(): Promise<string[]> {
   const rows = await screen.findAllByRole("row");
   return rows.slice(1).map((row) => within(row).getAllByRole("link")[1]?.textContent ?? "");

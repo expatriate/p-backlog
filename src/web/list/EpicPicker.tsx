@@ -1,63 +1,16 @@
-import { useRef } from "react";
 import type { TaskFilter } from "../../core/model/query";
 import { useAllTasks } from "../app/all-tasks";
 import { useMessages } from "../i18n";
-import { CloseIcon } from "../ui/CloseIcon";
-import { IconButton } from "../ui/IconButton";
 import { MenuOption, MenuOptions } from "../ui/Menu";
-import { Popover, useClosePopover } from "../ui/Popover";
+import { useClosePopover } from "../ui/Popover";
 import type { EpicChoices } from "./epic-choices";
-import { EpicCount, EpicDot, EpicLabel } from "./EpicLabel";
-import type { ListMessages } from "./messages.ru";
+import { EpicCount, EpicLabel } from "./EpicLabel";
 import styles from "./EpicPicker.module.css";
 
 type EpicSelection = TaskFilter["epic"];
+type EpicOptionsProps = { choices: EpicChoices; selected: EpicSelection; onSelect: (epic: EpicSelection) => void };
 
-export type EpicPickerProps = { choices: EpicChoices; selected: EpicSelection; onSelect: (epic: EpicSelection) => void };
-
-export function EpicPicker({ choices, selected, onSelect }: EpicPickerProps) {
-  const { list } = useMessages();
-  const trigger = useRef<HTMLButtonElement>(null);
-  const chosen = choices.epics.find((epic) => epic.id === selected);
-
-  return (
-    <div className={styles.selection}>
-      <Popover
-        triggerRef={trigger}
-        triggerProps={{
-          className: styles.toggle,
-          "aria-label": chosen === undefined ? undefined : list.epicPrefix(chosen.title),
-          title: chosen === undefined ? undefined : list.epicTitle(chosen.id, chosen.title),
-        }}
-        trigger={
-          chosen === undefined ? (
-            list.epicPrefix(selectionLabel(list, selected))
-          ) : (
-            <>
-              <EpicDot tone={chosen.tone} />
-              <span className={styles.chosenTitle}>{chosen.title}</span>
-            </>
-          )
-        }
-      >
-        <EpicOptions choices={choices} selected={selected} onSelect={onSelect} />
-      </Popover>
-      {selected !== undefined && (
-        <IconButton
-          label={list.resetEpic}
-          onClick={() => {
-            onSelect(undefined);
-            trigger.current?.focus();
-          }}
-        >
-          <CloseIcon />
-        </IconButton>
-      )}
-    </div>
-  );
-}
-
-function EpicOptions({ choices, selected, onSelect }: EpicPickerProps) {
+export function EpicOptions({ choices, selected, onSelect }: EpicOptionsProps) {
   const { list } = useMessages();
   const { index } = useAllTasks();
   const closePopover = useClosePopover();
@@ -91,10 +44,4 @@ function EpicOptions({ choices, selected, onSelect }: EpicPickerProps) {
       )}
     </MenuOptions>
   );
-}
-
-function selectionLabel(list: ListMessages, selected: EpicSelection): string {
-  if (selected === undefined) return list.anyEpicLabel;
-  if (selected === null) return list.noEpicLabel;
-  return selected;
 }

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { projectFile, taskFile } from "../../core/store/testing/temp-dirs";
 import { freezeDate } from "../testing/freeze-date";
 import { renderApp } from "../testing/render-app";
-import { LIST_FILES, rowTitles } from "../testing/task-list";
+import { LIST_FILES, openListFilters, rowTitles } from "../testing/task-list";
 
 describe("список задач", () => {
   it("сохраняет вероятность и фильтрует нулевую оценку отдельно от отсутствующей", async () => {
@@ -20,13 +20,15 @@ describe("список задач", () => {
     await waitFor(async () => expect((await app.taskOnDisk("SPA-1")).probability).toBe(0));
 
     await act(() => app.router.navigate("/"));
-    await app.user.click(await screen.findByRole("button", { name: "Вероятность" }));
+    await openListFilters(app.user);
+    await app.user.click(screen.getByRole("button", { name: "Вероятность" }));
     await app.user.type(screen.getByRole("textbox", { name: "От, %" }), "0");
     await app.user.type(screen.getByRole("textbox", { name: "До, %" }), "0");
     await app.user.click(screen.getByRole("button", { name: "Применить" }));
     await waitFor(async () => expect(await rowTitles()).toEqual(["Таймауты загрузки"]));
     expect(app.route()).toBe("/?probability=0..0");
 
+    await openListFilters(app.user);
     await app.user.click(screen.getByRole("button", { name: /^Вероятность/ }));
     await app.user.click(screen.getByRole("button", { name: "Без оценки" }));
     await waitFor(async () => expect(await rowTitles()).toEqual(["Каталог тормозит"]));
@@ -97,6 +99,7 @@ describe("список задач", () => {
   it("чип статуса добавляет закрытые задачи, повторное нажатие убирает", async () => {
     const app = await renderApp(LIST_FILES);
     await screen.findAllByRole("row");
+    await openListFilters(app.user);
     const doneChip = within(screen.getByRole("group", { name: "Статус" })).getByRole("button", { name: "сделана" });
 
     await app.user.click(doneChip);
@@ -138,14 +141,14 @@ describe("список задач", () => {
     expect(document.title).toBe("spa — Беклог");
   });
 
-  it("если задачи скрыты фильтрами, пустой список предлагает их сбросить", async () => {
+  it("если задачи скрыты поиском, пустой список предлагает очистить запрос", async () => {
     const app = await renderApp(LIST_FILES);
     await screen.findAllByRole("row");
 
     await app.user.type(screen.getByRole("searchbox", { name: "Поиск задач" }), "нет такого");
 
     expect(await screen.findByText("Под фильтры ничего не подходит.")).toBeDefined();
-    await app.user.click(screen.getByRole("button", { name: "Сбросить фильтры" }));
+    await app.user.click(screen.getByRole("button", { name: "Очистить поиск" }));
     await waitFor(async () => expect(await rowTitles()).toHaveLength(3));
     expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Поиск задач" }).value).toBe("");
   });
@@ -175,15 +178,40 @@ describe("список задач", () => {
     const app = await renderApp(LIST_FILES);
     await screen.findAllByRole("row");
 
-    await app.user.click(screen.getByRole("button", { name: "Теги (1)" }));
+    await app.user.click(screen.getByRole("button", { name: "Теги" }));
     expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Найти тег" }));
-    const menu = screen.getByRole("group", { name: "Теги" });
+    const menu = screen.getByRole("group", { name: "Список тегов" });
     await app.user.click(within(menu).getByRole("button", { name: "#upload" }));
     await waitFor(async () => expect(await rowTitles()).toEqual(["Таймауты загрузки"]));
-    await app.user.click(screen.getByRole("button", { name: "Теги (1), выбрано 1" }));
+    await app.user.click(screen.getByRole("button", { name: "Теги · 1" }));
 
-    expect(within(menu).getByRole("button", { name: "#upload" }).getAttribute("aria-pressed")).toBe("true");
+    const applied = screen.getByRole("group", { name: "Активные фильтры" });
+    expect(within(applied).getByRole("button", { name: "Снять фильтр #upload" })).toBeDefined();
+    await app.user.click(screen.getByRole("button", { name: "Теги · 1" }));
+    expect(
+      within(screen.getByRole("group", { name: "Список тегов" }))
+        .getByRole("button", { name: "#upload" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
     expect(app.route()).toContain("tag=upload");
+  });
+
+  it("активные фильтры можно снять под поиском, а сброс сохраняет поисковый запрос", async () => {
+    const app = await renderApp(LIST_FILES, "/?q=таймаут&tag=upload&priority=high");
+    expect(await rowTitles()).toEqual(["Таймауты загрузки"]);
+
+    const applied = screen.getByRole("group", { name: "Активные фильтры" });
+    await app.user.click(within(applied).getByRole("button", { name: "Снять фильтр высокий" }));
+    expect([...new URLSearchParams(app.route().split("?")[1])]).toEqual([
+      ["q", "таймаут"],
+      ["tag", "upload"],
+    ]);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Фильтры" }));
+
+    await app.user.click(within(applied).getByRole("button", { name: "Сбросить фильтры" }));
+    const search = new URLSearchParams(app.route().split("?")[1]);
+    expect([...search]).toEqual([["q", "таймаут"]]);
+    expect(await rowTitles()).toEqual(["Таймауты загрузки"]);
   });
 
   it("клик по тегу в строке включает фильтр, повторный — снимает", async () => {
@@ -209,35 +237,35 @@ describe("список задач", () => {
     const app = await renderApp(LIST_FILES);
     await screen.findAllByRole("row");
 
-    await app.user.click(screen.getByRole("button", { name: "Теги (1)" }));
-    await app.user.click(within(screen.getByRole("group", { name: "Теги" })).getByRole("button", { name: "#upload" }));
+    await app.user.click(screen.getByRole("button", { name: "Теги" }));
+    await app.user.click(within(screen.getByRole("group", { name: "Список тегов" })).getByRole("button", { name: "#upload" }));
 
-    expect(screen.getByRole("group", { name: "Теги" })).toBeDefined();
+    expect(screen.getByRole("group", { name: "Список тегов" })).toBeDefined();
   });
 
   it("Esc в меню тегов закрывает меню и возвращает фокус на кнопку, карточка остаётся", async () => {
     const app = await renderApp(LIST_FILES, "/t/SPA-1");
     await screen.findByRole("complementary", { name: "Задача SPA-1" });
-    await app.user.click(screen.getByRole("button", { name: "Теги (1)" }));
+    await app.user.click(screen.getByRole("button", { name: "Теги" }));
 
     await app.user.keyboard("{Escape}");
 
-    expect(screen.queryByRole("group", { name: "Теги" })).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Теги (1)" }));
+    expect(screen.queryByRole("group", { name: "Список тегов" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Теги" }));
     expect(screen.getByRole("complementary", { name: "Задача SPA-1" })).toBeDefined();
   });
 
   it("Esc при открытом меню закрывает меню, даже если фокус ушёл из него", async () => {
     const app = await renderApp(LIST_FILES, "/t/SPA-1");
     await screen.findByRole("complementary", { name: "Задача SPA-1" });
-    await app.user.click(screen.getByRole("button", { name: "Теги (1)" }));
+    await app.user.click(screen.getByRole("button", { name: "Теги" }));
 
     act(() => {
       screen.getByRole("searchbox", { name: "Поиск задач" }).focus();
     });
     await app.user.keyboard("{Escape}");
 
-    expect(screen.queryByRole("group", { name: "Теги" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Список тегов" })).toBeNull();
     expect(screen.getByRole("complementary", { name: "Задача SPA-1" })).toBeDefined();
   });
 
@@ -259,16 +287,17 @@ describe("список задач", () => {
     );
     expect((await screen.findByRole("columnheader", { name: /Закрыта/ })).getAttribute("aria-sort")).toBe("descending");
 
+    await openListFilters(app.user);
     await app.user.click(within(screen.getByRole("group", { name: "Статус" })).getByRole("button", { name: "в беклоге" }));
 
     expect((await screen.findByRole("columnheader", { name: /Создана/ })).getAttribute("aria-sort")).toBe("descending");
   });
 
-  it("«Сбросить фильтры» переводит фокус на заголовок списка, а не теряет его", async () => {
+  it("«Очистить поиск» переводит фокус на заголовок списка, а не теряет его", async () => {
     const app = await renderApp(LIST_FILES);
     await screen.findAllByRole("row");
     await app.user.type(screen.getByRole("searchbox", { name: "Поиск задач" }), "нет такого");
-    const reset = await screen.findByRole("button", { name: "Сбросить фильтры" });
+    const reset = await screen.findByRole("button", { name: "Очистить поиск" });
 
     reset.focus();
     await app.user.keyboard("{Enter}");
@@ -311,7 +340,8 @@ describe("список задач", () => {
     await screen.findAllByRole("row");
 
     expect(screen.queryByRole("link", { name: /Закрыты агентом/ })).toBeNull();
-    const autoChip = within(screen.getByRole("group", { name: "Тип" })).getByRole("button", { name: /закрыты агентом/ });
+    await openListFilters(app.user);
+    const autoChip = within(screen.getByRole("group", { name: /^Фильтры/u })).getByRole("button", { name: /закрыты агентом/ });
     expect(autoChip.textContent).toContain("2");
     await app.user.click(autoChip);
 
@@ -330,7 +360,8 @@ describe("список задач", () => {
       "spa/SPA-5.md": taskFile("SPA-5", { title: "Исправлено агентом", status: "done", closed: "2026-09-12T10:00:00+03:00", resolution: "fixed", reason: "есть" }),
     });
     await screen.findAllByRole("row");
-    const autoChip = within(screen.getByRole("group", { name: "Тип" })).getByRole("button", { name: /закрыты агентом/ });
+    await openListFilters(app.user);
+    const autoChip = within(screen.getByRole("group", { name: /^Фильтры/u })).getByRole("button", { name: /закрыты агентом/ });
 
     await app.user.click(autoChip);
 
@@ -373,14 +404,15 @@ describe("список задач", () => {
     };
     const EPIC_AND_TAG_FILES = { ...EPIC_FILES, "spa/SPA-5.md": taskFile("SPA-5", { title: "С тегом", tags: "[upload]" }) };
 
-    it("кнопки «Эпик» и «Теги» стоят отдельной строкой, не в ряду чипов", async () => {
-      await renderApp(EPIC_AND_TAG_FILES);
+    it("настройки эпика доступны из общего меню фильтров", async () => {
+      const app = await renderApp(EPIC_AND_TAG_FILES);
       await screen.findAllByRole("row");
 
-      const pickers = screen.getByRole("group", { name: "Эпик и теги" });
-      expect(within(pickers).getByRole("button", { name: "Эпик: любой" })).toBeDefined();
-      expect(within(pickers).getByRole("button", { name: "Теги (1)" })).toBeDefined();
-      expect(pickers.contains(screen.getByRole("group", { name: "Статус" }))).toBe(false);
+      expect(screen.queryByRole("button", { name: /^Эпик:/ })).toBeNull();
+      expect(screen.getByRole("button", { name: "Теги" })).toBeDefined();
+      await openListFilters(app.user);
+      expect(screen.getByRole("button", { name: "Эпик: любой" })).toBeDefined();
+      expect(screen.getByRole("group", { name: "Статус" })).toBeDefined();
     });
 
     it("клик вне меню закрывает меню эпика и меню тегов", async () => {
@@ -388,19 +420,21 @@ describe("список задач", () => {
       await screen.findAllByRole("row");
       const heading = screen.getByRole("heading", { level: 1 });
 
+      await openListFilters(app.user);
       await app.user.click(screen.getByRole("button", { name: "Эпик: любой" }));
       await app.user.click(heading);
       expect(screen.queryByRole("group", { name: "Эпики" })).toBeNull();
 
-      await app.user.click(screen.getByRole("button", { name: "Теги (1)" }));
+      await app.user.click(screen.getByRole("button", { name: "Теги" }));
       await app.user.click(heading);
-      expect(screen.queryByRole("group", { name: "Теги" })).toBeNull();
+      expect(screen.queryByRole("group", { name: "Список тегов" })).toBeNull();
     });
 
     it("кнопка раскрывает эпики с цветом и числом задач, выбор фильтрует, «×» сбрасывает", async () => {
       const app = await renderApp(EPIC_FILES);
       await screen.findAllByRole("row");
 
+      await openListFilters(app.user);
       await app.user.click(screen.getByRole("button", { name: "Эпик: любой" }));
       const options = screen.getByRole("group", { name: "Эпики" });
       expect(within(options).getByRole("button", { name: /Без эпика/ }).textContent).toContain("2");
@@ -414,61 +448,66 @@ describe("список задач", () => {
       await waitFor(async () => expect(await rowTitles()).toEqual(["Таймауты", "Ретраи"]));
       expect(app.route()).toBe("/?epic=SPA-1");
       expect(screen.queryByRole("group", { name: "Эпики" })).toBeNull();
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Эпик: Эпик загрузки" }));
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Фильтры · 1" }));
 
-      await app.user.click(screen.getByRole("button", { name: "Сбросить эпик" }));
+      await app.user.click(screen.getByRole("button", { name: /^Снять фильтр Эпик:/u }));
 
       await waitFor(async () => expect(await rowTitles()).toHaveLength(4));
       expect(app.route()).toBe("/");
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Эпик: любой" }));
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Фильтры" }));
     });
 
     it("«Без эпика» оставляет то, что не входит в эпики", async () => {
       const app = await renderApp(EPIC_FILES);
       await screen.findAllByRole("row");
 
+      await openListFilters(app.user);
       await app.user.click(screen.getByRole("button", { name: "Эпик: любой" }));
       await app.user.click(within(screen.getByRole("group", { name: "Эпики" })).getByRole("button", { name: /Без эпика/ }));
 
       await waitFor(async () => expect(await rowTitles()).toEqual(["Эпик загрузки", "Сам по себе"]));
       expect(app.route()).toBe("/?epic=none");
-      expect(screen.getByRole("button", { name: "Эпик: без эпика" })).toBeDefined();
+      expect(within(screen.getByRole("group", { name: "Активные фильтры" })).getByRole("button", { name: /^Снять фильтр Эпик:/u }).textContent).toContain("без эпика");
     });
 
     it("Esc закрывает меню эпиков, но не карточку задачи", async () => {
       const app = await renderApp(EPIC_FILES, "/t/SPA-2");
       await screen.findByRole("complementary", { name: "Задача SPA-2" });
+      await openListFilters(app.user);
       await app.user.click(screen.getByRole("button", { name: "Эпик: любой" }));
 
       await app.user.keyboard("{Escape}");
 
       expect(screen.queryByRole("group", { name: "Эпики" })).toBeNull();
       expect(screen.getByRole("complementary", { name: "Задача SPA-2" })).toBeDefined();
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Эпик: любой" }));
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Фильтры" }));
     });
 
     it("повторное нажатие на кнопку закрывает меню, выбранный пункт отмечен", async () => {
       const app = await renderApp(EPIC_FILES);
       await screen.findAllByRole("row");
 
+      await openListFilters(app.user);
       await app.user.click(screen.getByRole("button", { name: "Эпик: любой" }));
       expect(screen.getByRole("button", { name: "Любой эпик" }).getAttribute("aria-pressed")).toBe("true");
 
       await app.user.click(screen.getByRole("button", { name: /SPA-1/ }));
+      await openListFilters(app.user);
       await app.user.click(screen.getByRole("button", { name: "Эпик: Эпик загрузки" }));
 
       expect(screen.getByRole("button", { name: /SPA-1/ }).getAttribute("aria-pressed")).toBe("true");
       expect(screen.getByRole("button", { name: "Любой эпик" }).getAttribute("aria-pressed")).toBe("false");
 
-      await app.user.click(screen.getByRole("button", { name: "Эпик: Эпик загрузки" }));
+      await app.user.click(screen.getByRole("button", { name: "Фильтры · 1" }));
 
       expect(screen.queryByRole("group", { name: "Эпики" })).toBeNull();
     });
 
     it("без эпиков кнопки нет", async () => {
-      await renderApp(LIST_FILES);
+      const app = await renderApp(LIST_FILES);
       await screen.findAllByRole("row");
 
+      await openListFilters(app.user);
       expect(screen.queryByRole("button", { name: /^Эпик:/ })).toBeNull();
     });
   });

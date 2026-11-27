@@ -2,7 +2,7 @@ import type { EpicTone } from "../ui/epic-tone";
 import { TaskId } from "../ui/TaskId";
 import styles from "./EpicLabel.module.css";
 
-export function EpicDot({ tone }: { tone: EpicTone | undefined }) {
+function EpicDot({ tone }: { tone: EpicTone | undefined }) {
   return <span className={styles.dot} data-epic-tone={tone} aria-hidden="true" />;
 }
 

@@ -1,33 +1,28 @@
 .toolbar {
-  --search-min-width: 220px;
-
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+  display: grid;
+  gap: var(--space-2);
   padding: var(--space-3) var(--space-5);
   border-bottom: 1px solid var(--line);
 }
 
-.line {
+.controls {
   display: flex;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
+  gap: var(--space-2);
   flex-wrap: wrap;
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-2);
 }
 
 .search {
-  flex: 1;
-  min-width: var(--search-min-width);
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 100%;
 }
 
-.group {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  flex-wrap: wrap;
-}
-
-.tagPicker {
+.line {
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -35,21 +30,79 @@
   min-width: 0;
 }
 
+.filterTrigger {
+  white-space: nowrap;
+}
+
+.appliedFilter,
+.resetFilters {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.appliedFilter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  min-width: 0;
+  background: var(--surface-selected);
+  color: var(--ink);
+  text-align: start;
+}
+
+.appliedFilter span,
+.epicTrigger,
+.tagName {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.appliedFilter svg {
+  flex: none;
+}
+
+.resetFilters {
+  border-color: transparent;
+  background: transparent;
+}
+
+.filterOptions {
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-1);
+}
+
+.filterGroups {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.filterGroup {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.filterLabel,
+.noTags {
+  color: var(--ink-subtle);
+  font-size: var(--text-sm);
+}
+
+.backToFilters {
+  justify-self: start;
+}
+
 .tagSearch {
   flex: none;
+  min-width: 0;
+  width: 100%;
   margin-bottom: var(--space-2);
 }
 
-.tagOptions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.tagOptions :focus-visible {
-  outline-offset: -2px;
+.noTags {
+  margin: var(--space-1) var(--space-2);
 }
 
 .count {
