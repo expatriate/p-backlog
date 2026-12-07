@@ -38,7 +38,7 @@ describe("кэш отчётов статистики и смена снимка 
         memory: createMemorySampler(),
         warn: async () => undefined,
       },
-      graphHealth: (snapshot, project) => projectGraphHealth(project, snapshot.tasks, root),
+      graphHealth: (snapshot, project) => projectGraphHealth(project, snapshot.tasks, root, root),
       journalSources: createJournalSources(root),
       backlog: async () => {
         const read = current;

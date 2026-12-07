@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeGraphDb } from "../code-review-graph/testing/make-graph-db";
 import { makeTask } from "../model/testing/make-task";
-import { makeTempDir, writeFiles } from "../store/testing/temp-dirs";
-import { graphHealth } from "./graph-health";
+import { JOURNAL_FILE } from "../store/journal";
+import { loadBacklog } from "../store/load";
+import { gitCommitAll, gitHead, gitRun, makeTempDir, projectFile, writeFiles } from "../store/testing/temp-dirs";
+import { graphHealth, projectGraphHealth } from "./graph-health";
 
 const CODE = ["export function one() {", "  return 1;", "}", ""].join("\n");
 const SYMBOLS = [{ name: "one", kind: "Function", from: 1, to: 3 }];
@@ -23,6 +26,40 @@ async function repoWithGraph(editedAfterBuild: readonly string[]): Promise<strin
 }
 
 describe("graphHealth", () => {
+  it.each([false, true])("считает символы второго репозитория и сохраняет их при недоступном первом графе (%s)", async (unreadable) => {
+    const root = await makeTempDir();
+    const first = await makeTempDir();
+    const second = await repoWithGraph([]);
+    await writeFiles(first, { "src/other.ts": CODE });
+    await writeFiles(root, { "spa/project.md": projectFile("SPA", [first, second]) });
+    if (unreadable) await makeGraphDb(first, [], { schemaVersion: 99 });
+    else await makeGraphDb(first, [{ path: "src/other.ts", hash: sha(CODE), symbols: SYMBOLS }]);
+    const {
+      projects: [project],
+    } = await loadBacklog(root);
+    if (project === undefined) throw new Error("Missing test project");
+    const pinned = [...tasks, makeTask({ id: "SPA-4", source: "src/other.ts:2" })];
+
+    expect(await projectGraphHealth(project, pinned, root, root)).toEqual({ state: "fresh", pinned: 4, resolved: unreadable ? 3 : 4 });
+  });
+
+  it("без второго checkout считает подтверждённый символ и оставляет неоднозначный источник без символа", async () => {
+    const root = await makeTempDir();
+    const repo = await repoWithGraph([]);
+    gitRun(repo, ["init", "-q", "-b", "master"], "2026-09-10T10:00:00Z");
+    gitCommitAll(repo, "Исходники", "2026-09-10T10:00:00Z");
+    const [confirmed] = tasks;
+    if (confirmed === undefined) throw new Error("Missing test task");
+    const created = { kind: "created", task: confirmed.id, at: confirmed.created, type: "task", priority: "medium", tags: [], via: "cli", origin: { commit: gitHead(repo), repo } };
+    await writeFiles(root, { "spa/project.md": projectFile("SPA", [repo, join(root, "offline")]), ["spa/" + JOURNAL_FILE]: JSON.stringify(created) + "\n" });
+    const {
+      projects: [project],
+    } = await loadBacklog(root);
+    if (project === undefined) throw new Error("Missing test project");
+
+    expect(await projectGraphHealth(project, tasks, root, root)).toEqual({ state: "fresh", pinned: 3, resolved: 1 });
+  });
+
   it("граф, от которого ушла большая часть файлов с задачами, — устаревший, и символов он почти не находит", async () => {
     const repo = await repoWithGraph(["src/a.ts", "src/b.ts"]);
 

@@ -51,7 +51,8 @@ async function verifyOne(id: string, { loaded, source, write, io }: Verification
   const anchored = target ?? task.source;
   const anchor = anchored === undefined ? undefined : anchorChange(await sourceAnchor(recordIn, anchored, repoContext(io).onUnreadable));
   const headCommit = recordIn === undefined ? undefined : await readHeadCommit(recordIn);
-  const written = await write(task, { verified: formatLocalIso(io.now()), source: target, anchor }, { headCommit });
+  const headRepo = project !== undefined && project.repos.length > 1 ? choice?.recordRepo : undefined;
+  const written = await write(task, { verified: formatLocalIso(io.now()), source: target, anchor }, { headCommit, headRepo });
   if (!written.ok) return written.exitCode;
   io.print(target === undefined ? io.cli.verified(id) : io.cli.verifiedWithSource(id, target));
   return EXIT.ok;

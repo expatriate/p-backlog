@@ -46,7 +46,7 @@ export function createApi({ root, readLanguage, changes, now, home, statsService
   const revisions = createRevisions();
   const journalSources = createJournalSources(root);
   const snapshots = createSnapshotCache({ root, revisions, journalSources, warn: statsServices.warn });
-  const graphHealth = rememberedGraphHealth(home, now);
+  const graphHealth = rememberedGraphHealth(root, home, now);
   const stats = createStatsApi({ root, readLanguage, now, home, services: statsServices, backlog: snapshots.read, graphHealth, journalSources });
   snapshots.onProjects((projects) => {
     journalSources.retain(projects.map((project) => project.id));
@@ -70,12 +70,12 @@ export function createApi({ root, readLanguage, changes, now, home, statsService
   return api;
 }
 
-function rememberedGraphHealth(home: string, now: () => Date): GraphHealthOf {
+function rememberedGraphHealth(root: string, home: string, now: () => Date): GraphHealthOf {
   const graphHealths = createTtlCache({ ttlMs: GRAPH_STATE_TTL_MS, now: () => now().getTime() });
   return ({ tasks }, project) => {
     const projectTasks = tasks.filter((task) => task.projectId === project.id);
     const state = JSON.stringify([project.repos, projectTasks.map((task) => task.version)]);
-    return graphHealths.get({ slot: project.id, state }, () => projectGraphHealth(project, projectTasks, home));
+    return graphHealths.get({ slot: project.id, state }, () => projectGraphHealth(project, projectTasks, home, root));
   };
 }
 

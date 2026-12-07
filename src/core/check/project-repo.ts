@@ -9,7 +9,7 @@ import { anchorOf } from "./anchor";
 import { sourcePath } from "../model/source";
 import { anchorHolds, committedIn, presenceOffDisk, type AnchoredTask, type PresenceOffDisk } from "./candidates";
 import { currentSourceIn } from "./current-source";
-import { latestRecordedCommit, type MarkCommits } from "./reviewed-task";
+import { latestRecordedCommit, recordedSourceRepo, type MarkCommits } from "./reviewed-task";
 import { branchHistoryOf, locateRepo, pathsEverCommitted, type EverCommitted } from "./repo-facts";
 
 export type SourcePresence = { kind: PresenceOffDisk } | { kind: "unsafe-repo"; trustCommand: string };
@@ -40,15 +40,15 @@ export async function relocatedSource(repo: string | undefined, task: Task): Pro
   return current === null || current === task.source ? undefined : current;
 }
 
-export type ProjectCheckout = { path: string; linkedWorktree: boolean; holdsCwd: boolean };
+export type ProjectCheckout = { path: string; key: string; linkedWorktree: boolean; holdsCwd: boolean };
 
-export type RepoChoice = { path: string; recordIn: string | undefined };
+export type RepoChoice = { path: string; recordIn: string | undefined; recordRepo: string | undefined };
 
-type CheckoutTasks = { checkout: ProjectCheckout; tasks: Task[]; unsettled: ReadonlySet<string> };
+type CheckoutTasks = { checkout: ProjectCheckout; tasks: Task[]; unsettled: ReadonlySet<string>; knownOwners: ReadonlySet<string> };
 
-type SourceChoice = { checkout: ProjectCheckout; settled: boolean };
+type SourceChoice = { checkout: ProjectCheckout; settled: boolean; uncertainOwner?: boolean };
 
-type OwnedSource = AnchoredTask & { ownerCommit?: string | undefined };
+type OwnedSource = AnchoredTask & { ownerCommit?: string | undefined; ownerRepo?: string | undefined };
 
 type PathTrace = "committed" | "unknown" | "none";
 
@@ -60,20 +60,20 @@ type SourceEvidence = { onDisk: readonly ProjectCheckout[]; owner: ProjectChecko
 
 export async function projectCheckouts(project: Project, { workingRoots, ...context }: RepoLookup): Promise<ProjectCheckout[]> {
   const repos = await existingRepos(project, context);
-  const cwdRepo = workingRoots === null ? undefined : repos.find((repo) => realpathOrNull(repo) === workingRoots.main);
-  const others = repos.filter((repo) => repo !== cwdRepo).map((path) => ({ path, linkedWorktree: false, holdsCwd: false }));
+  const cwdRepo = workingRoots === null ? undefined : repos.find(({ path }) => realpathOrNull(path) === workingRoots.main);
+  const others = repos.filter((repo) => repo !== cwdRepo).map((repo) => ({ ...repo, linkedWorktree: false, holdsCwd: false }));
   if (cwdRepo === undefined || workingRoots === null) return others;
-  return [{ path: workingRoots.worktree, linkedWorktree: workingRoots.worktree !== workingRoots.main, holdsCwd: true }, ...others];
+  return [{ key: cwdRepo.key, path: workingRoots.worktree, linkedWorktree: workingRoots.worktree !== workingRoots.main, holdsCwd: true }, ...others];
 }
 
-export async function explicitSourceRepo(project: Project, lookup: RepoLookup, source: string): Promise<RepoChoice | undefined> {
-  const [choice] = await sourceChoices(await projectCheckouts(project, lookup), [{ source }]);
-  return choice === undefined ? undefined : repoChoice(choice.checkout, choice.settled || choice.checkout.holdsCwd);
+export async function explicitSourceRepo(project: Project, lookup: RepoLookup, source: string, knownCheckouts?: readonly ProjectCheckout[]): Promise<RepoChoice | undefined> {
+  const [choice] = await sourceChoices(knownCheckouts ?? (await projectCheckouts(project, lookup)), [{ source }]);
+  return choice === undefined ? undefined : repoChoice(choice, true);
 }
 
 export async function taskRepo(project: Project, lookup: RepoLookup, task: Task, marks: MarkCommits): Promise<RepoChoice | undefined> {
   const [choice] = await sourceChoices(await projectCheckouts(project, lookup), [ownedSource(task, marks)]);
-  return choice === undefined ? undefined : repoChoice(choice.checkout, choice.settled);
+  return choice === undefined ? undefined : repoChoice(choice);
 }
 
 export async function tasksByCheckout(checkouts: readonly ProjectCheckout[], tasks: readonly Task[], marks: MarkCommits): Promise<CheckoutTasks[]> {
@@ -85,22 +85,40 @@ export async function tasksByCheckout(checkouts: readonly ProjectCheckout[], tas
   return checkouts.flatMap((checkout) => {
     const own = chosen.filter(({ choice }) => choice?.checkout === checkout);
     const unsettled = new Set(own.filter(({ choice }) => choice?.settled === false).map(({ task }) => task.id));
-    return own.length === 0 ? [] : [{ checkout, tasks: own.map(({ task }) => task), unsettled }];
+    const knownOwners = new Set(own.filter(({ choice }) => choice?.settled === true && choice.uncertainOwner !== true).map(({ task }) => task.id));
+    return own.length === 0 ? [] : [{ checkout, tasks: own.map(({ task }) => task), unsettled, knownOwners }];
   });
 }
 
-function repoChoice({ path }: ProjectCheckout, recordable: boolean): RepoChoice {
-  return { path, recordIn: recordable ? path : undefined };
+export function settledSourceRepos(assigned: readonly CheckoutTasks[]): Map<string, string> {
+  return new Map(assigned.flatMap(({ checkout, knownOwners }) => [...knownOwners].map((id) => [id, checkout.path])));
+}
+
+export function recordedSourceRepos(checkouts: readonly ProjectCheckout[], tasks: readonly Task[], marks: MarkCommits): Map<string, string> {
+  const paths = new Map(checkouts.map(({ key, path }) => [key, path]));
+  return new Map(
+    tasks.flatMap((task): [string, string][] => {
+      const key = recordedSourceRepo(task, marks);
+      const path = key === undefined ? undefined : paths.get(key);
+      return path === undefined ? [] : [[task.id, path]];
+    }),
+  );
+}
+
+function repoChoice({ checkout: { path, key, holdsCwd }, settled, uncertainOwner }: SourceChoice, useCwd = false): RepoChoice {
+  const chosenFromCwd = useCwd && holdsCwd;
+  const recordable = settled || chosenFromCwd;
+  return { path, recordIn: recordable ? path : undefined, recordRepo: recordable && (chosenFromCwd || uncertainOwner !== true) ? key : undefined };
 }
 
 function ownedSource(task: Task, marks: MarkCommits): OwnedSource {
-  return { source: task.source, anchor: task.anchor, ownerCommit: latestRecordedCommit(task, marks) };
+  return { source: task.source, anchor: task.anchor, ownerCommit: latestRecordedCommit(task, marks), ownerRepo: recordedSourceRepo(task, marks) };
 }
 
 async function sourceChoices(checkouts: readonly ProjectCheckout[], tasks: readonly OwnedSource[]): Promise<(SourceChoice | undefined)[]> {
   const [first] = checkouts;
   if (first === undefined) return tasks.map(() => undefined);
-  if (checkouts.length === 1) return tasks.map(() => ({ checkout: first, settled: true }));
+  if (checkouts.length === 1) return tasks.map(({ ownerRepo }) => (ownerRepo === undefined || ownerRepo === first.key ? { checkout: first, settled: true } : undefined));
   const [onDisk, ownerOf] = await Promise.all([Promise.all(tasks.map((task) => checkoutsWithSource(checkouts, task.source))), ownerCheckouts(checkouts, tasks)]);
   const ownerHistories = await askHistories(
     checkouts,
@@ -120,18 +138,27 @@ async function sourceChoices(checkouts: readonly ProjectCheckout[], tasks: reado
   );
 }
 
-async function sourceChoice(checkouts: readonly ProjectCheckout[], first: ProjectCheckout, task: OwnedSource, evidence: SourceEvidence): Promise<SourceChoice> {
+async function sourceChoice(checkouts: readonly ProjectCheckout[], first: ProjectCheckout, task: OwnedSource, evidence: SourceEvidence): Promise<SourceChoice | undefined> {
   if (task.source === undefined) return { checkout: first, settled: true };
   const path = sourcePath(task.source);
   const { onDisk, owner, traceIn } = evidence;
   if (owner !== undefined && onDisk.includes(owner)) return { checkout: owner, settled: true };
+  if (task.ownerRepo !== undefined) {
+    return owner === undefined ? undefined : { checkout: owner, settled: traceIn(owner) === "committed" };
+  }
   if (owner !== undefined && traceIn(owner) !== "none") return ownerWithoutFile(owner, path, task, evidence);
   const [preferred] = onDisk;
-  if (preferred !== undefined) return anchoredChoice(preferred, onDisk, path, task);
+  if (preferred !== undefined) {
+    if (onDisk.length === 1) {
+      const anotherRepoMayOwnSource = checkouts.some((checkout) => checkout !== preferred && traceIn(checkout) !== "none");
+      if (anotherRepoMayOwnSource || task.anchor === undefined) return { checkout: preferred, settled: true, uncertainOwner: anotherRepoMayOwnSource };
+    }
+    return anchoredChoice(preferred, onDisk, path, task);
+  }
   const committed = checkouts.filter((checkout) => traceIn(checkout) === "committed");
   if (committed[0] !== undefined) return { checkout: committed[0], settled: committed.length === 1 };
   const unknown = checkouts.filter((checkout) => traceIn(checkout) === "unknown");
-  return { checkout: unknown[0] ?? first, settled: unknown.length === 0 };
+  return { checkout: unknown[0] ?? first, settled: unknown.length === 0, uncertainOwner: true };
 }
 
 async function ownerWithoutFile(owner: ProjectCheckout, path: string, task: AnchoredTask, { onDisk, traceIn }: SourceEvidence): Promise<SourceChoice> {
@@ -141,9 +168,8 @@ async function ownerWithoutFile(owner: ProjectCheckout, path: string, task: Anch
 }
 
 async function anchoredChoice(preferred: ProjectCheckout, onDisk: readonly ProjectCheckout[], path: string, task: AnchoredTask): Promise<SourceChoice> {
-  if (onDisk.length === 1) return { checkout: preferred, settled: true };
   const anchored = await anchoredIn(onDisk, path, task);
-  return { checkout: anchored[0] ?? preferred, settled: anchored.length === 1 };
+  return { checkout: anchored[0] ?? preferred, settled: onDisk.length === 1 || anchored.length === 1, uncertainOwner: anchored.length !== 1 };
 }
 
 async function anchoredIn(onDisk: readonly ProjectCheckout[], path: string, task: AnchoredTask): Promise<ProjectCheckout[]> {
@@ -160,9 +186,10 @@ async function checkoutsWithSource(checkouts: readonly ProjectCheckout[], source
 }
 
 async function ownerCheckouts(checkouts: readonly ProjectCheckout[], tasks: readonly OwnedSource[]): Promise<(task: OwnedSource) => ProjectCheckout | undefined> {
-  const commits = [...new Set(tasks.flatMap((task) => (task.source === undefined || task.ownerCommit === undefined ? [] : [task.ownerCommit])))];
+  const commits = [...new Set(tasks.flatMap((task) => (task.source === undefined || task.ownerRepo !== undefined || task.ownerCommit === undefined ? [] : [task.ownerCommit])))];
   const found = commits.length === 0 ? [] : await Promise.all(checkouts.map((checkout) => resolveCommits(runGit, checkout.path, commits)));
-  return ({ ownerCommit }) => {
+  return ({ ownerRepo, ownerCommit }) => {
+    if (ownerRepo !== undefined) return checkouts.find(({ key }) => key === ownerRepo);
     if (ownerCommit === undefined) return undefined;
     const holders = checkouts.filter((_, index) => found[index]?.has(ownerCommit) === true);
     return holders.length === 1 ? holders[0] : undefined;
@@ -180,10 +207,10 @@ function otherQuestions(
   owner: ProjectCheckout | undefined,
   ownerHistories: Histories,
 ): [ProjectCheckout, string][] {
-  if (task.source === undefined || onDisk.length > 0) return [];
+  if (task.source === undefined || onDisk.length > 1 || (owner !== undefined && onDisk.includes(owner))) return [];
   const path = sourcePath(task.source);
   if (owner !== undefined && traceOf(ownerHistories, owner, path) !== "none") return [];
-  return checkouts.filter((checkout) => checkout !== owner).map((checkout) => [checkout, path]);
+  return checkouts.filter((checkout) => checkout !== owner && !onDisk.includes(checkout)).map((checkout) => [checkout, path]);
 }
 
 async function askHistories(checkouts: readonly ProjectCheckout[], asked: readonly [ProjectCheckout, string][]): Promise<Map<ProjectCheckout, KnownHistory>> {
@@ -226,9 +253,9 @@ function traceOf(histories: Histories, checkout: ProjectCheckout, path: string):
 
 function unreadableIsLeftToReview(): void {}
 
-async function existingRepos(project: Project, { home, onUnreadable }: RepoContext): Promise<string[]> {
-  const repos = project.repos.map((path) => expandHome(path, home));
-  const exists = await Promise.all(repos.map((repo) => attemptReportingFailure(repo, fileExists, onUnreadable)));
+async function existingRepos(project: Project, { home, onUnreadable }: RepoContext): Promise<{ path: string; key: string }[]> {
+  const repos = project.repos.map((key) => ({ path: expandHome(key, home), key }));
+  const exists = await Promise.all(repos.map(({ path }) => attemptReportingFailure(path, fileExists, onUnreadable)));
   return repos.filter((_, index) => exists[index] === true);
 }
 

@@ -30,6 +30,7 @@ export type UpdateTaskRequest = WriteOrigin & {
   expectedVersion: string;
   closure?: Closure | undefined;
   headCommit?: string | undefined;
+  headRepo?: string | undefined;
 };
 
 type AppliedSeparately = "status" | "epic" | "category" | "probability" | "anchor";
@@ -71,7 +72,10 @@ export async function reopenEpicOfOpenedTask(index: BacklogIndex, { before, afte
   }
 }
 
-async function writeChanges(index: BacklogIndex, { id, changes, expectedVersion, now, closure, headCommit, via, onError, journal = appendingJournal(onError) }: UpdateTaskRequest): Promise<UpdateTaskResult> {
+async function writeChanges(
+  index: BacklogIndex,
+  { id, changes, expectedVersion, now, closure, headCommit, headRepo, via, onError, journal = appendingJournal(onError) }: UpdateTaskRequest,
+): Promise<UpdateTaskResult> {
   const current = index.byId.get(id);
   if (!current) return { ok: false, reason: "not-found" };
   if (expectedVersion !== current.version) return { ok: false, reason: "conflict", current };
@@ -94,7 +98,7 @@ async function writeChanges(index: BacklogIndex, { id, changes, expectedVersion,
     },
     { onErrorAfterPublish: onError },
   );
-  if (result.ok) await journal(dirname(current.path), changeEvents(current, task, now, via, headCommit));
+  if (result.ok) await journal(dirname(current.path), changeEvents(current, task, now, via, headCommit, headRepo));
   return result;
 }
 

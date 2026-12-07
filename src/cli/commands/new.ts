@@ -1,6 +1,7 @@
-import { findSimilarTask } from "../../core/check/duplicates";
-import { warnPathErrors } from "../../core/errors";
-import { explicitSourceRepo, sourceAnchor, type SourceAnchor } from "../../core/check/project-repo";
+import { findSimilarTask, isSimilarTaskCandidate } from "../../core/check/duplicates";
+import { errorText, warnPathErrors } from "../../core/errors";
+import { explicitSourceRepo, projectCheckouts, recordedSourceRepos, settledSourceRepos, sourceAnchor, tasksByCheckout, type SourceAnchor } from "../../core/check/project-repo";
+import { readMarkCommits } from "../../core/check/project-review";
 import { FOUND_HOW, type FoundHow, type TaskOrigin } from "../../core/journal/events";
 import { PRIORITIES, TASK_CATEGORIES, TASK_TYPES, type Project, type Task } from "../../core/model/types";
 import { createTask } from "../../core/store/create";
@@ -15,8 +16,6 @@ import { formatJson } from "../format";
 import { indexWithWritten } from "../../core/store/write-result";
 
 const DEFAULT_FOUND: FoundHow = "manual";
-
-type CreationSource = { anchor: SourceAnchor; recordIn: string | undefined };
 
 type CreationFacts = { anchor: SourceAnchor | undefined; origin: TaskOrigin | undefined };
 
@@ -59,7 +58,7 @@ async function runNew(args: string[], io: CliIo): Promise<ExitCode> {
   if (!project) return EXIT.notFound;
 
   const projectTasks = loaded.tasks.filter((task) => task.projectId === project.id);
-  if (!values.force && warnedOfSimilarTask({ title: values.title, source: values.source }, projectTasks, io)) return EXIT.refused;
+  if (!values.force && (await warnedOfSimilarTask({ title: values.title, source: values.source }, project, projectTasks, io))) return EXIT.refused;
 
   const mayRecordOrigin = values.project === undefined || cwdBelongsTo(project, loaded, io);
   const [{ anchor, origin }, body] = await allAfterSettling([creationFacts(project, values.source, mayRecordOrigin, io), io.readStdin()]);
@@ -96,25 +95,40 @@ async function runNew(args: string[], io: CliIo): Promise<ExitCode> {
   return EXIT.ok;
 }
 
-function warnedOfSimilarTask(draft: { title: string; source?: string | undefined }, projectTasks: readonly Task[], io: CliIo): boolean {
-  const similar = findSimilarTask(draft, projectTasks);
+async function warnedOfSimilarTask(draft: { title: string; source?: string | undefined }, project: Project, projectTasks: readonly Task[], io: CliIo): Promise<boolean> {
+  const repos = project.repos.length > 1 && draft.source !== undefined ? await duplicateRepos(project, projectTasks.filter(isSimilarTaskCandidate), draft.source, io) : undefined;
+  const similar = findSimilarTask(draft, projectTasks, repos);
   if (similar === null) return false;
   const why = similar.match === "source" ? io.cli.sameSource : io.cli.similarTitle;
   io.warn(io.cli.similarTaskWarning(similar.task.id, similar.task.title, why));
   return true;
 }
 
-async function creationFacts(project: Project, source: string | undefined, mayRecordOrigin: boolean, io: CliIo): Promise<CreationFacts> {
-  const atSource = source === undefined ? undefined : await sourceAtCreation(project, source, io);
-  const originDir = atSource === undefined ? io.cwd : atSource.recordIn;
-  return { anchor: atSource?.anchor, origin: mayRecordOrigin && originDir !== undefined ? await readOrigin(originDir) : undefined };
+async function duplicateRepos(project: Project, tasks: readonly Task[], source: string, io: CliIo) {
+  const lookup = repoLookup(io);
+  const checkouts = await projectCheckouts(project, lookup);
+  const [draft, marks] = await Promise.all([
+    explicitSourceRepo(project, lookup, source, checkouts),
+    readMarkCommits(io.backlogRoot, project.id, (error) => io.warn(io.core.markCommitsReadFailed(project.id, errorText(error)))),
+  ]);
+  if (checkouts.length < project.repos.length) {
+    const current = checkouts.find(({ holdsCwd, path }) => holdsCwd && path === draft?.recordIn);
+    return { draft: current?.path, tasks: recordedSourceRepos(checkouts, tasks, marks) };
+  }
+  const assigned = await tasksByCheckout(checkouts, tasks, marks);
+  return { draft: draft?.recordRepo === undefined ? undefined : draft.recordIn, tasks: settledSourceRepos(assigned) };
 }
 
-async function sourceAtCreation(project: Project, source: string, io: CliIo): Promise<CreationSource> {
+async function creationFacts(project: Project, source: string | undefined, mayRecordOrigin: boolean, io: CliIo): Promise<CreationFacts> {
+  if (source === undefined) return { anchor: undefined, origin: mayRecordOrigin ? await readOrigin(io.cwd) : undefined };
   const lookup = repoLookup(io);
   const choice = await explicitSourceRepo(project, lookup, source);
   if (choice !== undefined) await sourcePresenceOrWarn(io, choice.path, source);
-  return { anchor: await sourceAnchor(choice?.recordIn, source, lookup.onUnreadable), recordIn: choice?.recordIn };
+  const recordIn = choice?.recordIn;
+  const anchor = await sourceAnchor(recordIn, source, lookup.onUnreadable);
+  const origin = mayRecordOrigin && recordIn !== undefined ? await readOrigin(recordIn) : undefined;
+  const repo = project.repos.length > 1 ? choice?.recordRepo : undefined;
+  return { anchor, origin: origin === undefined || repo === undefined ? origin : { ...origin, repo } };
 }
 
 async function allAfterSettling<T extends readonly unknown[] | []>(work: T): Promise<{ -readonly [P in keyof T]: Awaited<T[P]> }> {

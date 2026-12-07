@@ -3,14 +3,15 @@ import type { Task } from "../model/types";
 
 type VerifiedCommit = { at: string; commit: string };
 
-export type MarkCommits = { origins: ReadonlyMap<string, TaskOrigin>; verifications: ReadonlyMap<string, VerifiedCommit> };
+export type MarkCommits = { origins: ReadonlyMap<string, TaskOrigin>; verifications: ReadonlyMap<string, VerifiedCommit>; sourceRepos: ReadonlyMap<string, string> };
 
-export const NO_MARK_COMMITS: MarkCommits = { origins: new Map(), verifications: new Map() };
+export const NO_MARK_COMMITS: MarkCommits = { origins: new Map(), verifications: new Map(), sourceRepos: new Map() };
 
 export function markCommitsIn(events: readonly JournalEvent[]): MarkCommits {
   return {
     origins: new Map(events.flatMap((event) => (event.kind === "created" && event.origin !== undefined ? [[event.task, event.origin] as const] : []))),
     verifications: new Map(events.flatMap((event) => (event.kind === "verified" && event.commit !== undefined ? [[event.task, { at: event.at, commit: event.commit }] as const] : []))),
+    sourceRepos: sourceReposIn(events),
   };
 }
 
@@ -24,15 +25,32 @@ export function reviewMark(task: Task): number {
 }
 
 export function commitAtMark(task: Task, marks: MarkCommits): string | undefined {
-  return task.verified === undefined ? marks.origins.get(task.id)?.commit : verifiedCommit(task, task.verified, marks);
+  return recordedMark(task, marks)?.commit;
 }
 
 export function latestRecordedCommit(task: Task, marks: MarkCommits): string | undefined {
   return commitAtMark(task, marks) ?? marks.origins.get(task.id)?.commit;
 }
 
-function verifiedCommit(task: Task, verifiedAt: string, { verifications }: MarkCommits): string | undefined {
-  const verification = verifications.get(task.id);
-  const recordsCurrentVerification = verification !== undefined && Date.parse(verification.at) >= Date.parse(verifiedAt);
-  return recordsCurrentVerification ? verification.commit : undefined;
+export function recordedSourceRepo(task: Task, marks: MarkCommits): string | undefined {
+  return marks.sourceRepos.get(task.id);
+}
+
+function sourceReposIn(events: readonly JournalEvent[]): Map<string, string> {
+  const repos = new Map<string, string>();
+  for (const event of events) {
+    if (event.kind === "created" && event.origin?.repo !== undefined) repos.set(event.task, event.origin.repo);
+    if (event.kind === "verified") {
+      if (event.repo !== undefined) repos.set(event.task, event.repo);
+      else if (event.source !== undefined) repos.delete(event.task);
+    }
+  }
+  return repos;
+}
+
+function recordedMark({ id, verified }: Task, { origins, verifications }: MarkCommits): TaskOrigin | VerifiedCommit | undefined {
+  if (verified === undefined) return origins.get(id);
+  const verification = verifications.get(id);
+  const recordsCurrentVerification = verification !== undefined && Date.parse(verification.at) >= Date.parse(verified);
+  return recordsCurrentVerification ? verification : undefined;
 }

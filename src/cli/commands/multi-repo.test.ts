@@ -1,7 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { makeGraphDb } from "../../core/code-review-graph/testing/make-graph-db";
+import { projectGraphHealth } from "../../core/check/graph-health";
+import { toJsonLines } from "../../core/store/json-lines";
 import { anchorOf } from "../../core/check/anchor";
 import type { CheckReport } from "../../core/check/check-backlog";
 import { JOURNAL_FILE, readJournal } from "../../core/store/journal";
@@ -45,7 +49,10 @@ async function journalEvents(root: string) {
 
 async function withOriginIn(root: string, fromRepo: string, toRepo: string): Promise<void> {
   const journal = join(root, "spa", JOURNAL_FILE);
-  await writeFile(journal, (await readFile(journal, "utf8")).replaceAll(gitHead(fromRepo), gitHead(toRepo)));
+  const from = gitHead(fromRepo);
+  const to = gitHead(toRepo);
+  const events = await journalEvents(root);
+  await writeFile(journal, toJsonLines(events.map((event) => (event.kind === "created" && event.origin?.commit === from ? { ...event, origin: { branch: event.origin.branch, commit: to } } : event))));
 }
 
 async function serverDeletedInWeb() {
@@ -72,6 +79,112 @@ async function savedTask(root: string, id: string) {
 }
 
 describe("проект с двумя repos", () => {
+  it("new различает одноимённые задачи из разных repos и предупреждает о дубле того же repo", async () => {
+    const { run, web, api } = await twoRepoSandbox();
+    const args = ["new", "--category", "bug", "--title", "Таймаут подключения сбрасывается", "--source", "src/index.ts:2"];
+
+    expect((await run(args, { cwd: web })).code).toBe(EXIT.ok);
+    expect((await run(args, { cwd: api })).code).toBe(EXIT.ok);
+    expect(await run(args, { cwd: api })).toMatchObject({ code: EXIT.refused, err: expect.stringContaining("SPA-2") });
+  });
+
+  it.each(["отсутствует", "доступен"])("check различает одинаковые пути, если второй checkout %s", async (availability) => {
+    const { run, web, api } = await twoRepoSandbox();
+    const args = ["new", "--category", "bug", "--title", "Таймаут подключения сбрасывается", "--source", "src/index.ts:2", "--force"];
+    await run(args, { cwd: web });
+    await run(args, { cwd: api });
+    if (availability === "отсутствует") await rename(api, `${api}-offline`);
+
+    expect((await checkFrom(run, web)).candidates.filter(({ kind }) => kind === "duplicate")).toEqual([]);
+  });
+
+  it.each(["src/shared.ts:2", "src/missing.ts:2"])("check не объявляет дублем две задачи с неустановленным владельцем пути %s", async (path) => {
+    const { run, root, web } = await twoRepoSandbox();
+    const source = { title: "Таймаут общего модуля сбрасывается", source: path };
+    await writeFiles(root, { "spa/SPA-1.md": taskFile("SPA-1", source), "spa/SPA-2.md": taskFile("SPA-2", source) });
+
+    expect((await checkFrom(run, web)).candidates.filter(({ kind }) => kind === "duplicate")).toEqual([]);
+  });
+
+  it.each([
+    { path: "src/index.ts", webCode: WEB_INDEX, apiCode: API_INDEX },
+    { path: "src/shared.ts", webCode: SHARED_CODE, apiCode: SHARED_CODE },
+  ])("не назначает старую задачу одноимённому файлу $path другого repo после удаления её файла", async ({ path, webCode, apiCode }) => {
+    const { run, root, web, api } = await twoRepoSandbox();
+    const source = path + ":2";
+    const title = "Таймаут подключения сбрасывается";
+    await writeFiles(root, {
+      "spa/SPA-1.md": taskFile("SPA-1", { title, source, anchor: anchorOf(webCode, source) ?? "" }),
+      "spa/SPA-2.md": taskFile("SPA-2", { title, source, anchor: anchorOf(apiCode, source) ?? "" }),
+    });
+    execFileSync("git", ["rm", "-q", path], { cwd: web });
+    gitCommitAll(web, "Убрать точку входа веба", "2026-09-18T10:00:00Z");
+
+    expect((await checkFrom(run, api)).candidates.filter(({ kind }) => kind === "duplicate")).toEqual([]);
+  });
+
+  it("clone с тем же коммитом сохраняет своего владельца и не засчитывается в чужом графе", async () => {
+    const { run, root, home, web } = await twoRepoSandbox();
+    const clone = join(home, "projects", "clone");
+    execFileSync("git", ["clone", "-q", web, clone], { cwd: home });
+    await writeFiles(root, { "spa/project.md": projectFile("SPA", [web, clone]) });
+    const args = ["new", "--category", "bug", "--title", "Таймаут подключения сбрасывается", "--source", "src/index.ts:2"];
+    expect((await run(args, { cwd: web })).code).toBe(EXIT.ok);
+    expect((await run(args, { cwd: clone })).code).toBe(EXIT.ok);
+    expect((await run(["verify", "SPA-2"], { cwd: web })).code).toBe(EXIT.ok);
+    const created = (await journalEvents(root)).filter((event) => event.kind === "created");
+    expect(created.map((event) => event.origin)).toEqual([expect.objectContaining({ commit: gitHead(web), repo: web }), expect.objectContaining({ commit: gitHead(web), repo: clone })]);
+    await makeGraphDb(web, [{ path: "src/index.ts", hash: createHash("sha256").update(WEB_INDEX).digest("hex"), symbols: [{ name: "mount", kind: "Function", from: 1, to: 3 }] }]);
+    const {
+      projects: [project],
+      tasks,
+    } = await loadBacklog(root);
+    if (project === undefined) throw new Error("Missing test project");
+    expect(await projectGraphHealth(project, tasks, home, root)).toMatchObject({ pinned: 2, resolved: 1 });
+    execFileSync("git", ["rm", "-q", "src/index.ts"], { cwd: clone });
+    gitCommitAll(clone, "Удалить точку входа клона", "2026-09-18T10:00:00Z");
+    expect(await projectGraphHealth(project, tasks, home, root)).toMatchObject({ pinned: 2, resolved: 1 });
+    await rename(clone, clone + "-offline");
+    expect(await projectGraphHealth(project, tasks, home, root)).toMatchObject({ pinned: 2, resolved: 1 });
+  });
+
+  it("отключение репозитория не подменяет исходник при check и повторных verify", async () => {
+    const { run, root, web, api } = await twoRepoSandbox();
+    const source = "src/index.ts:2";
+    await run(["new", "--category", "bug", "--title", "Порт API", "--source", source], { cwd: api });
+    await rename(api, api + "-offline");
+
+    expect((await checkFrom(run, web)).candidates).toEqual([]);
+    await run(["verify", "SPA-1"], { cwd: web, now: new Date("2026-09-18T10:00:00Z") });
+    await run(["verify", "SPA-1"], { cwd: web, now: new Date("2026-09-18T10:00:01Z") });
+
+    expect((await savedTask(root, "SPA-1"))?.anchor).toBe(anchorOf(API_INDEX, source));
+    expect((await journalEvents(root)).filter((event) => event.kind === "verified")).toHaveLength(2);
+    expect((await checkFrom(run, web)).candidates).toEqual([]);
+  });
+
+  it("переносит source в записанном repo при сохранении одноимённого файла в другом repo", async () => {
+    const { run, root, web, api } = await twoRepoSandbox();
+    await run(["new", "--category", "bug", "--title", "Порт API", "--source", "src/index.ts:2"], { cwd: api });
+    execFileSync("git", ["mv", "src/index.ts", "src/renamed.ts"], { cwd: api });
+    gitCommitAll(api, "Перенести точку входа", "2026-09-18T10:00:00Z");
+
+    await checkFrom(run, web);
+
+    expect((await savedTask(root, "SPA-1"))?.source).toBe("src/renamed.ts:2");
+  });
+
+  it("new и check находят подтверждённый дубль при отключении соседнего checkout", async () => {
+    const { run, web, api } = await twoRepoSandbox();
+    const args = ["new", "--category", "bug", "--title", "Таймаут подключения сбрасывается", "--source", "src/index.ts:2"];
+    expect((await run(args, { cwd: web })).code).toBe(EXIT.ok);
+    await rename(api, api + "-offline");
+
+    expect((await run(args, { cwd: web })).code).toBe(EXIT.refused);
+    expect((await run([...args, "--force"], { cwd: web })).code).toBe(EXIT.ok);
+    expect((await checkFrom(run, web)).candidates).toMatchObject([{ kind: "duplicate", match: "source" }]);
+  });
+
   it("задача каждого repo не пропавшая при проверке из любого repo", async () => {
     const { run, web, api } = await withTasksInBothRepos();
 

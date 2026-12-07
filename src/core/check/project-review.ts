@@ -30,7 +30,7 @@ import { awaitingMerge } from "./awaiting-merge";
 import { collectRepoFacts, type DiffExcerpt, type RepoFacts } from "./repo-facts";
 import { markLineOf, taskBases, type TaskBases } from "./task-base";
 import { sourcePath } from "../model/source";
-import { tasksByCheckout, type ProjectCheckout } from "./project-repo";
+import { recordedSourceRepos, settledSourceRepos, tasksByCheckout, type ProjectCheckout } from "./project-repo";
 import type { LateCommits } from "./source-commits";
 import { fileHashes, filterBySymbol, symbolLookup, symbolNames, type SymbolFilterContext, type SymbolFilterResult } from "./symbol-filter";
 
@@ -79,18 +79,28 @@ export async function projectReview(project: Project, allTasks: readonly Task[],
   const tasks = allTasks.filter((task) => task.projectId === project.id && isReviewable(task));
   const nothing = { projectId: project.id, candidates: [], filtered: [], plans: [], problems: [], unchecked: [], awaitingMerge: [], skipped: [] };
   if (tasks.length === 0) return nothing;
+  const multiRepo = project.repos.length > 1;
   if (checkouts.length === 0)
-    return { ...nothing, candidates: scope.mode === "full" ? duplicateCandidates(tasks) : [], unchecked: [...evidenceOf(tasks, "source-changed"), ...evidenceOf(tasks, "source-missing")] };
+    return {
+      ...nothing,
+      candidates: scope.mode === "full" ? duplicateCandidates(tasks, undefined, multiRepo ? new Map() : undefined) : [],
+      unchecked: [...evidenceOf(tasks, "source-changed"), ...evidenceOf(tasks, "source-missing")],
+    };
 
+  const assigned = await tasksByCheckout(checkouts, tasks, scope.marks);
   const reviews = await Promise.all(
-    (await tasksByCheckout(checkouts, tasks, scope.marks)).map(async ({ checkout, tasks: own, unsettled }) => {
+    assigned.map(async ({ checkout, tasks: own, unsettled }) => {
       const review = await repoReview(project, own, { ...scope, repo: checkout.path, git });
       return { ...review, plans: checkout.linkedWorktree ? [] : review.plans.filter((plan) => !unsettled.has(plan.id)) };
     }),
   );
-  const skipped = new Set(reviews.flatMap((review) => review.skipped));
+  const assignedIds = new Set(assigned.flatMap(({ tasks }) => tasks.map(({ id }) => id)));
+  const skipped = new Set([...tasks.map(({ id }) => id).filter((id) => !assignedIds.has(id)), ...reviews.flatMap((review) => review.skipped)]);
   const symbols = new Map(reviews.flatMap((review) => [...review.symbols]));
-  const duplicates = scope.mode === "full" ? duplicateCandidates(tasks, (task) => symbols.get(task.id) ?? null).filter((candidate) => !skipped.has(candidate.task.id)) : [];
+  const availableOwners = () => (checkouts.length < project.repos.length ? recordedSourceRepos(checkouts, tasks, scope.marks) : settledSourceRepos(assigned));
+  const repos = multiRepo ? availableOwners() : undefined;
+  const symbolOf = (task: Task) => (repos?.has(task.id) === false ? null : (symbols.get(task.id) ?? null));
+  const duplicates = scope.mode === "full" ? duplicateCandidates(tasks, symbolOf, repos).filter((candidate) => !skipped.has(candidate.task.id)) : [];
   return {
     projectId: project.id,
     candidates: [...reviews.flatMap((review) => review.candidates), ...duplicates],

@@ -7,7 +7,7 @@ import { EXIT, type CliIo, type ExitCode } from "./io";
 
 export type TaskWrite = ({ ok: true } & WrittenTask) | { ok: false; exitCode: ExitCode };
 
-type WriteDetails = Pick<UpdateTaskRequest, "closure" | "headCommit">;
+type WriteDetails = Pick<UpdateTaskRequest, "closure" | "headCommit" | "headRepo">;
 
 export type TaskWriter = (task: Task, changes: TaskChanges, details?: WriteDetails) => Promise<TaskWrite>;
 
