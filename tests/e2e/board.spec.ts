@@ -278,18 +278,28 @@ test("на узком экране уведомление о переносе с
   await openBoardWith(
     page,
     "/p/board?view=board&sort=created&dir=asc",
-    Array.from({ length: 5 }, (_, index) => `Карточка ${index + 1}`),
+    Array.from({ length: 12 }, (_, index) => `Карточка ${index + 1}`),
   );
 
-  await moveRightWithKeyboard(page, column(page, "в беклоге").getByRole("link", { name: "Карточка 1", exact: true }), "BRD-1");
-
-  await expect(page.getByRole("button", { name: "Отменить" })).toBeInViewport({ ratio: 1 });
   const backlog = column(page, "в беклоге");
-  const lowest = backlog.getByRole("link", { name: "Карточка 5", exact: true });
-  expect(await bottomUncovered(lowest)).toBe(false);
+  await moveRightWithKeyboard(page, backlog.getByRole("link", { name: "Карточка 1", exact: true }), "BRD-1");
+
+  const undo = page.getByRole("button", { name: "Отменить" });
+  await expect(undo).toBeInViewport({ ratio: 1 });
+  await backlog.evaluate((element) => element.scrollIntoView({ block: "nearest", inline: "start" }));
+  const cards = backlog.getByRole("list");
+  await cards.evaluate((element) => element.scrollTo({ top: 0 }));
+  await expect(backlog.getByRole("link", { name: "Карточка 2", exact: true })).toBeInViewport();
+  const lowest = backlog.getByRole("link", { name: "Карточка 12", exact: true });
+  await expect(lowest).not.toBeInViewport();
+
   await lowest.focus();
-  expect(await bottomUncovered(lowest)).toBe(true);
-  await backlog.evaluate((element) => element.scrollIntoView({ inline: "start" }));
-  await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight }));
-  expect(await bottomUncovered(backlog)).toBe(true);
+  await expect(lowest).toBeFocused();
+  await expect(lowest).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => bottomUncovered(lowest)).toBe(true);
+
+  await cards.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
+  await expect.poll(() => bottomUncovered(lowest)).toBe(true);
+  await expect.poll(() => bottomUncovered(backlog)).toBe(true);
+  await expect(undo).toBeInViewport({ ratio: 1 });
 });

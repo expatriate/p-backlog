@@ -451,33 +451,40 @@ describe("backlog hook stop", () => {
     const { run, repo, root } = await changedTaskSandbox();
     const dir = join(root, "spa");
     const journalPath = join(dir, JOURNAL_FILE);
+    const models = { claude: "claude-opus-5", codex: "gpt-6.2-sol" };
+    const hooks = Object.entries(models);
     const { promise: bothAtJournal, resolve: release }: PromiseWithResolvers<void> = Promise.withResolvers();
     let arrivals = 0;
-    const acquire = fileLock.withWriteLock;
-    const { withWriteLock: acquireJournal } = await vi.importActual<typeof fileLock>("../../core/store/file-lock");
+    const { withWriteLock } = await vi.importActual<typeof fileLock>("../../core/store/file-lock");
     const lock = vi.spyOn(fileLock, "withWriteLock").mockImplementation(async (path, action, options) => {
-      if (path !== journalPath) return acquire(path, action, options);
-      if (++arrivals === 2) release();
-      await bothAtJournal;
-      return acquireJournal(path, action, options);
+      if (path === journalPath) {
+        if (++arrivals === hooks.length) release();
+        await bothAtJournal;
+      }
+      return withWriteLock(path, action, options);
     });
-    onTestFinished(() => {
+    const journalDeadline = new Promise<"timeout">((resolve) => {
+      AbortSignal.timeout(3_000).addEventListener("abort", () => resolve("timeout"), { once: true });
+    });
+    const running = hooks.map(async ([agent, model]) => {
+      const response = await run(["hook", "stop", "--agent", agent], {
+        stdin: JSON.stringify({ session_id: agent, turn_id: "t1", cwd: repo, hook_event_name: "Stop", stop_hook_active: false, model }),
+      });
+      if (arrivals < hooks.length) throw new Error(`${agent} завершил Stop до барьера журнала (${arrivals}/${hooks.length}): ${JSON.stringify(response)}`);
+      expect(response.code).toBe(EXIT.ok);
+      expect(JSON.parse(response.out)).toEqual({ decision: "block", reason: EXPECTED_REASON });
+    });
+    const completed = Promise.all(running);
+    onTestFinished(async () => {
       release();
+      await Promise.race([Promise.allSettled(running), journalDeadline]);
       lock.mockRestore();
     });
 
-    const models = { claude: "claude-opus-5", codex: "gpt-6.2-sol" };
-    const responses = await Promise.all(
-      Object.entries(models).map(([agent, model]) =>
-        run(["hook", "stop", "--agent", agent], {
-          stdin: JSON.stringify({ session_id: agent, turn_id: "t1", cwd: repo, hook_event_name: "Stop", stop_hook_active: false, model }),
-        }),
-      ),
-    );
-    for (const response of responses) {
-      expect(response.code).toBe(EXIT.ok);
-      expect(JSON.parse(response.out)).toEqual({ decision: "block", reason: EXPECTED_REASON });
+    if ((await Promise.race([bothAtJournal, completed, journalDeadline])) === "timeout") {
+      throw new Error(`Stop-хуки не дошли до барьера журнала (${arrivals}/${hooks.length})`);
     }
+    await completed;
 
     const now = new Date("2026-09-18T12:00:00Z");
     expect((await run(["verify", "SPA-1"], { now })).code).toBe(EXIT.ok);
