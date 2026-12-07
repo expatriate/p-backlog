@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.14.11
+
+- Update React Router and build dependencies to address npm audit findings.
+- Stabilize the WebKit board scroll test and the concurrent Stop-hook test used by release CI.
+
 ## 0.14.10
 
 - Save named task views with their search, filters, sort order, and list or board layout.
