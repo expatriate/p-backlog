@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.14.10
+
+- Save named task views with their search, filters, sort order, and list or board layout.
+- Duplicate detection and code-graph statistics distinguish source files across repositories in the same project.
+- Repeated checks and Stop hooks reuse Git patch comparisons when the comparison inputs are unchanged.
+
 ## 0.14.9
 
 - Search, tags, and filters share a compact toolbar. Remove filters individually and find tags in a searchable list.
