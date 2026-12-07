@@ -1,0 +1,56 @@
+.views {
+  display: grid;
+  gap: var(--space-1);
+  min-height: 0;
+  overflow-y: auto;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-1);
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1);
+  align-items: start;
+}
+
+.openView {
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.removeView {
+  border-color: transparent;
+  background: transparent;
+}
+
+.form {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-2);
+  align-items: end;
+  padding: var(--space-1);
+}
+
+.form > [role="alert"] {
+  grid-column: 1 / -1;
+}
+
+.storageError {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+}
+
+.label {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+
+.label input {
+  min-width: 0;
+}
