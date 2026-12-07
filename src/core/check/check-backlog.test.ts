@@ -4,7 +4,7 @@ import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { warnPathErrors } from "../errors";
-import { runGit, type GitOutcomeRunner } from "../git/run";
+import { runGit, runGitOutcome, type GitOutcomeRunner } from "../git/run";
 import { gitFailing } from "../git/testing/failing-git";
 import type { CheckMode } from "../journal/events";
 import { coreMessages } from "../messages";
@@ -98,6 +98,67 @@ async function setup() {
 }
 
 describe("checkBacklog", () => {
+  it("повторная проверка не пересчитывает чужой патч, а после смены HEAD снова видит правку", async () => {
+    const home = await makeTempDir();
+    const root = join(home, "backlog");
+    const repo = await makeGitRepo(home, "spa");
+    const path = "src/a.ts";
+    const source = path + ":1";
+    await writeFiles(repo, { [path]: "export const limit = 1;\n" });
+    gitCommitAll(repo, "Начало", "2026-09-09T10:00:00Z");
+    gitCheckout(repo, "feat", { create: true });
+    const featureText = "export const limit = 2;\n";
+    await writeFiles(repo, { [path]: featureText });
+    gitCommitAll(repo, "Поднять лимит", "2026-09-10T10:00:00Z");
+    const tip = gitHead(repo);
+    gitCheckout(repo, "master");
+    await writeFiles(repo, { "main.txt": "Основная линия\n" });
+    gitCommitAll(repo, "Правка основной линии", "2026-09-12T10:00:00Z");
+    const fields = "source: " + source + "\nanchor: " + anchorOf(featureText, source) + "\n";
+    await writeFiles(root, {
+      "spa/project.md": projectFile("SPA", [repo]),
+      "spa/SPA-1.md": task("SPA-1", fields),
+      "spa/SPA-2.md": task("SPA-2", fields),
+      "spa/journal.jsonl": toJsonLines([createdAt(tip, "feat"), createdAt(tip.slice(0, 7), "feat", "SPA-2")]),
+    });
+
+    let forkLookups = 0;
+    let patchCalls = 0;
+    const git: GitOutcomeRunner = (dir, args, input) => {
+      if (args[0] === "merge-base" && !args.includes("--is-ancestor")) forkLookups++;
+      if (args[0] === "patch-id") patchCalls++;
+      return runGitOutcome(dir, args, input);
+    };
+    expect((await check(root, home, "changed", ["spa"], git)).candidates).toEqual([]);
+    expect(forkLookups).toBe(1);
+    expect(patchCalls).toBeGreaterThan(0);
+
+    patchCalls = 0;
+    expect((await check(root, home, "changed", ["spa"], git)).candidates).toEqual([]);
+    expect(patchCalls).toBe(0);
+
+    vi.stubEnv("GIT_DIFF_OPTS", "--unified=3");
+    try {
+      expect((await check(root, home, "changed", ["spa"], git)).candidates).toEqual([]);
+      expect(patchCalls).toBeGreaterThan(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    patchCalls = 0;
+    await writeFiles(repo, { ".gitattributes": "* -diff\n" });
+    expect((await check(root, home, "changed", ["spa"], git)).candidates).toEqual([]);
+    expect(patchCalls).toBeGreaterThan(0);
+    await rm(join(repo, ".gitattributes"));
+
+    gitMergeSquash(repo, "feat");
+    gitCommitAll(repo, "Принять изменение", "2026-09-13T10:00:00Z");
+    await writeFiles(repo, { [path]: "export const limit = 3;\n" });
+    gitCommitAll(repo, "Ещё поднять лимит", "2026-09-14T10:00:00Z");
+    const report = await check(root, home, "changed", ["spa"], git);
+    expect(report.candidates.map((candidate) => candidate.task.id)).toEqual(["SPA-1", "SPA-2"]);
+  });
+
   it.skipIf(process.platform === "win32")("нечитаемый source пропускает только свою задачу: остальные кандидаты есть, путь в предупреждении (на Windows chmod не запрещает чтение)", async () => {
     const { home, root, repo } = await setup();
     const unreadable = join(repo, "src/queue.ts");

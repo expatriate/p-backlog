@@ -1,7 +1,7 @@
-import { asGitRunner, commitHashOf, outputLine, runGitOutcome, stdoutOf, type GitOutcome, type GitOutcomeRunner } from "../git/run";
+import { commitHashOf, outputLine, runGitOutcome, stdoutOf, type GitOutcome, type GitOutcomeRunner } from "../git/run";
 import type { Task } from "../model/types";
 import { remembered } from "../remembered";
-import { landingState, type LandingState } from "./landed-content";
+import type { LandingOf, LandingState } from "./landed-content";
 import { latestRecordedCommit, type MarkCommits } from "./reviewed-task";
 import { taskBases, type TaskBases } from "./task-base";
 
@@ -30,7 +30,7 @@ export async function awaitingMerge({ repo, tasks, marks, git = runGitOutcome, b
       if (ancestry === "ancestor") return [];
       const recordedCommitMissing = ancestry === "missing";
       if (recordedCommitMissing && (await bases.cloneCompleteness()) === "full") return [];
-      const state = await remembered(branchStates, branch, () => branchState(repo, branch, git));
+      const state = await remembered(branchStates, branch, () => branchState(repo, branch, git, bases.landing));
       const pendingOnlyIfShallow = recordedCommitMissing && state === "pending" && (await bases.cloneCompleteness()) === "unknown";
       return [{ id, branch, state: pendingOnlyIfShallow ? ("unknown" as const) : state }];
     }),
@@ -41,10 +41,10 @@ export async function awaitingMerge({ repo, tasks, marks, git = runGitOutcome, b
   return { pending: new Set(pending), unknownBranches: [...unknownBranches].sort() };
 }
 
-async function branchState(repo: string, branch: string, git: GitOutcomeRunner): Promise<BranchState> {
+async function branchState(repo: string, branch: string, git: GitOutcomeRunner, landing: LandingOf): Promise<BranchState> {
   const lookup = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
   const tip = commitHashOf(lineOf(lookup));
-  if (tip !== null) return landingState(repo, tip, asGitRunner(git));
+  if (tip !== null) return landing(tip);
   return lookup.status === "exited" && lookup.exitCode === NO_SUCH_REF_EXIT ? "deleted" : "unknown";
 }
 

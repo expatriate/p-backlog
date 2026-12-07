@@ -11,6 +11,7 @@ import type { GitRoots, RepoContext } from "../store/resolve-project";
 import type { Candidate, ReportedCandidate } from "./candidates";
 import { isReviewable } from "./reviewed-task";
 import { applyAnchorPlans, applyFixes, type FixOutcome } from "./check-fixes";
+import { createCheckLandingCache } from "./check-landing-cache";
 import { findProblems } from "./find-problems";
 import type { CheckFix, CheckProblem } from "./findings";
 import { projectCheckouts } from "./project-repo";
@@ -59,15 +60,25 @@ type CheckedProject = { review: ProjectReview; repo: string | undefined };
 
 async function reviewProjects(root: string, tasks: readonly Task[], projects: readonly Project[], request: CheckRequest): Promise<CheckedProject[]> {
   const marksOf = (projectId: string) => readMarkCommits(root, projectId, (error) => request.warn(request.messages.markCommitsReadFailed(projectId, errorText(error))));
-  return Promise.all(
+  const landingCache = createCheckLandingCache(root);
+  const checked = await Promise.all(
     projects.map(async (project) => {
       const checkouts = await projectCheckouts(project, { ...request.context, workingRoots: request.workingRoots });
       return {
-        review: await projectReview(project, tasks, { checkouts, marks: await marksOf(project.id), mode: request.mode, onUnreadable: request.context.onUnreadable, git: request.git }),
+        review: await projectReview(project, tasks, {
+          checkouts,
+          marks: await marksOf(project.id),
+          mode: request.mode,
+          onUnreadable: request.context.onUnreadable,
+          git: request.git,
+          landingCache: landingCache.compare,
+        }),
         repo: checkouts[0]?.path,
       };
     }),
   );
+  await landingCache.save();
+  return checked;
 }
 
 type CandidateOutcome = { candidates: ReportedCandidate[]; filtered: readonly FilteredSighting[]; unchecked: ReadonlyMap<string, readonly TaskEvidence[]>; unjudged: ReadonlySet<string> };

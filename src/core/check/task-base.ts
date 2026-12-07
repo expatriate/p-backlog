@@ -1,6 +1,7 @@
 import { asGitRunner, cloneCompletenessOf, headAncestryOf, runGitOutcome, type CloneCompleteness, type GitOutcomeRunner, type HeadAncestry } from "../git/run";
 import type { Task } from "../model/types";
 import { remembered } from "../remembered";
+import { landingState, type LandingCache, type LandingOf } from "./landed-content";
 import { diffsFrom, diffsSince, headCommitsAt, headLineOf, type CommitLookup, type DiffFrom, type FileDiff, type HeadAncestryOf, type HeadLine } from "./repo-facts";
 import { commitAtMark, reviewMark, type MarkCommits } from "./reviewed-task";
 
@@ -14,17 +15,19 @@ export type TaskBases = {
   diffSinceBase: (task: Task, path: string) => Promise<FileDiff | null>;
   diffFrom: DiffFrom;
   ancestry: HeadAncestryOf;
+  landing: LandingOf;
   cloneCompleteness: () => Promise<CloneCompleteness>;
 };
 
-export function taskBases(repo: string, marks: MarkCommits, gitOutcome: GitOutcomeRunner = runGitOutcome): TaskBases {
+export function taskBases(repo: string, marks: MarkCommits, gitOutcome: GitOutcomeRunner = runGitOutcome, landingCache?: LandingCache): TaskBases {
   const git = asGitRunner(gitOutcome);
   const diffFrom = diffsFrom(repo, git);
   const diffSince = diffsSince(repo, git, diffFrom);
   const headCommitAt = headCommitsAt(repo, git);
   const ancestries = new Map<string, Promise<HeadAncestry>>();
   const ancestry: HeadAncestryOf = (commit) => remembered(ancestries, commit, () => headAncestryOf(gitOutcome, repo, commit));
-  const headLine = headLineOf(repo, gitOutcome, ancestry);
+  const landing: LandingOf = (tip) => landingState(repo, tip, git, landingCache);
+  const headLine = headLineOf(repo, gitOutcome, ancestry, landing);
   let completeness: Promise<CloneCompleteness> | undefined;
   const cloneCompleteness = () => (completeness ??= cloneCompletenessOf(git, repo));
 
@@ -78,7 +81,7 @@ export function taskBases(repo: string, marks: MarkCommits, gitOutcome: GitOutco
     }
   };
 
-  return { markCommit, baseOf, diffSinceBase, diffFrom, ancestry, cloneCompleteness };
+  return { markCommit, baseOf, diffSinceBase, diffFrom, ancestry, landing, cloneCompleteness };
 }
 
 export function markLineOf(base: TaskBase): MarkLine {

@@ -43,16 +43,25 @@ const FILE_RECORD = /:\d+ (?<mode>\d+) [0-9a-f]+ (?<object>[0-9a-f]+) [A-Z]\d*\0
 const RAW_RECORD = new RegExp(`${COMMIT_RECORD.source}|${FILE_RECORD.source}`, "g");
 
 export type LandingState = "landed" | "pending" | "unknown";
+export type LandingCache = (view: Fork & RepoGit, changed: readonly FileVersion[], compute: () => Promise<LandingState>) => Promise<LandingState>;
+export type LandingOf = (tip: CommitHash) => Promise<LandingState>;
 
-export async function landingState(repo: string, tip: CommitHash, git: GitRunner): Promise<LandingState> {
-  const fork = await forkAt(repo, "HEAD", tip, git);
+export async function landingState(repo: string, tip: CommitHash, git: GitRunner, cache?: LandingCache): Promise<LandingState> {
+  const head = cache === undefined ? undefined : (await resolveCommits(git, repo, ["HEAD"]))?.get("HEAD");
+  const fork = await forkAt(repo, head ?? "HEAD", tip, git);
   if (fork === "unrelated") return (await cloneCompletenessOf(git, repo)) === "full" ? "pending" : "unknown";
   if (fork === null) return "unknown";
   const view: ForkView = { ...fork, repo, historyOptions: [], git };
   const changed = await branchChanges(view, []);
   if (changed === null) return "unknown";
   if (changed.length === 0) return "landed";
-  const landed = await headChanges(view, topLiteralPathspecs(changed.map(({ path }) => path)));
+  const paths = changed.map(({ path }) => path);
+  const compare = () => contentLanding(view, changed, paths);
+  return head === undefined || cache === undefined ? compare() : cache(view, changed, compare);
+}
+
+async function contentLanding(view: ForkView, changed: readonly FileVersion[], paths: readonly string[]): Promise<LandingState> {
+  const landed = await headChanges(view, topLiteralPathspecs(paths));
   if (landed === null) return "unknown";
   const landedVersions = new Set(landed.map(({ version }) => version));
   let state: LandingState = "landed";
@@ -200,7 +209,7 @@ async function preimageEdits(repoGit: RepoGit, path: string, pairs: readonly Pat
     const treePair = treePairOf(change, copy);
     return treePair === null ? null : (editsByTreePair?.get(treePair) ?? null);
   };
-  return { editsBetween, complete: trees !== null && editsByTreePair !== null };
+  return { editsBetween, complete: comparedPairs.every(([change, copy]) => editsBetween(change, copy) !== null) };
 }
 
 async function treeDiffEdits({ repo, git }: RepoGit, path: string, treePairs: readonly string[]): Promise<Map<string, PreimageEdit[]> | null> {
