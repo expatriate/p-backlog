@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.14.9
+
+- Search, tags, and filters share a compact toolbar. Remove filters individually and find tags in a searchable list.
+
 ## 0.14.8
 
 - Statistics charts no longer cause a second vertical scrollbar on wide screens.
