@@ -23,7 +23,7 @@ export function storedJson<T>(schema: z.ZodType<T>): StoredSchema<T> {
   });
 }
 
-export function useStoredValue<T>(key: string, schema: StoredSchema<T>): [T | undefined, (update: StoredUpdate<T>) => void] {
+export function useStoredValue<T>(key: string, schema: StoredSchema<T>, persistence: "temporary" | "required" = "temporary"): [T | undefined, (update: StoredUpdate<T>) => boolean] {
   const readKey = useCallback(() => readRaw(key), [key]);
   const raw = useSyncExternalStore(subscribe, readKey);
   const value = useMemo(() => decoded(schema, raw), [schema, raw]);
@@ -31,9 +31,9 @@ export function useStoredValue<T>(key: string, schema: StoredSchema<T>): [T | un
     (change: StoredUpdate<T>) => {
       const stored = decoded(schema, readRaw(key));
       const next = change(stored);
-      if (next !== undefined && next !== stored) writeRaw(key, z.encode(schema, next));
+      return next === undefined || next === stored || writeRaw(key, z.encode(schema, next), persistence);
     },
-    [key, schema],
+    [key, schema, persistence],
   );
   return [value, update];
 }
@@ -69,12 +69,16 @@ function readRaw(key: string): string | null {
   }
 }
 
-function writeRaw(key: string, raw: string): void {
+function writeRaw(key: string, raw: string, persistence: "temporary" | "required"): boolean {
+  let persisted = true;
   try {
     window.localStorage.setItem(key, raw);
     keptWithoutStorage.delete(key);
   } catch {
+    if (persistence === "required") return false;
+    persisted = false;
     keptWithoutStorage.set(key, raw);
   }
   listeners.forEach((listener) => listener());
+  return persisted;
 }

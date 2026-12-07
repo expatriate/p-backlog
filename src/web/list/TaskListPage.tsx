@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef } from "react";
+import { useEffect, useId, useMemo, useRef, type RefObject } from "react";
 import { useNavigate, useParams, useSearchParams, type SetURLSearchParams } from "react-router";
 import type { TasksResponse } from "../../core/api/contract";
 import { listPath } from "../../core/api/web-paths";
@@ -16,6 +16,7 @@ import type { ListMessages } from "./messages.ru";
 import { actionsShortcutLabel, useKeyboardHints } from "./actions-shortcut";
 import { ListFooter } from "./ListFooter";
 import { LayoutSwitch } from "./LayoutSwitch";
+import { SavedViews } from "./SavedViews";
 import { Toolbar } from "./Toolbar";
 import { TaskTable } from "./TaskTable";
 import { useSeenTasks } from "./use-seen-tasks";
@@ -37,7 +38,8 @@ export function TaskListPage() {
 
   const searchKey = search.toString();
   const params = useMemo(() => readListParams(new URLSearchParams(searchKey)), [searchKey]);
-  const { layout, onBoard, setLayout } = useListLayout(searchKey, setSearch);
+  const listView = useListViewSearch(params, searchKey, setSearch);
+  const { layout, onBoard } = listView;
   const listing = useTaskListView(params, projectId);
   const { selectedTask, gone, missingTaskId } = useSelectedTask(listing.all.tasks, taskId, listing.tasksLoaded);
   const { isNew, markSeen } = useSeenTasks(listing.tasksLoaded ? listing.all.tasks : undefined);
@@ -63,9 +65,7 @@ export function TaskListPage() {
     <AllTasksProvider value={listing.all}>
       <main id="content" tabIndex={-1} className={styles.page}>
         <div className={styles.list}>
-          <PageHeading ref={heading} actions={<LayoutSwitch layout={layout} onChange={setLayout} />}>
-            {viewTitle}
-          </PageHeading>
+          <TaskListHeading heading={heading} title={viewTitle} scope={listAddress} view={listView} />
           <Toolbar params={params} onChange={setParams} {...listing.filterChoices} />
 
           <MissingTaskNote taskId={missingTaskId} />
@@ -99,10 +99,30 @@ export function TaskListPage() {
   );
 }
 
-function useListLayout(searchKey: string, setSearch: SetURLSearchParams) {
+function TaskListHeading({ heading, title, scope, view }: { heading: RefObject<HTMLHeadingElement | null>; title: string; scope: string; view: ReturnType<typeof useListViewSearch> }) {
+  return (
+    <PageHeading
+      ref={heading}
+      actions={
+        <div className={styles.viewActions}>
+          <SavedViews key={scope} scope={scope} search={view.savedSearch} onApply={view.applySavedView} />
+          <LayoutSwitch layout={view.layout} onChange={view.setLayout} />
+        </div>
+      }
+    >
+      {title}
+    </PageHeading>
+  );
+}
+
+function useListViewSearch(params: ListParams, searchKey: string, setSearch: SetURLSearchParams) {
   const layout = readLayout(new URLSearchParams(searchKey));
   const setLayout = (next: ListLayout) => setSearch(withLayout(new URLSearchParams(searchKey), next), { replace: true });
-  return { layout, onBoard: layout === "board", setLayout };
+  const applySavedView = (value: string) => {
+    const saved = new URLSearchParams(value);
+    setSearch(withLayout(writeListParams(readListParams(saved)), readLayout(saved)));
+  };
+  return { layout, onBoard: layout === "board", setLayout, applySavedView, savedSearch: withLayout(writeListParams(params), layout).toString() };
 }
 
 function MissingTaskNote({ taskId }: { taskId: string | undefined }) {
