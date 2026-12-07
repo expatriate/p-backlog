@@ -8,6 +8,7 @@ import { readJournal } from "../store/journal";
 import { asGitRunner, runGitOutcome, type GitOutcomeRunner } from "../git/run";
 import { codeStateOf, snippetOf } from "./anchor";
 import { commitsKnownAtMark } from "./known-commits";
+import type { LandingCache } from "./landed-content";
 import { commitsArrivedLate } from "./late-commits";
 import {
   anchorStates,
@@ -47,9 +48,16 @@ export type ProjectReview = {
   skipped: string[];
 };
 
-export type ReviewScope = { checkouts: readonly ProjectCheckout[]; marks: MarkCommits; mode: CheckMode; onUnreadable: PathErrorHandler; git?: GitOutcomeRunner | undefined };
+export type ReviewScope = {
+  checkouts: readonly ProjectCheckout[];
+  marks: MarkCommits;
+  mode: CheckMode;
+  onUnreadable: PathErrorHandler;
+  git?: GitOutcomeRunner | undefined;
+  landingCache?: LandingCache | undefined;
+};
 
-type RepoReviewScope = Pick<ReviewScope, "marks" | "mode" | "onUnreadable"> & { repo: string; git: GitOutcomeRunner };
+type RepoReviewScope = Pick<ReviewScope, "marks" | "mode" | "onUnreadable" | "landingCache"> & { repo: string; git: GitOutcomeRunner };
 
 type RepoReview = Omit<ProjectReview, "projectId"> & { symbols: ReadonlyMap<string, string | null> };
 
@@ -114,7 +122,7 @@ export async function projectReview(project: Project, allTasks: readonly Task[],
 }
 
 async function repoReview(project: Project, tasks: readonly Task[], scope: RepoReviewScope): Promise<RepoReview> {
-  const { repo, marks, mode, onUnreadable, git } = scope;
+  const { repo, marks, mode, onUnreadable, git, landingCache } = scope;
   const facts = await collectRepoFacts(repo, earliestMarks(tasks), git);
   for (const [path, error] of facts.unreadable) onUnreadable(join(repo, path), error);
   const skipped = new Set(tasks.filter((task) => task.source !== undefined && facts.unreadable.has(sourcePath(task.source))).map((task) => task.id));
@@ -122,7 +130,7 @@ async function repoReview(project: Project, tasks: readonly Task[], scope: RepoR
   const graph = openCodeGraph(repo);
   try {
     const anchors = anchorStates(readable, facts);
-    const bases = taskBases(repo, marks, git);
+    const bases = taskBases(repo, marks, git, landingCache);
     const question = { repo, tasks: readable, facts, anchors, marks, bases };
     const knownCommits = await commitsKnownAtMark({ ...question, git: asGitRunner(git) });
     const { late, unknown: lateUnknown } = await commitsArrivedLate({ ...question, knownCommits, git });

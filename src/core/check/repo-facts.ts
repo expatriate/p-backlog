@@ -1,6 +1,7 @@
 import { isAbsolute, join, normalize, sep } from "node:path";
 import {
   asGitRunner,
+  commitHashOf,
   FIELD,
   literalPathspecs,
   objectIds,
@@ -18,7 +19,7 @@ import {
 } from "../git/run";
 import type { LineRange } from "./anchor";
 import { changedRanges, parseHunks, type Hunk } from "./diff-hunks";
-import { landingState } from "./landed-content";
+import type { LandingOf } from "./landed-content";
 import { currentBranchRewroteTipOf, type RewroteTip } from "./rewritten-branch";
 import { SECOND_MS } from "../model/dates";
 import { remembered } from "../remembered";
@@ -199,32 +200,36 @@ type HeadLineOf = (commit: string) => Promise<HeadLine>;
 
 export type HeadAncestryOf = (commit: string) => Promise<HeadAncestry>;
 
-export function headLineOf(repo: string, gitOutcome: GitOutcomeRunner, ancestryOf: HeadAncestryOf): HeadLineOf {
+export function headLineOf(repo: string, gitOutcome: GitOutcomeRunner, ancestryOf: HeadAncestryOf, landing: LandingOf): HeadLineOf {
   const git = asGitRunner(gitOutcome);
   const rewroteTip = currentBranchRewroteTipOf(repo, gitOutcome);
   const answers = new Map<string, Promise<HeadLine>>();
-  return (commit) => remembered(answers, commit, () => lineOfCommit(commit, ancestryOf, () => lineOfNonAncestor(repo, commit, git, rewroteTip)));
+  const lineFor: HeadLineOf = (commit) =>
+    remembered(answers, commit, async () => {
+      const tip = commitHashOf(commit);
+      if (tip === null) {
+        const fullHash = (await resolveCommits(git, repo, [commit]))?.get(commit);
+        if (fullHash !== undefined) return lineFor(fullHash);
+      }
+
+      const ancestry = await ancestryOf(commit);
+      switch (ancestry) {
+        case "ancestor":
+          return "this-line";
+        case "not-ancestor":
+          return tip === null ? "unknown" : lineOfNonAncestor(tip, rewroteTip, landing);
+        case "missing":
+        case "unknown":
+          return ancestry;
+      }
+    });
+  return lineFor;
 }
 
-async function lineOfCommit(commit: string, ancestryOf: HeadAncestryOf, lineOfNonAncestor: () => Promise<HeadLine>): Promise<HeadLine> {
-  const ancestry = await ancestryOf(commit);
-  switch (ancestry) {
-    case "ancestor":
-      return "this-line";
-    case "not-ancestor":
-      return lineOfNonAncestor();
-    case "missing":
-    case "unknown":
-      return ancestry;
-  }
-}
-
-async function lineOfNonAncestor(repo: string, commit: string, git: GitRunner, rewroteTip: RewroteTip): Promise<HeadLine> {
-  const tip = (await resolveCommits(git, repo, [commit]))?.get(commit);
-  if (tip === undefined) return "unknown";
+async function lineOfNonAncestor(tip: CommitHash, rewroteTip: RewroteTip, landing: LandingOf): Promise<HeadLine> {
   const rewrite = await rewroteTip(tip);
   if (rewrite === "rewritten") return "this-line";
-  switch (await landingState(repo, tip, git)) {
+  switch (await landing(tip)) {
     case "landed":
       return "this-line";
     case "pending":

@@ -118,6 +118,12 @@ function envForRepoGit(): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(process.env).filter(([name]) => !REPOSITORY_BOUND_ENV.has(name)));
 }
 
+export function gitEnvironmentOptions(): [string, string | undefined][] {
+  return Object.entries(envForRepoGit())
+    .filter(([name]) => name.startsWith("GIT_") || name.startsWith("LC_") || name === "LANG" || name === "LANGUAGE")
+    .sort(([left], [right]) => left.localeCompare(right));
+}
+
 function gitArgs(repo: string, args: readonly string[]): string[] {
   return ["-C", repo, "--no-optional-locks", "--no-literal-pathspecs", "-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false", ...args];
 }
