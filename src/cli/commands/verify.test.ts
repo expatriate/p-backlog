@@ -1,4 +1,5 @@
-import { rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { chmod, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { formatLocalIso } from "../../core/model/dates";
@@ -179,6 +180,48 @@ describe("backlog verify", () => {
     expect(result.out).toBe("SPA-1: подтверждена, source → src/code.ts:12");
     expect((await loadBacklog(root)).tasks[0]).toMatchObject({ source: "src/code.ts:12", anchor: expect.stringMatching(/@10-13\/[0-9a-f]{12}$/) });
     expect(after.split("\n").slice(9, 13)).toEqual(["", "export function beta() {", '  return "v2";', "}"]);
+  });
+
+  const renameCases = ["история доступна", "ссылка Git повреждена", "Git не доверяет каталогу"];
+  if (process.platform !== "win32" && process.getuid?.() !== 0) renameCases.push("старый путь недоступен");
+
+  it.each(renameCases)("verify после git mv сохраняет подсказку check без якоря, если %s", async (access) => {
+    const { run, repo, root } = await makeCliSandbox();
+    await writeFiles(repo, { "src/a.ts": "export const value = 1;\n" });
+    gitCommitAll(repo, "Начало", "2026-09-16T10:00:00Z");
+    const created = await run(["new", "--category", "bug", "--title", "Таймаут", "--source", "src/a.ts"]);
+    expect(created.code).toBe(EXIT.ok);
+    execFileSync("git", ["mv", "src/a.ts", "src/b.ts"], { cwd: repo });
+    gitCommitAll(repo, "Переименовать", "2026-09-18T10:00:00Z");
+    const now = new Date("2026-09-18T11:00:00Z");
+    const brokenRef = ".git/refs/heads/broken";
+    const sourceDir = join(repo, "src");
+    if (access === "старый путь недоступен") {
+      onTestFinished(() => chmod(sourceDir, 0o700));
+      await chmod(sourceDir, 0o000);
+    }
+    if (access === "ссылка Git повреждена") await writeFiles(repo, { [brokenRef]: `${"1".repeat(40)}\n` });
+    if (access === "Git не доверяет каталогу") {
+      vi.stubEnv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1");
+      onTestFinished(() => {
+        vi.unstubAllEnvs();
+      });
+    }
+
+    const verified = await run(["verify", "SPA-1"], { now });
+
+    if (access === "старый путь недоступен") await chmod(sourceDir, 0o700);
+    if (access === "ссылка Git повреждена") await rm(join(repo, brokenRef));
+    if (access === "Git не доверяет каталогу") vi.unstubAllEnvs();
+    expect(verified.code).toBe(EXIT.needsReview);
+    expect(verified.err).toContain(access === "история доступна" ? "переименован в src/b.ts" : "не удалось проверить");
+    if (access === "Git не доверяет каталогу") expect(verified.err).toContain("safe.directory");
+    const [task] = (await loadBacklog(root)).tasks;
+    expect(task?.source).toBe("src/a.ts");
+    expect(task?.verified).toBeUndefined();
+    const checked = await run(["check", "--json"], { now });
+    expect(checked.code).toBe(EXIT.needsReview);
+    expect(JSON.parse(checked.out)).toMatchObject({ candidates: [{ kind: "source-missing", path: "src/a.ts", renamedTo: "src/b.ts" }] });
   });
 
   it("verify при недоступном файле кода сохраняет прежний якорь", async () => {

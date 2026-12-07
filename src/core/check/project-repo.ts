@@ -8,7 +8,6 @@ import type { GitRoots, RepoContext } from "../store/resolve-project";
 import { anchorOf } from "./anchor";
 import { sourcePath } from "../model/source";
 import { anchorHolds, committedIn, presenceOffDisk, type AnchoredTask, type PresenceOffDisk } from "./candidates";
-import { currentSourceIn } from "./current-source";
 import { latestRecordedCommit, recordedSourceRepo, type MarkCommits } from "./reviewed-task";
 import { branchHistoryOf, locateRepo, pathsEverCommitted, type EverCommitted } from "./repo-facts";
 
@@ -33,11 +32,6 @@ export async function sourcePresence(repo: string, source: string, onUnreadable:
   const location = await locateRepo(repo);
   if (location.history === "unsafe-repo") return { kind: "unsafe-repo", trustCommand: location.trustCommand };
   return { kind: presenceOffDisk(path, await branchHistoryOf(repo, location, [path])) };
-}
-
-export async function relocatedSource(repo: string | undefined, task: Task): Promise<string | undefined> {
-  const current = repo === undefined ? null : await currentSourceIn(repo, task);
-  return current === null || current === task.source ? undefined : current;
 }
 
 export type ProjectCheckout = { path: string; key: string; linkedWorktree: boolean; holdsCwd: boolean };

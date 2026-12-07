@@ -1,5 +1,10 @@
+import { join } from "node:path";
+import type { PathErrorHandler } from "../errors";
 import type { Task } from "../model/types";
+import { attemptReportingFailure, readTextIfFile } from "../store/fs-utils";
 import { anchorOf, anchorRange, locateAnchor, remappedSource, windowMatches } from "./anchor";
+import { missingSourceCandidate, renamePlan, type MissingSource } from "./candidates";
+import type { RepoChoice } from "./project-repo";
 import { NO_MARK_COMMITS, reviewMark } from "./reviewed-task";
 import { changesSinceMark, type SourceHistory } from "./source-commits";
 import { baseText, currentLine, modifiesLines, type Hunk } from "./diff-hunks";
@@ -27,10 +32,30 @@ export function currentSourcesOf(traces: SourceTraces): CurrentSources {
   return new Map([...traces].map(([id, trace]) => [id, currentOf(trace)]));
 }
 
-export async function currentSourceIn(repo: string, task: Task): Promise<string | null> {
-  if (task.source === undefined) return null;
-  const facts = await collectRepoFacts(repo, new Map([[sourcePath(task.source), reviewMark(task)]]));
-  return currentOf(await traceSource(task, { facts, late: new Map() }, taskBases(repo, NO_MARK_COMMITS)));
+type SourceRelocation = { kind: "relocated"; source: string; anchor?: string } | MissingSource | { kind: "source-unchecked"; trustCommand?: string | undefined };
+
+export async function relocatedSource({ path: repo, recordIn }: RepoChoice, task: Task, onUnreadable: PathErrorHandler): Promise<SourceRelocation | undefined> {
+  if (task.source === undefined) return undefined;
+  const path = sourcePath(task.source);
+  const facts = await collectRepoFacts(repo, new Map([[path, reviewMark(task)]]));
+  if (facts.unreadable.has(path)) {
+    onUnreadable(join(repo, path), facts.unreadable.get(path));
+    return { kind: "source-unchecked" };
+  }
+  const missing = missingSourceCandidate(task, path, facts);
+  if (missing?.renamedTo !== undefined) {
+    if (recordIn === undefined) return missing;
+    const text = await attemptReportingFailure(join(repo, missing.renamedTo), readTextIfFile, onUnreadable);
+    const plan = text === null ? null : renamePlan(task, missing.renamedTo, text);
+    if (plan?.changes.source === undefined) return missing;
+    return { kind: "relocated", source: plan.changes.source, anchor: plan.changes.anchor };
+  }
+  if (!facts.existing.has(path) && facts.branches.kind !== "read") {
+    return { kind: "source-unchecked", trustCommand: facts.history === "unsafe-repo" ? facts.trustCommand : undefined };
+  }
+  if (recordIn === undefined) return undefined;
+  const current = currentOf(await traceSource(task, { facts, late: new Map() }, taskBases(repo, NO_MARK_COMMITS)));
+  return current === null || current === task.source ? undefined : { kind: "relocated", source: current };
 }
 
 function currentOf(trace: SourceTrace): string | null {

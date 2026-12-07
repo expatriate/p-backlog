@@ -13,7 +13,9 @@ type CommitRef = { sha: string; subject: string };
 
 type SourceChange = { kind: "source-changed"; task: TaskRef; path: string; commits: CommitRef[]; uncommitted: boolean; method: CheckMethod };
 
-export type Candidate = { kind: "source-missing"; task: TaskRef; path: string; renamedTo?: string | undefined } | SourceChange | { kind: "duplicate"; task: TaskRef; other: TaskRef; match: DuplicateMatch };
+export type MissingSource = { kind: "source-missing"; task: TaskRef; path: string; renamedTo?: string | undefined };
+
+export type Candidate = MissingSource | SourceChange | { kind: "duplicate"; task: TaskRef; other: TaskRef; match: DuplicateMatch };
 
 export type ChangeContext = { source?: string; problem?: string; snippet?: string; codeState?: string; diff?: string; diffOmittedLines?: number };
 
@@ -51,7 +53,8 @@ function codeCandidate(task: Task, anchor: AnchorState, history: SourceHistory, 
   const { facts } = history;
   const path = sourcePath(task.source);
   if (!facts.existing.has(path)) {
-    return presenceOffDisk(path, facts.branches) === "missing" ? [{ kind: "source-missing", task: taskRef(task), path, renamedTo: followRenames(path, facts.renames, reviewMark(task)) }] : [];
+    const missing = missingSourceCandidate(task, path, facts);
+    return missing === undefined ? [] : [missing];
   }
   if (anchor.kind === "same" || anchor.kind === "moved") return [];
   const { commits: changed, uncommitted } = changesSinceMark(history, task, path);
@@ -59,6 +62,11 @@ function codeCandidate(task: Task, anchor: AnchorState, history: SourceHistory, 
   if (anchor.kind === "none" && commits.length === 0 && !uncommitted) return [];
   const method: CheckMethod = anchor.kind === "changed" ? "anchor" : "file";
   return [{ kind: "source-changed", task: taskRef(task), path, commits: commits.slice(0, MAX_COMMITS).map(commitRef), uncommitted, method }];
+}
+
+export function missingSourceCandidate(task: Task, path: string, facts: RepoFacts): MissingSource | undefined {
+  if (facts.existing.has(path) || presenceOffDisk(path, facts.branches) !== "missing") return undefined;
+  return { kind: "source-missing", task: taskRef(task), path, renamedTo: followRenames(path, facts.renames, reviewMark(task)) };
 }
 
 function anchorPlan(task: Task, anchor: AnchorState, facts: RepoFacts): AnchorPlan[] {

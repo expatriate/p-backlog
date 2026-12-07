@@ -158,6 +158,7 @@ export const cliRu = {
   taskCancelled: (id: string): string => `${id}: отменена`,
 
   verifyUsage: (): string => "<ID> [<ID> …] [--source файл:строка — только для одной задачи]",
+  verifySourceUnchecked: (id: string, source: string): string => `${id}: не удалось проверить ${source}. Проверьте доступ к репозиторию или укажите актуальный --source.`,
   sourceEmpty: "--source не может быть пустым",
   sourceFileMissing: (source: string): string => `--source ${source}: такого файла нет в репозитории проекта — проверьте путь`,
   sourceFileUnchecked: (source: string): string => `--source ${source}: файла нет на диске, а ветки git прочитать не удалось — путь не проверен, проверьте его сами`,

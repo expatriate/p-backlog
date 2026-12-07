@@ -148,18 +148,21 @@ describe("проект с двумя repos", () => {
     expect(await projectGraphHealth(project, tasks, home, root)).toMatchObject({ pinned: 2, resolved: 1 });
   });
 
-  it("отключение репозитория не подменяет исходник при check и повторных verify", async () => {
+  it("отключение репозитория не подменяет исходник и сохраняет отметку при повторных verify", async () => {
     const { run, root, web, api } = await twoRepoSandbox();
     const source = "src/index.ts:2";
     await run(["new", "--category", "bug", "--title", "Порт API", "--source", source], { cwd: api });
     await rename(api, api + "-offline");
 
     expect((await checkFrom(run, web)).candidates).toEqual([]);
-    await run(["verify", "SPA-1"], { cwd: web, now: new Date("2026-09-18T10:00:00Z") });
-    await run(["verify", "SPA-1"], { cwd: web, now: new Date("2026-09-18T10:00:01Z") });
+    const first = await run(["verify", "SPA-1"], { cwd: web, now: new Date("2026-09-18T10:00:00Z") });
+    const second = await run(["verify", "SPA-1"], { cwd: web, now: new Date("2026-09-18T10:00:01Z") });
 
-    expect((await savedTask(root, "SPA-1"))?.anchor).toBe(anchorOf(API_INDEX, source));
-    expect((await journalEvents(root)).filter((event) => event.kind === "verified")).toHaveLength(2);
+    expect([first.code, second.code]).toEqual([EXIT.needsReview, EXIT.needsReview]);
+    const task = await savedTask(root, "SPA-1");
+    expect(task?.anchor).toBe(anchorOf(API_INDEX, source));
+    expect(task?.verified).toBeUndefined();
+    expect((await journalEvents(root)).filter((event) => event.kind === "verified")).toEqual([]);
     expect((await checkFrom(run, web)).candidates).toEqual([]);
   });
 
@@ -352,6 +355,39 @@ describe("проект с двумя repos", () => {
     expect((await savedTask(root, "SPA-1"))?.source).toBe("src/shared.ts:2");
   });
 
+  it("verify после git mv переносит source в repo задачи с одноимённым файлом в соседнем repo", async () => {
+    const { run, root, web, api } = await twoRepoSandbox();
+    const created = await run(["new", "--category", "bug", "--title", "Таймаут API", "--source", "src/shared.ts:2"], { cwd: api });
+    expect(created.code).toBe(EXIT.ok);
+    execFileSync("git", ["mv", "src/shared.ts", "src/settings.ts"], { cwd: api });
+    gitCommitAll(api, "Переименовать", "2026-09-18T10:00:00Z");
+
+    const verified = await run(["verify", "SPA-1"], { cwd: web, now: new Date("2026-09-18T11:00:00Z") });
+
+    expect(verified).toMatchObject({ code: EXIT.ok, out: "SPA-1: подтверждена, source → src/settings.ts:2" });
+    expect(await savedTask(root, "SPA-1")).toMatchObject({ source: "src/settings.ts:2", anchor: anchorOf(SHARED_CODE, "src/settings.ts:2") });
+    expect((await journalEvents(root)).find((event) => event.kind === "verified")).toMatchObject({ commit: gitHead(api) });
+    expect((await checkFrom(run, web)).candidates).toEqual([]);
+  });
+
+  it.each(["без origin.repo", "временно недоступен"])("verify после git mv сохраняет подсказку, если repo задачи %s", async (ownership) => {
+    const { run, root, web, api } = await twoRepoSandbox();
+    const created = await run(["new", "--category", "bug", "--title", "Таймаут API", "--source", "src/shared.ts"], { cwd: api });
+    expect(created.code).toBe(EXIT.ok);
+    if (ownership === "без origin.repo") await withOriginIn(root, api, api);
+    execFileSync("git", ["mv", "src/shared.ts", "src/settings.ts"], { cwd: api });
+    gitCommitAll(api, "Переименовать", "2026-09-18T10:00:00Z");
+    const offline = `${api}-offline`;
+    if (ownership === "временно недоступен") await rename(api, offline);
+
+    const verified = await run(["verify", "SPA-1"], { cwd: web, now: new Date("2026-09-18T11:00:00Z") });
+
+    if (ownership === "временно недоступен") await rename(offline, api);
+    expect(verified.code).toBe(EXIT.needsReview);
+    expect((await savedTask(root, "SPA-1"))?.verified).toBeUndefined();
+    expect((await checkFrom(run, web)).candidates).toMatchObject([{ kind: "source-missing", path: "src/shared.ts", renamedTo: "src/settings.ts" }]);
+  });
+
   it("verify без --source из другого repo переносит source по repo задачи", async () => {
     const { run, root, web, api } = await twoRepoSandbox();
     await run(["new", "--category", "bug", "--title", "Таймаут общий", "--source", "src/shared.ts:2"], { cwd: api });
@@ -486,7 +522,7 @@ describe("проект с двумя repos", () => {
     expect((await journalEvents(root)).find((event) => event.kind === "verified")).not.toHaveProperty("commit");
   });
 
-  it("история repo не читается — verify не записывает коммит ни для задачи с origin, ни без него", async () => {
+  it("история repo не читается — verify сохраняет отметки для задач с origin и без него", async () => {
     const { run, root, web, api } = await twoRepoSandbox();
     await run(["new", "--category", "bug", "--title", "Таймаут API", "--source", "src/api.ts:2"], { cwd: api });
     await writeFiles(root, { "spa/SPA-2.md": taskFile("SPA-2", { title: "Пропавший модуль", source: "src/gone.ts:1" }) });
@@ -494,11 +530,11 @@ describe("проект с двумя repos", () => {
     gitCommitAll(api, "Убрать API", "2026-09-18T10:00:00Z");
     await writeFiles(api, { ".git/refs/heads/broken": `${"1".repeat(40)}\n` });
 
-    await run(["verify", "SPA-1", "SPA-2"], { cwd: web });
+    const verified = await run(["verify", "SPA-1", "SPA-2"], { cwd: web });
 
-    expect((await journalEvents(root)).filter((event) => event.kind === "verified")).toEqual([
-      expect.not.objectContaining({ commit: expect.anything() }),
-      expect.not.objectContaining({ commit: expect.anything() }),
-    ]);
+    expect(verified.code).toBe(EXIT.needsReview);
+    expect(verified.err).toContain("SPA-1");
+    expect(verified.err).toContain("SPA-2");
+    expect((await journalEvents(root)).filter((event) => event.kind === "verified")).toEqual([]);
   });
 });

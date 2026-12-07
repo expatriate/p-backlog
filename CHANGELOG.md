@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `backlog verify` follows Git file renames when it can match the original lines. When it cannot, `backlog check` still shows the new path.
+
 ## 0.14.11
 
 - Update React Router and build dependencies to address npm audit findings.

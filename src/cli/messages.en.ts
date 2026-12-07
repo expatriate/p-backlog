@@ -153,6 +153,7 @@ export const cliEn: CliMessages = {
   taskCancelled: (id) => `${id}: cancelled`,
 
   verifyUsage: () => "<ID> [<ID> …] [--source file:line — only for a single task]",
+  verifySourceUnchecked: (id, source) => `${id}: could not check ${source}. Check repository access or specify the current --source.`,
   sourceEmpty: "--source cannot be empty",
   sourceFileMissing: (source) => `--source ${source}: no such file in the project repository — check the path`,
   sourceFileUnchecked: (source) => `--source ${source}: the file is not on disk and git branches could not be read — the path was not checked, check it yourself`,

@@ -1,4 +1,5 @@
-import { explicitSourceRepo, relocatedSource, sourceAnchor, taskRepo, type RepoChoice, type SourceAnchor } from "../../core/check/project-repo";
+import { relocatedSource } from "../../core/check/current-source";
+import { explicitSourceRepo, sourceAnchor, taskRepo, type RepoChoice, type SourceAnchor } from "../../core/check/project-repo";
 import { readMarkCommits } from "../../core/check/project-review";
 import { NO_MARK_COMMITS } from "../../core/check/reviewed-task";
 import { errorText } from "../../core/errors";
@@ -8,6 +9,7 @@ import { isClosed } from "../../core/model/graph";
 import { indexOfLoaded, loadBacklog, type LoadedBacklog } from "../../core/store/load";
 import type { TaskChanges } from "../../core/store/update";
 import { applyAll } from "../apply-all";
+import { describeCandidate } from "../candidate-format";
 import { usageError, type CliCommand } from "../command";
 import { EXIT, UsageError, parseCommandArgs, type CliIo, type ExitCode } from "../io";
 import { projectOf, findTaskOrWarn, repoContext, repoLookup, sourcePresenceOrWarn } from "../lookups";
@@ -47,9 +49,24 @@ async function verifyOne(id: string, { loaded, source, write, io }: Verification
   const choice = project === undefined ? undefined : await verifiedRepo(project, task, source, io);
   if (source !== undefined && choice !== undefined && (await sourcePresenceOrWarn(io, choice.path, source)).kind === "missing") return EXIT.invalid;
   const recordIn = choice?.recordIn;
-  const target = source ?? (await relocatedSource(recordIn, task));
+  const { onUnreadable } = repoContext(io);
+  const relocation = source === undefined && choice !== undefined ? await relocatedSource(choice, task, onUnreadable) : undefined;
+  if (relocation?.kind === "source-missing") {
+    io.warn(describeCandidate(io.cli, relocation));
+    return EXIT.needsReview;
+  }
+  const checkoutMissing = source === undefined && choice === undefined && (project?.repos.length ?? 0) > 0;
+  if (task.source !== undefined && (checkoutMissing || relocation?.kind === "source-unchecked")) {
+    io.warn(io.cli.verifySourceUnchecked(id, task.source));
+    if (choice !== undefined && relocation?.kind === "source-unchecked" && relocation.trustCommand !== undefined) {
+      io.warn(io.core.unsafeRepo(choice.path, relocation.trustCommand).fix);
+    }
+    return EXIT.needsReview;
+  }
+  const moved = relocation?.kind === "relocated" ? relocation : undefined;
+  const target = source ?? moved?.source;
   const anchored = target ?? task.source;
-  const anchor = anchored === undefined ? undefined : anchorChange(await sourceAnchor(recordIn, anchored, repoContext(io).onUnreadable));
+  const anchor = moved?.anchor ?? (anchored === undefined ? undefined : anchorChange(await sourceAnchor(recordIn, anchored, onUnreadable)));
   const headCommit = recordIn === undefined ? undefined : await readHeadCommit(recordIn);
   const headRepo = project !== undefined && project.repos.length > 1 ? choice?.recordRepo : undefined;
   const written = await write(task, { verified: formatLocalIso(io.now()), source: target, anchor }, { headCommit, headRepo });
