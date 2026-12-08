@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.14.13
+
 - The task table fits a 320 px viewport while keeping status labels visible.
 
 ## 0.14.12
