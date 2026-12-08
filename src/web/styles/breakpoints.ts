@@ -12,4 +12,6 @@ export const CONTAINER_BREAKPOINTS = {
   statsOneColumn: 480,
   panelOneColumn: 600,
   panelStackedRows: 520,
+  statsFiguresOneColumn: 350,
+  denseTableTwoValues: 290,
 } as const;

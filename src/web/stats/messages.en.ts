@@ -105,6 +105,7 @@ export function createStatsEn(constants: StatsConstants): StatsMessages {
     perKloc: (value) => `${formatDecimal("en", value)} per 1000${NBSP}lines`,
 
     accuracyTitle: "Check precision",
+    accuracyByEvidenceTitle: "Precision by candidate type",
     noCandidates: "The check has not found any candidates yet",
     accuracyHint: "Share of check candidates after which the task was closed; the rest were confirmed as still relevant",
     accuracyTable: (period) => `Check precision, ${period}`,

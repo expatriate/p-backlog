@@ -1,7 +1,7 @@
 import { useParams } from "react-router";
 import type { QualityReport } from "../../core/api/contract";
 import { useStatsReport } from "../app/queries";
-import { AccuracyPanel, CategoriesPanel, GraphPanel, OriginPanel } from "./QualityPanels";
+import { AccuracyPanels, CategoriesPanel, GraphPanel, OriginPanel } from "./QualityPanels";
 import layout from "./StatsLayout.module.css";
 import { StatsTabState } from "./StatsTabState";
 
@@ -13,19 +13,13 @@ export function QualityTab() {
 
 function Quality({ report }: { report: QualityReport }) {
   return (
-    <div className={layout.blocks}>
-      <div className={layout.wide}>
-        <AccuracyPanel report={report} />
-      </div>
-      <div className={layout.wide}>
-        <GraphPanel graph={report.graph} period={report.periods.weeks} />
-      </div>
-      <div className={layout.wide}>
+    <>
+      <AccuracyPanels report={report} />
+      <GraphPanel graph={report.graph} period={report.periods.weeks} />
+      <div className={layout.pair}>
         <CategoriesPanel rows={report.categories} period={report.periods.weeks} />
-      </div>
-      <div className={layout.wide}>
         <OriginPanel found={report.found} branches={report.branches} period={report.periods.weeks} />
       </div>
-    </div>
+    </>
   );
 }

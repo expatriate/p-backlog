@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Statistics tabs use a consistent chart height, with wider charts for the main trends and compact charts alongside related details. Dense tables are easier to read on narrow screens.
+
 ## 0.14.11
 
 - Update React Router and build dependencies to address npm audit findings.

@@ -7,10 +7,7 @@ type LegendShape = "bar" | "line" | "dashed" | "hatch";
 export type Swatch = { shape: LegendShape; color: string };
 type LegendItem = { label: string } & Swatch;
 
-const PLOT_HEIGHT_PX = { regular: 220, compact: 180 };
-const INITIAL_PLOT_WIDTH_PX = 360;
-const INITIAL_DIMENSION = { width: INITIAL_PLOT_WIDTH_PX, height: PLOT_HEIGHT_PX.regular };
-const PLOT_HEIGHTS = { "--plot-height": `${PLOT_HEIGHT_PX.regular}px`, "--plot-height-compact": `${PLOT_HEIGHT_PX.compact}px` } as CSSProperties;
+const INITIAL_DIMENSION = { width: 360, height: 256 };
 
 type ChartFrameProps = { summary: string; legend: LegendItem[]; liveRegion: RefCallback<HTMLElement>; children: ReactElement };
 
@@ -18,25 +15,27 @@ export function ChartFrame({ summary, legend, liveRegion, children }: ChartFrame
   const summaryId = useId();
   return (
     <figure className={styles.frame} aria-labelledby={summaryId}>
-      <p id={summaryId} className={styles.summary}>
-        {summary}
-      </p>
       <p ref={liveRegion} role="status" className="visually-hidden" />
-      <div className={styles.plot} style={PLOT_HEIGHTS}>
+      <div className={styles.plot}>
         <ResponsiveContainer width="100%" height="100%" initialDimension={INITIAL_DIMENSION}>
           {children}
         </ResponsiveContainer>
       </div>
-      {legend.length > 0 && (
-        <figcaption className={styles.legend}>
-          {legend.map((item) => (
-            <span key={item.label} className={styles.legendItem}>
-              <SwatchMark shape={item.shape} color={item.color} />
-              {item.label}
-            </span>
-          ))}
-        </figcaption>
-      )}
+      <figcaption className={styles.caption}>
+        {legend.length > 0 && (
+          <div className={styles.legend}>
+            {legend.map((item) => (
+              <span key={item.label} className={styles.legendItem}>
+                <SwatchMark shape={item.shape} color={item.color} />
+                {item.label}
+              </span>
+            ))}
+          </div>
+        )}
+        <p id={summaryId} className={styles.summary}>
+          {summary}
+        </p>
+      </figcaption>
     </figure>
   );
 }

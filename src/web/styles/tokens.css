@@ -96,6 +96,7 @@
   --duration: 160ms;
   --transition-control: background var(--duration) var(--ease-out), border-color var(--duration) var(--ease-out), color var(--duration) var(--ease-out), scale var(--duration) var(--ease-out);
 
+  --stats-gutter: var(--space-5);
   --main-overflow: auto;
   --main-frame-overflow: hidden;
   --main-overlay-position: absolute;

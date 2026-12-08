@@ -29,35 +29,39 @@ export function StatsPage() {
 
   useDocumentTitle(docTitle);
 
+  const alerts = signals.data?.signals ?? [];
+
   return (
     <main id="content" tabIndex={-1} className={styles.page} aria-busy={pending !== undefined || undefined}>
-      <PageHeading ref={headingRef}>{heading}</PageHeading>
-      {projectId === undefined && projects.data !== undefined && <p className={styles.scopeNote}>{scopeNote(projects.data, app)}</p>}
-      {(signals.data?.signals.length ?? 0) > 0 && (
-        <Notice as="div" className={styles.signals} role="status" aria-labelledby="stats-signals-heading">
-          <strong id="stats-signals-heading" className={styles.signalsTitle}>
-            {stats.alerts}
-          </strong>
-          <ul>
-            {signals.data?.signals.map((signal) => (
-              <li key={signal.kind}>{core.signal(signal)}</li>
-            ))}
-          </ul>
-        </Notice>
-      )}
-      <nav className={styles.tabs} aria-label={stats.tabsLabel}>
-        {STATS_TABS.map((tab) => (
-          <Link
-            key={tab.key}
-            to={statsTabPath(tab.key, projectId)}
-            className={cx(styles.tab, tab === active && styles.tabActive, tab === pending && styles.tabPending)}
-            aria-current={tab === active ? "page" : undefined}
-          >
-            {stats.tabs[tab.key]}
-          </Link>
-        ))}
-      </nav>
-      <Outlet context={{ heading: headingRef } satisfies StatsOutletContext} />
+      <div className={styles.body}>
+        <PageHeading ref={headingRef}>{heading}</PageHeading>
+        {projectId === undefined && projects.data !== undefined && <p className={styles.scopeNote}>{scopeNote(projects.data, app)}</p>}
+        {alerts.length > 0 && (
+          <Notice as="div" className={styles.signals} role="status" aria-labelledby="stats-signals-heading">
+            <strong id="stats-signals-heading" className={styles.signalsTitle}>
+              {stats.alerts}
+            </strong>
+            <ul>
+              {alerts.map((signal) => (
+                <li key={signal.kind}>{core.signal(signal)}</li>
+              ))}
+            </ul>
+          </Notice>
+        )}
+        <nav className={styles.tabs} aria-label={stats.tabsLabel}>
+          {STATS_TABS.map((tab) => (
+            <Link
+              key={tab.key}
+              to={statsTabPath(tab.key, projectId)}
+              className={cx(styles.tab, tab === active && styles.tabActive, tab === pending && styles.tabPending)}
+              aria-current={tab === active ? "page" : undefined}
+            >
+              {stats.tabs[tab.key]}
+            </Link>
+          ))}
+        </nav>
+        <Outlet context={{ heading: headingRef } satisfies StatsOutletContext} />
+      </div>
     </main>
   );
 }

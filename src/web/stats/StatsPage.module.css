@@ -4,14 +4,23 @@
   overflow-y: var(--main-overflow);
 }
 
+.body {
+  max-inline-size: 80rem;
+  margin-inline: auto;
+}
+
+.body > h1 {
+  padding-inline: var(--stats-gutter);
+}
+
 .scopeNote {
-  margin: var(--space-1) var(--space-5) 0;
+  margin: var(--space-1) var(--stats-gutter) 0;
   color: var(--ink-subtle);
   font-size: var(--text-sm);
 }
 
 .signals {
-  margin: var(--space-3) var(--space-5) 0;
+  margin: var(--space-3) var(--stats-gutter) 0;
   padding: var(--space-2) var(--space-4);
 }
 
@@ -21,6 +30,9 @@
 }
 
 .signals ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1) var(--space-5);
   margin: 0;
   padding-inline-start: var(--space-4);
 }
@@ -29,7 +41,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
-  padding: var(--space-3) var(--space-5) 0;
+  padding: var(--space-3) var(--stats-gutter) 0;
   border-bottom: 1px solid var(--line);
 }
 
@@ -58,4 +70,24 @@
 .tabPending {
   border-bottom-color: var(--line-strong);
   cursor: progress;
+}
+
+@container (max-width: 600px) {
+  .signals ul {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 480px) {
+  .body {
+    --stats-gutter: var(--space-3);
+  }
+
+  .tabs {
+    column-gap: 0;
+  }
+
+  .tab {
+    padding-inline: var(--space-2);
+  }
 }

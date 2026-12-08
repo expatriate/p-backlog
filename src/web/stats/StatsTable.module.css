@@ -1,4 +1,5 @@
 .scroll {
+  position: relative;
   overflow-x: auto;
   background:
     linear-gradient(to right, var(--surface-raised) 30%, transparent) left / var(--space-5) 100% no-repeat local,
@@ -21,7 +22,7 @@
 
 .table th,
 .table td {
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-2);
   border-bottom: 1px solid var(--line);
   text-align: end;
   white-space: nowrap;
@@ -30,6 +31,8 @@
 .table thead th {
   color: var(--ink-subtle);
   font-weight: 500;
+  vertical-align: bottom;
+  white-space: normal;
 }
 
 .table tbody th {
@@ -37,10 +40,12 @@
   font-weight: 400;
 }
 
-.table th:first-child,
-.table td:first-child {
+.table th:first-child {
+  min-inline-size: 10ch;
   padding-inline-start: 0;
   text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .table tbody .child > * {
@@ -49,4 +54,70 @@
 
 .table tbody .total > * {
   font-weight: 600;
+}
+
+.cellLabel {
+  display: none;
+}
+
+@container (max-width: 520px) {
+  .table th,
+  .table td {
+    padding-block: var(--space-1);
+  }
+
+  .dense,
+  .dense tbody {
+    display: block;
+  }
+
+  .dense thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .dense tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2);
+    padding-block: var(--space-3);
+  }
+
+  .dense tbody tr + tr {
+    border-block-start: 1px solid var(--line);
+  }
+
+  .dense th,
+  .dense td {
+    padding: 0;
+    border: 0;
+  }
+
+  .dense tbody th {
+    grid-column: 1 / -1;
+    font-weight: 600;
+  }
+
+  .dense td {
+    display: flex;
+    flex-direction: column;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .dense .cellLabel {
+    display: block;
+    color: var(--ink-subtle);
+    font-weight: 400;
+  }
+}
+
+@container (max-width: 290px) {
+  .dense tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

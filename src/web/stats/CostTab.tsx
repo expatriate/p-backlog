@@ -54,15 +54,11 @@ function Cost({ report }: { report: CostReport }) {
     <>
       <CostFigures totals={report.totals} period={report.periods.totals} />
       {since !== null && <TabNote>{stats.costSince(formatDay(language, since))}</TabNote>}
-      <div className={layout.blocks}>
-        <div className={layout.wide}>
-          <SpendPanel weeks={report.weeks} days={report.days} windows={report.periods} />
-        </div>
-        <ModelsPanel models={report.models} period={report.periods.days} />
+      <SpendPanel weeks={report.weeks} days={report.days} windows={report.periods} />
+      <ModelsPanel models={report.models} period={report.periods.days} />
+      <div className={layout.pair}>
         <MemoryPanel />
-        <div className={layout.wide}>
-          <CommandsPanel commands={report.commands} period={report.periods.days} />
-        </div>
+        <CommandsPanel commands={report.commands} period={report.periods.days} />
       </div>
     </>
   );
