@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { E2E_BACKLOG_DIR } from "./backlog-dir";
 import { collectCspViolations } from "./csp-violations";
@@ -57,3 +58,45 @@ test("подписи периодов видны на 320px на каждой в
     expect(await horizontalOverflow(page)).toBe(0);
   }
 });
+
+const CHART_REGIONS = [
+  ["/stats", ["Долг по неделям", "Создано по дням"]],
+  ["/stats/quality", ["Точность проверки"]],
+  ["/stats/effect", ["Эффективность"]],
+  ["/stats/cost", ["Расход по дням", "Память сервера"]],
+] as const;
+
+for (const width of [1280, 460, 375]) {
+  test(`графики статистики имеют общую высоту на ${width}px`, async ({ page }) => {
+    const at = new Date().toISOString();
+    const candidate = { at, task: "GRN-1", via: "check", kind: "candidate", evidence: "source-changed", mode: "changed", model: "gpt-5" };
+    await writeFile(join(projectDir, "journal.jsonl"), `${JSON.stringify(candidate)}\n`);
+    await page.setViewportSize({ width, height: 900 });
+
+    const sizes: { width: number; height: number }[] = [];
+    for (const [path, names] of CHART_REGIONS) {
+      await page.goto(path);
+      for (const name of names) {
+        const figure = page.getByRole("region", { name, exact: true }).getByRole("figure");
+        const plot = figure.locator(".recharts-surface");
+        const size = await figure.locator(".recharts-responsive-container").evaluate((container) => {
+          const box = container.getBoundingClientRect();
+          return { width: Math.round(box.width), height: Math.round(box.height) };
+        });
+        await expect(plot).toHaveAttribute("width", String(size.width));
+        await expect(plot).toHaveAttribute("height", String(size.height));
+        sizes.push(size);
+      }
+      expect(await horizontalOverflow(page)).toBe(0);
+      if (width !== 1280 && path === "/stats/quality") {
+        const table = page.getByRole("region", { name: "Точность по типам кандидатов" }).getByRole("region", { name: /^Таблица/ });
+        const row = table.getByRole("row", { name: /^код изменился/ });
+        await expect(row.getByRole("rowheader", { name: "код изменился" })).toBeVisible();
+        await expect(row.getByText("Кандидатов", { exact: true })).toBeVisible();
+        expect(await table.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+      }
+    }
+    expect(new Set(sizes.map(({ height }) => height)).size).toBe(1);
+    expect(new Set(sizes.map(({ width: chartWidth }) => chartWidth)).size).toBe(width === 1280 ? 2 : 1);
+  });
+}

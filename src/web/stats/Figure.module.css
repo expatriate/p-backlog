@@ -51,7 +51,7 @@
   }
 }
 
-@container (max-width: 480px) {
+@container (max-width: 350px) {
   .figures {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -381,12 +381,12 @@ describe("вкладка «Код»", () => {
 });
 
 describe("вкладка «Качество»", () => {
-  const cells = (row: HTMLElement) => [
-    within(row).getByRole("rowheader").textContent,
-    ...within(row)
-      .getAllByRole("cell")
-      .map((cell) => cell.textContent),
-  ];
+  const cells = (row: HTMLElement) =>
+    [within(row).getByRole("rowheader"), ...within(row).getAllByRole("cell")].map((cell) => {
+      const content = cell.cloneNode(true) as HTMLElement;
+      content.querySelectorAll('[aria-hidden="true"]').forEach((label) => label.remove());
+      return content.textContent;
+    });
 
   it("точность, категории и происхождение", async () => {
     const event = (fields: Record<string, unknown>) => JSON.stringify({ via: "check", ...fields });
@@ -403,12 +403,12 @@ describe("вкладка «Качество»", () => {
 
     await app.user.click(await screen.findByRole("link", { name: "Качество" }));
 
-    const accuracyPanel = await screen.findByRole("region", { name: "Точность проверки" });
+    const accuracyPanel = await screen.findByRole("region", { name: "Точность по типам кандидатов" });
     await waitFor(() => expect(app.route()).toBe("/stats/quality"));
     await waitFor(() => expect(document.title).toBe("Качество · Статистика · Проекты — Беклог"));
     expect(cells(within(accuracyPanel).getByRole("row", { name: /код изменился/ }))).toEqual(["код изменился", "1", "0", "1", "0", "0%"]);
     expect(cells(within(accuracyPanel).getByRole("row", { name: /до записи способа/ }))).toEqual(["└ из них до записи способа", "1", "0", "1", "0", "0%"]);
-    expect(within(accuracyPanel).queryByRole("heading", { name: "Точность по моделям" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Точность по моделям" })).toBeNull();
     const categoriesPanel = screen.getByRole("region", { name: "Категории" });
     expect(cells(within(categoriesPanel).getByRole("row", { name: /не указана/ }))).toEqual(["не указана", "3", "8", "4", "1"]);
     const originPanel = screen.getByRole("region", { name: "Происхождение" });
@@ -432,8 +432,8 @@ describe("вкладка «Качество»", () => {
       "/stats/quality",
     );
 
-    const accuracy = await screen.findByRole("region", { name: "Точность проверки" });
-    const models = within(accuracy).getByRole("region", { name: /Точность по моделям/ });
+    const accuracy = await screen.findByRole("region", { name: "Точность по типам кандидатов" });
+    const models = screen.getByRole("region", { name: "Точность по моделям" });
     expect(cells(within(models).getByRole("row", { name: /gpt-5/ }))).toEqual(["gpt-5", "2", "1", "1", "0", "50%"]);
     expect(cells(within(models).getByRole("row", { name: /claude-opus-4-6/ }))).toEqual(["claude-opus-4-6", "1", "0", "0", "1", "—"]);
     expect(within(models).getAllByRole("rowheader")).toHaveLength(2);
@@ -694,7 +694,8 @@ describe("масштаб графиков", () => {
 
     expect(within(accuracy).getByRole("figure", { name: `30${NBSP}дней: решено 1, точность в последний день с решениями 0%` })).toBeDefined();
     expect(within(accuracy).getByText("30 дней · 20 авг. – 18 сент.")).toBeDefined();
-    expect(within(accuracy).getByText("12 недель · 29 июн. – 18 сент.")).toBeDefined();
+    const accuracyByEvidence = screen.getByRole("region", { name: "Точность по типам кандидатов" });
+    expect(within(accuracyByEvidence).getByText("12 недель · 29 июн. – 18 сент.")).toBeDefined();
   });
 
   it("расход по неделям суммирует 12 недель, а не 30 дней", async () => {

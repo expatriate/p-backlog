@@ -1,8 +1,8 @@
 .content {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-5) var(--space-6);
+  gap: var(--space-5);
+  padding: var(--space-4) var(--stats-gutter) var(--space-6);
 }
 
 .warning {
@@ -11,14 +11,19 @@
   text-wrap: pretty;
 }
 
-.blocks {
+.pair,
+.details {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
+  align-items: start;
+  gap: var(--space-4);
 }
 
-.wide {
-  grid-column: 1 / -1;
+.pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.details {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
 }
 
 .tabNote {
@@ -27,7 +32,14 @@
 }
 
 @container (max-width: 900px) {
-  .blocks {
+  .pair,
+  .details {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 480px) {
+  .content {
+    gap: var(--space-4);
   }
 }

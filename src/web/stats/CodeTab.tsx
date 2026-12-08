@@ -5,7 +5,6 @@ import { useMessages } from "../i18n";
 import { ChurnPanel, DensityPanel } from "./CodePanels";
 import { StatsTabState, TabNote } from "./StatsTabState";
 import { UnavailableRepos } from "./UnavailableRepos";
-import layout from "./StatsLayout.module.css";
 
 export function CodeTab() {
   const { projectId } = useParams();
@@ -18,12 +17,8 @@ function Code({ report }: { report: CodeReport }) {
   return (
     <>
       <UnavailableRepos repos={report.unavailableRepos} />
-      <div className={layout.blocks}>
-        <div className={layout.wide}>
-          <ChurnPanel churn={report.churn} period={report.periods.churn} />
-        </div>
-        <DensityPanel density={report.density} />
-      </div>
+      <ChurnPanel churn={report.churn} period={report.periods.churn} />
+      <DensityPanel density={report.density} />
       <TabNote>{stats.codeNote}</TabNote>
     </>
   );

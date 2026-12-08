@@ -14,11 +14,19 @@ type AccuracySplitRow = MethodAccuracyRow | MatchAccuracyRow;
 
 type AccuracyReport = Pick<QualityReport, "accuracy" | "accuracyWeeks" | "accuracyDays" | "periods" | "methodAccuracy" | "matchAccuracy" | "modelAccuracy">;
 
-export function AccuracyPanel({ report }: { report: AccuracyReport }) {
+export function AccuracyPanels({ report }: { report: AccuracyReport }) {
   const { accuracy: rows, accuracyWeeks: weeks, accuracyDays: days, periods: windows, methodAccuracy, matchAccuracy, modelAccuracy } = report;
   const { stats, core } = useMessages();
   const caption = usePeriodCaption();
   const { grain, periods, period, toggle } = useGrainPanel("accuracy", "week", { weeks, days }, windows);
+  if (rows.length === 0) {
+    return (
+      <Panel title={stats.accuracyTitle} period={period}>
+        <PanelNote>{stats.noCandidates}</PanelNote>
+      </Panel>
+    );
+  }
+
   const tablePeriod = caption.of("weeks", windows.weeks);
   const splits = [...methodAccuracy, ...matchAccuracy];
   const splitLabel = (split: AccuracySplitRow): string => {
@@ -31,39 +39,35 @@ export function AccuracyPanel({ report }: { report: AccuracyReport }) {
   };
   const splitOf = (evidence: AccuracyRow["evidence"]): StatsTableRow[] => splits.filter((split) => split.evidence === evidence).map((split) => splitRow(stats, split, splitLabel(split)));
   return (
-    <Panel title={stats.accuracyTitle} period={period} aside={rows.length === 0 ? undefined : toggle}>
-      {rows.length === 0 ? (
-        <PanelNote>{stats.noCandidates}</PanelNote>
-      ) : (
-        <>
-          <PanelNote>{stats.accuracyHint}</PanelNote>
-          <AccuracyChart periods={periods} grain={grain} />
-          <PanelNote>{tablePeriod}</PanelNote>
+    <>
+      <Panel title={stats.accuracyTitle} period={period} aside={toggle}>
+        <AccuracyChart periods={periods} grain={grain} />
+        <PanelNote>{stats.accuracyHint}</PanelNote>
+      </Panel>
+      <Panel title={stats.accuracyByEvidenceTitle} period={tablePeriod}>
+        <StatsTable
+          label={stats.accuracyTable(tablePeriod)}
+          head={stats.accuracyHead}
+          rows={rows.flatMap((row): StatsTableRow[] => [
+            {
+              key: row.evidence,
+              tone: row.evidence === "total" ? "total" : undefined,
+              cells: [core.evidenceLabel(row.evidence), ...outcomeCells(row)],
+            },
+            ...splitOf(row.evidence).map((split) => ({ ...split, key: `${row.evidence}-${split.key}` })),
+          ])}
+        />
+      </Panel>
+      {modelAccuracy.length > 0 && (
+        <Panel title={stats.modelAccuracyTitle} period={tablePeriod}>
           <StatsTable
-            label={stats.accuracyTable(tablePeriod)}
-            head={stats.accuracyHead}
-            rows={rows.flatMap((row): StatsTableRow[] => [
-              {
-                key: row.evidence,
-                tone: row.evidence === "total" ? "total" : undefined,
-                cells: [core.evidenceLabel(row.evidence), ...outcomeCells(row)],
-              },
-              ...splitOf(row.evidence).map((split) => ({ ...split, key: `${row.evidence}-${split.key}` })),
-            ])}
+            label={stats.modelAccuracyTable(tablePeriod)}
+            head={[stats.modelAccuracyColumn, ...stats.accuracyHead.slice(1)]}
+            rows={modelAccuracy.map((row) => ({ key: row.model, cells: [row.model, ...outcomeCells(row)] }))}
           />
-          {modelAccuracy.length > 0 && (
-            <div>
-              <h3 className={rowStyles.subTitle}>{stats.modelAccuracyTitle}</h3>
-              <StatsTable
-                label={stats.modelAccuracyTable(tablePeriod)}
-                head={[stats.modelAccuracyColumn, ...stats.accuracyHead.slice(1)]}
-                rows={modelAccuracy.map((row) => ({ key: row.model, cells: [row.model, ...outcomeCells(row)] }))}
-              />
-            </div>
-          )}
-        </>
+        </Panel>
       )}
-    </Panel>
+    </>
   );
 }
 

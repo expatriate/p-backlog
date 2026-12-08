@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { ChurnRow, CodeDensity, DensityRow, ReportPeriod } from "../../core/api/contract";
 import { useMessages } from "../i18n";
+import { cx } from "../ui/cx";
 import { Panel, PanelNote } from "./Panel";
 import { usePeriodCaption } from "./period-caption";
 import rowStyles from "./PanelRows.module.css";
@@ -18,9 +19,9 @@ export function ChurnPanel({ churn, period }: { churn: ChurnRow[]; period: Repor
       {churn.length === 0 ? (
         <PanelNote>{stats.churnEmpty}</PanelNote>
       ) : (
-        <ul className={rowStyles.rows}>
+        <ul className={cx(rowStyles.rows, styles.rankedRows, styles.churnRows)}>
           {churn.map((row) => (
-            <li key={row.label} className={styles.churnRow}>
+            <li key={row.label} className={styles.rankedRow}>
               <code className={rowStyles.rowLabel}>{row.label}</code>
               <span className={rowStyles.rowValue}>{stats.commits(row.commits)}</span>
               <span className={rowStyles.rowValue}>{stats.churnTasks(row.tasks, row.weight)}</span>
@@ -57,9 +58,9 @@ export function DensityPanel({ density }: { density: CodeDensity }) {
 function DensityRows({ rows }: { rows: { key: string; label: ReactNode; row: DensityRow }[] }) {
   const { stats, core } = useMessages();
   return (
-    <ul className={rowStyles.rows}>
+    <ul className={cx(rowStyles.rows, styles.rankedRows, styles.densityRows)}>
       {rows.map(({ key, label, row }) => (
-        <li key={key} className={styles.densityRow}>
+        <li key={key} className={styles.rankedRow}>
           <span className={rowStyles.rowLabel}>{label}</span>
           <span className={rowStyles.rowValue}>{core.count(row.lines, "line")}</span>
           <span className={rowStyles.rowValue}>{core.count(row.open, "task")}</span>

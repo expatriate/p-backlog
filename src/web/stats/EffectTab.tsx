@@ -6,7 +6,6 @@ import { EffectExplainer } from "./EffectExplainer";
 import { EffectChartPanel, EffectFigures, ProjectsPanel } from "./EffectPanels";
 import { StatsTabState, TabNote } from "./StatsTabState";
 import { UnavailableRepos } from "./UnavailableRepos";
-import layout from "./StatsLayout.module.css";
 
 export function EffectTab() {
   const { projectId } = useParams();
@@ -20,19 +19,11 @@ function Effect({ report }: { report: EffectReport }) {
   return (
     <>
       <UnavailableRepos repos={report.unavailableRepos} />
-      {nothingDeferred && <TabNote>{stats.noDeferredTasks}</TabNote>}
       <EffectFigures totals={report.totals} period={report.periods.weeks} />
-      <div className={layout.blocks}>
-        <div className={layout.wide}>
-          <EffectChartPanel weeks={report.weeks} days={report.days} windows={report.periods} totals={report.totals} />
-        </div>
-        <div className={layout.wide}>
-          <ProjectsPanel projects={report.projects} period={report.periods.weeks} />
-        </div>
-        <div className={layout.wide}>
-          <EffectExplainer totals={report.totals} />
-        </div>
-      </div>
+      {nothingDeferred && <TabNote>{stats.noDeferredTasks}</TabNote>}
+      <EffectChartPanel weeks={report.weeks} days={report.days} windows={report.periods} totals={report.totals} />
+      <ProjectsPanel projects={report.projects} period={report.periods.weeks} />
+      <EffectExplainer totals={report.totals} />
     </>
   );
 }

@@ -114,6 +114,7 @@ export function createStatsRu(constants: StatsConstants) {
     perKloc: (value: number): string => `${formatDecimal("ru", value)} на 1000${NBSP}строк`,
 
     accuracyTitle: "Точность проверки",
+    accuracyByEvidenceTitle: "Точность по типам кандидатов",
     noCandidates: "Проверка ещё не находила кандидатов",
     accuracyHint: "Доля кандидатов проверки, после которых задача закрылась; остальные подтверждены как актуальные",
     accuracyTable: (period: string): string => `Точность проверки, ${period}`,
