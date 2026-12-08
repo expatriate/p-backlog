@@ -174,12 +174,19 @@
 }
 
 @container (max-width: 480px) {
+  .table thead th,
+  .table td {
+    padding-inline: var(--space-2);
+  }
+
   .title {
     hyphens: auto;
     hyphenate-limit-chars: 12 5 5;
   }
 
+  .idCell > a,
   .marker {
+    overflow-wrap: anywhere;
     white-space: normal;
   }
 

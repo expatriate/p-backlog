@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The task table fits a 320 px viewport while keeping status labels visible.
+
 ## 0.14.12
 
 - Statistics tabs use a consistent chart height, with wider charts for the main trends and compact charts alongside related details. Dense tables are easier to read on narrow screens.

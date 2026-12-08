@@ -69,7 +69,7 @@ export function TaskTable({ tasks, sort, dateColumn, openedId, onSort, isNew, se
                   <input type="checkbox" checked={selection.selected.has(task.id)} aria-label={list.selectTask(task.id)} onChange={(event) => selection.toggle(task.id, { range: isShiftClick(event) })} />
                 </label>
               </td>
-              <td>
+              <td className={styles.idCell}>
                 <TaskIdLink id={task.id} to={taskHref(task.id)} />
               </td>
               <TaskTitleCell task={task} href={taskHref(task.id)} opened={opened} isNew={isNew(task)} now={now} />
