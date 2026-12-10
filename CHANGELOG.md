@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.14.14
+
+- The npm package includes an Orca panel for browsing tasks in the active repository, opening web task cards, and launching Codex in a separate worktree.
+
 ## 0.14.13
 
 - The task table fits a 320 px viewport while keeping status labels visible.

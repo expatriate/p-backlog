@@ -62,6 +62,20 @@ function backlogRunner(env: NodeJS.ProcessEnv) {
 }
 
 describe("путь нового пользователя из tarball", () => {
+  it("установленный пакет содержит манифест Orca и файлы, которые он загружает", async () => {
+    const pluginDir = join(packageDir, "plugins", "orca");
+    const manifest = JSON.parse(await readFile(join(pluginDir, "orca-plugin.json"), "utf8")) as {
+      main: string;
+      contributes: { panels: { entry: string }[] };
+    };
+
+    expect(manifest.main).toBeTruthy();
+    expect(manifest.contributes.panels.length).toBeGreaterThan(0);
+    for (const entry of [manifest.main, ...manifest.contributes.panels.map((panel) => panel.entry)]) {
+      expect((await readFile(join(pluginDir, entry), "utf8")).trim()).not.toBe("");
+    }
+  });
+
   it("setup, new, hook и serve работают из установленного пакета", async () => {
     const home = await makeTempDir();
     const claudeConfigDir = join(home, ".claude");
