@@ -72,7 +72,7 @@ function SavedViewsPanel({ scope, search, onApply }: SavedViewsProps) {
         )}
       </form>
       {views.length > 0 && (
-        <ul className={styles.views}>
+        <ul className={styles.views} data-quiet-scrollbar>
           {views.map((view) => (
             <SavedViewRow key={view.name} name={view.name} onApply={() => onApply(view.search)} onRemove={() => void remove(view.name)} />
           ))}

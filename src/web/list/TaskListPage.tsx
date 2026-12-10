@@ -64,7 +64,7 @@ export function TaskListPage() {
   return (
     <AllTasksProvider value={listing.all}>
       <main id="content" tabIndex={-1} className={styles.page}>
-        <div className={styles.list}>
+        <div className={styles.list} data-quiet-scrollbar>
           <TaskListHeading heading={heading} title={viewTitle} scope={listAddress} view={listView} />
           <Toolbar params={params} onChange={setParams} {...listing.filterChoices} />
 

@@ -1,6 +1,8 @@
 export const taskRu = {
   cardLabel: (id: string): string => `Задача ${id}`,
   title: "Название задачи",
+  descriptionTable: "Таблица в описании",
+  codeBlock: "Блок кода",
   description: "Описание задачи",
   leaveWithDraft: "Уйти без сохранения описания?",
   leaveWithFieldEdits: "Уйти, не сохранив правку поля?",

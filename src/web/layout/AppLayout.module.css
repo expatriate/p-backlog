@@ -17,7 +17,7 @@
 
 .shell {
   display: grid;
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-columns: var(--navigation-width, var(--sidebar-width)) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   height: 100%;
   background: var(--surface);
@@ -33,11 +33,21 @@
   overflow-y: auto;
 }
 
+.sidebarDetails {
+  display: contents;
+}
+
+.sidebarHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
 .brand {
   display: inline-flex;
   align-items: baseline;
   gap: 2px;
-  align-self: flex-start;
   padding: 0 var(--space-2);
   font-size: var(--text-lg);
   font-weight: 700;
@@ -67,6 +77,50 @@
   font-weight: 600;
 }
 
+.compact {
+  --navigation-width: var(--sidebar-compact-width);
+}
+
+.sidebar .compactControl {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: var(--sidebar-nav-target);
+  height: var(--sidebar-nav-target);
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.compact .sidebar {
+  --popover-width: var(--sidebar-width);
+
+  position: relative;
+  z-index: var(--z-dropdown);
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-2);
+  overflow: visible;
+}
+
+.compact .sidebarHeader {
+  justify-content: center;
+}
+
+.compact .sidebar > ul .sectionLink {
+  justify-content: center;
+  width: var(--sidebar-nav-target);
+  height: var(--sidebar-nav-target);
+  padding: 0;
+}
+
+@media (hover: hover) {
+  .sidebar .compactControl:hover {
+    background: var(--surface-hover);
+    color: var(--ink);
+  }
+}
+
 @media (max-width: 900px) {
   .shell {
     --main-overflow: visible;
@@ -88,4 +142,20 @@
     border-right: none;
     border-bottom: 1px solid var(--line);
   }
+
+  .shell:not(.compact) .sidebarHeader .compactControl {
+    width: var(--space-6);
+    height: var(--space-6);
+  }
+}
+
+.projectSearch {
+  min-width: 0;
+  margin-block-end: var(--space-2);
+}
+
+.noProjects {
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--ink-muted);
 }

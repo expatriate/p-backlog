@@ -131,3 +131,48 @@ code {
   --tone-ink: var(--epic-tone-5-ink);
   --tone-soft: var(--epic-tone-5-soft);
 }
+
+@media (pointer: fine) and (forced-colors: none) and (prefers-contrast: no-preference) {
+  :where(html, [data-quiet-scrollbar]) {
+    --scrollbar-thumb: transparent;
+  }
+
+  :where(html, [data-quiet-scrollbar]):is(:focus-visible, :has(:focus-visible), [data-scrolling]) {
+    --scrollbar-thumb: var(--ink-subtle);
+  }
+
+  @media (hover: hover) {
+    :where(html, [data-quiet-scrollbar]):hover {
+      --scrollbar-thumb: var(--ink-subtle);
+    }
+  }
+
+  @supports selector(::-webkit-scrollbar) {
+    :where(html, [data-quiet-scrollbar])::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+
+    :where(html, [data-quiet-scrollbar])::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    :where(html, [data-quiet-scrollbar])::-webkit-scrollbar-thumb {
+      border: 2px solid transparent;
+      border-radius: var(--radius-control);
+      background: var(--scrollbar-thumb);
+      background-clip: padding-box;
+    }
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    :where(html, [data-quiet-scrollbar]) {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+    }
+
+    :where(body, textarea, select) {
+      scrollbar-color: auto;
+    }
+  }
+}

@@ -12,7 +12,7 @@ export function StatsTable({ label, head, rows }: { label: string; head: string[
   const dense = head.length > 3;
   const cellText = (cell: ReactNode) => (typeof cell === "number" ? formatNumber(language, cell) : cell);
   return (
-    <div className={styles.scroll} tabIndex={0} role="region" aria-label={stats.tableLabel(label)}>
+    <div className={styles.scroll} data-quiet-scrollbar tabIndex={0} role="region" aria-label={stats.tableLabel(label)}>
       <table className={cx(styles.table, dense && styles.dense)} role="table">
         <thead role="rowgroup">
           <tr role="row">

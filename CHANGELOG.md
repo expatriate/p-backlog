@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Collapse web navigation into a compact bar with quick access to tasks, statistics, and projects. Scrollbars appear during scrolling, hover, or keyboard focus when content overflows.
+
 ## 0.14.14
 
 - The npm package includes an Orca panel for browsing tasks in the active repository, opening web task cards, and launching Codex in a separate worktree.
