@@ -4,29 +4,17 @@
 
 **[Русская версия](README.ru.md)**
 
-**Keep pull requests clean. Never lose an audit finding.**
+p-backlog keeps a local Markdown backlog for Claude Code, Codex, and Cursor. Agents file out-of-scope issues and
+review findings with a source location, an explanation of the risk, and a checklist.
 
-A personal backlog for Claude Code that lives next to your code as Markdown files. When the agent notices a problem
-outside the task at hand, it doesn't slip a fix into your pull request — it files a task with the file, the line and
-what will break. Findings from audits and code reviews become tasks too, instead of getting lost in chat history.
+- **Recheck tasks as code changes.** A Stop hook brings the relevant code and diff back to the agent. Source links
+  follow moved lines and renamed files, and commit evidence records what fixed each task.
+- **Triage your backlog.** Search and filter in the CLI or web app, and save views in the web app. Statistics show how
+  much work was deferred, where debt is concentrated, and what the checks cost in tokens.
+- **Work from Orca.** Open the current repository’s tasks, inspect blockers, and start Codex on a task in its own
+  worktree from the [Orca panel](#orca).
 
-- **Clean pull requests.** Out-of-scope fixes go to the backlog, not into the diff you review. The Effect tab in
-  statistics shows how many lines stayed out of your pull requests.
-- **Nothing gets lost.** Every finding from an audit or a review is a task with its source (`file:line`), what it
-  risks and a checklist.
-- **Context kept, tokens saved.** A task stores the context the agent needs to pick it up later. On a re-check the
-  agent gets the task's summary, the current code around its line and the diff since the last check — usually
-  enough to decide without re-reading the codebase.
-- **Stays current by itself.** A Stop hook asks the agent to re-check tasks whose own lines changed since the last
-  check — not an edit elsewhere in the file, and not a file that is merely absent from the current branch. The agent
-  closes fixed ones with the commit as evidence; line numbers follow the code as it moves, and so do renamed files.
-  Closed tasks are cleaned up after 7 days; tasks of an open epic, once the epic closes.
-- **Local and autonomous.** Plain files in `~/backlog`, no account, no cloud. The agent drives it through the skill,
-  so you don't have to touch the CLI — though you can.
-- **Charts when you want them.** Start the local web app to browse and triage tasks and follow the metrics: debt by
-  week, where it hurts in the code, how accurate the checks are, what the hook costs in tokens.
-
-It consists of the `backlog` CLI, the `backlog` skill and a Stop hook for Claude Code, and an optional web app.
+Tasks are stored in `~/backlog` by default.
 
 ## Screenshots
 
@@ -75,7 +63,7 @@ It consists of the `backlog` CLI, the `backlog` skill and a Stop hook for Claude
    backlog config language en   # or ru
    ```
 
-4. **First project and task** — open Claude Code in your repository and ask it to log something to the
+4. **First project and task** — open your coding agent in the repository and ask it to log something to the
    backlog, or create a task yourself:
 
    ```bash
@@ -117,6 +105,20 @@ Claude Code connected manually it may list the skill twice.
 
 If the Claude Code plugin is enabled, `setup` leaves Claude Code alone; `backlog setup --remove-manual` removes the
 skill links and Stop hooks that `setup` installed earlier (for all agents, or for `--agent`).
+
+## Orca
+
+The npm package includes a panel for Orca 1.4.299 or newer on macOS. Load it from a terminal after installing p-backlog.
+
+```bash
+orca plugin dev load "$(npm root -g)/p-backlog/plugins/orca"
+```
+
+Review the requested access and run the approval command printed by Orca. Open a local Git workspace and select
+**Беклог** in the right sidebar. Search by ID or title, check priorities and blockers, or start Codex in a new
+worktree with instructions to run `backlog take`. **Открыть карточку** opens the task in the local web app on port 4317.
+
+[Setup and troubleshooting in Russian](plugins/orca/README.md)
 
 ## Where tasks live
 
@@ -245,6 +247,9 @@ Tasks show as a list or as a board (the "List / Board" switch next to the search
 in the filter, plus "done" as a drop target; drag a card to another column — with the mouse, by touch, or from the
 keyboard (Space picks it up, left and right arrows choose the column, Space drops it) — to change its status, and Undo
 puts it back. Epics stay in the list.
+
+Save a named view to keep its search, filters, sort order, and choice of list or board. Tasks can also have a
+probability estimate from 0 to 100%, which you can filter on in the web app and CLI.
 
 To have it start automatically on login instead, install it as a service (macOS, Linux, and Windows are
 supported):

@@ -94,7 +94,7 @@ const NODE_SWALLOWED_ERRORS = swallowedErrors("expect a missing file through rea
 const BROWSER_SWALLOWED_ERRORS = swallowedErrors("handle the failure you expect and let the others surface.");
 
 export default tseslint.config(
-  { ignores: [".claude", "dist", "node_modules", "playwright-report", "test-results"] },
+  { ignores: [".claude", "dist", "node_modules", "playwright-report", "test-results", "plugins/orca/.orca/**"] },
   js.configs.recommended,
   ...tseslint.configs.strict,
   {
