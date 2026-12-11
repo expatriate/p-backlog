@@ -31,7 +31,9 @@ async function measureActiveControl(): Promise<FocusStop | null> {
   const active = document.activeElement;
   const actions = document.querySelector('[aria-label="Действия с выбранными"]');
   if (!active || !actions || actions.contains(active) || !document.querySelector("main")?.contains(active)) return null;
-  return { label: active.getAttribute("aria-label") ?? active.textContent ?? "", bottom: active.getBoundingClientRect().bottom, panelTop: actions.getBoundingClientRect().top };
+  const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(active);
+  const outline = outlineStyle === "none" ? 0 : Number.parseFloat(outlineWidth) + Number.parseFloat(outlineOffset);
+  return { label: active.getAttribute("aria-label") ?? active.textContent ?? "", bottom: active.getBoundingClientRect().bottom + outline, panelTop: actions.getBoundingClientRect().top };
 }
 
 async function measureTabbedControls(page: Page): Promise<FocusStop[]> {
@@ -107,6 +109,7 @@ test("после закрытия с клавиатуры фокус на «От
 });
 
 test("на 320 px панель и уведомление не дают горизонтальной прокрутки и не закрывают фокус", async ({ page, browserName }) => {
+  await writeServedProject(page.request, join(E2E_BACKLOG_DIR, "navigation"), { prefix: "NAVI" });
   const violations = await collectCspViolations(page);
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto("/p/triage");

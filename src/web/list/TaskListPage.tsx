@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, type FocusEvent, type RefObject } from "react";
 import { useNavigate, useParams, useSearchParams, type SetURLSearchParams } from "react-router";
 import type { TasksResponse } from "../../core/api/contract";
 import { listPath } from "../../core/api/web-paths";
@@ -59,12 +59,13 @@ export function TaskListPage() {
 
   const setParams = (next: ListParams) => setSearch(withLayout(writeListParams(next), layout), { replace: true });
   const heading = useRef<HTMLHeadingElement>(null);
+  const footer = useRef<HTMLDivElement>(null);
   const statusFocus = useStatusFocus(listing.settled, heading);
 
   return (
     <AllTasksProvider value={listing.all}>
       <main id="content" tabIndex={-1} className={styles.page}>
-        <div className={styles.list} data-quiet-scrollbar>
+        <div className={styles.list} data-quiet-scrollbar onFocus={(event) => revealFocusAboveFooter(event, footer.current)}>
           <TaskListHeading heading={heading} title={viewTitle} scope={listAddress} view={listView} />
           <Toolbar params={params} onChange={setParams} {...listing.filterChoices} />
 
@@ -90,13 +91,24 @@ export function TaskListPage() {
               />
             )}
           </div>
-          {!onBoard && <ListFooter key={listAddress} selection={selection} />}
+          {!onBoard && <ListFooter key={listAddress} selection={selection} ref={footer} />}
         </div>
 
         {selectedTask && <TaskPanel key={selectedTask.id} task={selectedTask} onClose={() => void navigate({ pathname: listAddress, search: searchKey })} gone={gone} />}
       </main>
     </AllTasksProvider>
   );
+}
+
+function revealFocusAboveFooter({ currentTarget, target }: FocusEvent<HTMLDivElement>, footer: HTMLDivElement | null) {
+  if (footer === null || footer.offsetHeight === 0 || !currentTarget.contains(target) || footer.contains(target)) return;
+  requestAnimationFrame(() => {
+    if (document.activeElement !== target || !footer.isConnected) return;
+    const margin = Number.parseFloat(getComputedStyle(target).scrollMarginBlockEnd) || 0;
+    if (target.getBoundingClientRect().bottom + margin > footer.getBoundingClientRect().top) {
+      target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  });
 }
 
 function TaskListHeading({ heading, title, scope, view }: { heading: RefObject<HTMLHeadingElement | null>; title: string; scope: string; view: ReturnType<typeof useListViewSearch> }) {
