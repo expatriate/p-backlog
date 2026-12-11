@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.14.15
+
 - Collapse web navigation into a compact bar with quick access to tasks, statistics, and projects. Scrollbars appear during scrolling, hover, or keyboard focus when content overflows.
 
 ## 0.14.14
