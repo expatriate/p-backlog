@@ -32,7 +32,7 @@ export function ToolbarFilters({ filter, epicChoices, autoClosedCount, setFilter
   };
 
   return (
-    <div className={styles.filterOptions}>
+    <div className={styles.filterOptions} data-quiet-scrollbar>
       <div hidden={view !== undefined}>
         <div ref={overview} className={styles.filterGroups} tabIndex={-1} {...POPOVER_INITIAL_FOCUS} aria-label={list.filters}>
           <BasicFilters filter={filter} autoClosedCount={autoClosedCount} setFilter={setFilter} />

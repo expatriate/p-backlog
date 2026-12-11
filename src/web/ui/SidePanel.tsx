@@ -59,7 +59,7 @@ export function SidePanel({ label, heading, onClose, className, children }: Side
   }, []);
 
   return (
-    <aside ref={panel} className={cx(styles.drawer, className)} aria-label={label} tabIndex={-1}>
+    <aside ref={panel} className={cx(styles.drawer, className)} data-quiet-scrollbar aria-label={label} tabIndex={-1}>
       <header className={styles.header}>
         {heading}
         <IconButton label={ui.close} onClick={() => close.current()}>

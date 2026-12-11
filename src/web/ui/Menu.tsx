@@ -5,7 +5,7 @@ import styles from "./Menu.module.css";
 
 export function MenuOptions({ label, children }: { label?: string; children: ReactNode }) {
   return (
-    <div className={styles.options} role={label === undefined ? undefined : "group"} aria-label={label}>
+    <div className={styles.options} data-quiet-scrollbar role={label === undefined ? undefined : "group"} aria-label={label}>
       {children}
     </div>
   );

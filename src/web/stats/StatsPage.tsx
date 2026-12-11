@@ -32,7 +32,7 @@ export function StatsPage() {
   const alerts = signals.data?.signals ?? [];
 
   return (
-    <main id="content" tabIndex={-1} className={styles.page} aria-busy={pending !== undefined || undefined}>
+    <main id="content" tabIndex={-1} className={styles.page} data-quiet-scrollbar aria-busy={pending !== undefined || undefined}>
       <div className={styles.body}>
         <PageHeading ref={headingRef}>{heading}</PageHeading>
         {projectId === undefined && projects.data !== undefined && <p className={styles.scopeNote}>{scopeNote(projects.data, app)}</p>}

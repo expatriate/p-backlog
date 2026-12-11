@@ -14,6 +14,10 @@
   scroll-padding-bottom: var(--list-footer-height);
 }
 
+.list :focus-visible {
+  scroll-margin-block-end: var(--space-1);
+}
+
 .tableWrap {
   padding-bottom: var(--space-6);
 }

@@ -90,7 +90,7 @@ export function TaskBoard({ tasks, statuses, openedId }: { tasks: readonly Task[
         onDragEnd={(event) => void drop(event)}
         onDragCancel={() => setDragged(null)}
       >
-        <div className={styles.columns}>
+        <div className={styles.columns} data-quiet-scrollbar>
           {columns.map((column) => (
             <BoardColumnView key={column.status} column={column} openedId={openedId} />
           ))}
@@ -143,7 +143,7 @@ function BoardColumnView({ column, openedId }: { column: BoardColumn; openedId: 
         <StatusBadge status={column.status} /> <span className={styles.count}>{list.columnCount(column.tasks.length)}</span>
       </h2>
       {column.tasks.length > 0 ? (
-        <ul className={styles.cards}>
+        <ul className={styles.cards} data-quiet-scrollbar>
           {column.tasks.map((task) => (
             <BoardCard key={task.id} task={task} opened={task.id === openedId} />
           ))}

@@ -3,6 +3,8 @@ import type { TaskMessages } from "./messages.ru";
 export const taskEn: TaskMessages = {
   cardLabel: (id) => `Task ${id}`,
   title: "Task title",
+  descriptionTable: "Table in task description",
+  codeBlock: "Code block",
   description: "Task description",
   leaveWithDraft: "Leave without saving the description?",
   leaveWithFieldEdits: "Leave without saving your field edit?",

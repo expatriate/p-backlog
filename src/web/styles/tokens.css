@@ -58,6 +58,8 @@
   --chart-line-bright: oklch(0.96 0 0);
 
   --sidebar-width: 260px;
+  --sidebar-compact-width: 56px;
+  --sidebar-nav-target: 38px;
   --panel-width: 420px;
   --popover-width: 420px;
   --popover-max-height: 360px;

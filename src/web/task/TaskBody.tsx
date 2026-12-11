@@ -1,4 +1,4 @@
-import { Children, createContext, isValidElement, useContext, useMemo, useRef, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { Children, createContext, isValidElement, useContext, useMemo, useRef, type ComponentProps, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import { Link } from "react-router";
 import remarkGfm from "remark-gfm";
@@ -97,17 +97,29 @@ function MarkdownLink({ node, href = "", ...props }: ComponentProps<"a"> & Extra
   return <>{props.children}</>;
 }
 
+const HORIZONTAL_SCROLL_STEP = 40;
+
+function scrollDescription(event: KeyboardEvent<HTMLElement>) {
+  const area = event.currentTarget;
+  if (event.target !== area || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || area.scrollWidth <= area.clientWidth) return;
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  area.scrollBy({ left: event.key === "ArrowLeft" ? -HORIZONTAL_SCROLL_STEP : HORIZONTAL_SCROLL_STEP });
+}
+
 function MarkdownTable({ children }: { children?: ReactNode }) {
+  const { task } = useMessages();
   return (
-    <div className={styles.tableScroll}>
+    <div className={styles.tableScroll} data-quiet-scrollbar tabIndex={0} role="region" aria-label={task.descriptionTable} onKeyDown={scrollDescription}>
       <table>{children}</table>
     </div>
   );
 }
 
 function MarkdownPre({ children }: ComponentProps<"pre">) {
+  const { task } = useMessages();
   return (
-    <pre>
+    <pre data-quiet-scrollbar tabIndex={0} role="region" aria-label={task.codeBlock} onKeyDown={scrollDescription}>
       <InsideCodeBlock value={true}>{children}</InsideCodeBlock>
     </pre>
   );
