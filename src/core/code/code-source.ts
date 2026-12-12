@@ -6,7 +6,7 @@ import { expandHome } from "../store/paths";
 import { remembered } from "../remembered";
 import { cachePersistence } from "./cache-persistence";
 import type { CodeCacheErrorKind, CodeCacheStore } from "./code-cache";
-import { emptyCodeMemory, forgetStaleFixes, rememberFix, retainRepos, type CodeMemory } from "./code-memory";
+import { emptyCodeMemory, forgetFix, forgetStaleFixes, rememberFix, retainRepos, type CodeMemory } from "./code-memory";
 import { projectFixKey, repoFixKey, type ProjectFixKey, type RepoFixKey } from "./fix-key";
 import { readRefs, type RepoRefs } from "./git-code";
 import { readFixCommits } from "./git-fixes";
@@ -165,11 +165,16 @@ async function readRepoFixes(git: GitRunner, memory: CodeMemory, { repo, main }:
     if (commit && (previous === main || stillLanded)) result.set(key, commit);
     else unsettled.push(hash);
   }
-  if (unsettled.length > 0) {
-    const found = await readFixCommits(git, repo, { hashes: unsettled, mainCommit: main });
-    for (const [hash, commit] of found ?? []) result.set(repoFixKey(repo, hash), commit);
-  }
   for (const [key, commit] of result) rememberFix(memory, key, main, commit);
+  if (unsettled.length > 0) {
+    const found = await readFixCommits(git, repo, { hashes: unsettled, mainCommit: main, changes: memory.changes });
+    for (const [hash, commit] of found ?? []) {
+      const key = repoFixKey(repo, hash);
+      result.set(key, commit);
+      if (memory.changes.has(key)) rememberFix(memory, key, main, commit);
+      else forgetFix(memory, key);
+    }
+  }
   return [...result];
 }
 
