@@ -23,7 +23,7 @@ export type CodeSource = {
   retain: (backlogProjects: readonly Project[]) => void;
 };
 
-type CodeReportKind = "code" | "effect";
+type CodeReportKind = "code" | "effect" | "activity";
 
 export type CodeRead = {
   collect: (projects: readonly Project[], now: Date, kind: CodeReportKind) => Promise<ScannedCode>;
@@ -56,7 +56,7 @@ export function createCodeSource({ home, git = runGit, store, onError = () => {}
       collect: async (projects, now, kind) => {
         await cache.restore();
         const states = await statesOf(projects);
-        const scans = new Map(states.map(([path, refs]) => [path, repoCode(path, refs, now)]));
+        const scans = new Map(states.map(([path, refs]) => [path, repoCode(path, refs, now, kind)]));
         const persisted = Promise.all([...scans.values()].map(({ effect }) => effect)).then(retainAndPersist);
         if (kind === "effect") await persisted;
         else {
@@ -64,7 +64,7 @@ export function createCodeSource({ home, git = runGit, store, onError = () => {}
           void persisted.catch((error: unknown) => onError("read", error)).finally(() => pending.delete(persisted));
         }
         const ready = new Map(await Promise.all([...scans].map(async ([path, scan]) => [path, await scan[kind]] as const)));
-        return scannedCode(projects, ready, { home, now });
+        return scannedCode(projects, ready, { home, now, kind });
       },
       fixCommits: async (projects, requests, now) => {
         await cache.restore();
@@ -102,13 +102,13 @@ function batchedRefs(read: (repo: string) => Promise<RepoRefs>) {
     });
 }
 
-function scannedCode(projects: readonly Project[], ready: ReadonlyMap<string, RepoScan | null>, { home, now }: { home: string; now: Date }): ScannedCode {
+function scannedCode(projects: readonly Project[], ready: ReadonlyMap<string, RepoScan | null>, { home, now, kind }: { home: string; now: Date; kind: CodeReportKind }): ScannedCode {
   const unavailable = new Set<string>();
   const projectCodes = projects.map(({ id, name, repos: paths }): ProjectCode => {
     const repos = [];
     for (const path of paths) {
       const scan = ready.get(expandHome(path, home));
-      if (scan) repos.push(repoCodeOf(scan, now));
+      if (scan) repos.push(repoCodeOf(scan, now, kind === "activity"));
       else unavailable.add(path);
     }
     return { projectId: id, name, repos };
@@ -117,18 +117,21 @@ function scannedCode(projects: readonly Project[], ready: ReadonlyMap<string, Re
 }
 
 function repoReader(git: GitRunner, memory: CodeMemory) {
-  const inFlight = new Map<string, ReturnType<typeof scanRepo> & { refs: RepoRefs; at: Date }>();
+  const inFlight = new Map<string, ReturnType<typeof scanRepo> & { refs: RepoRefs; at: Date; activityOnly: boolean }>();
   const scannedAt = new WeakMap<RepoScan, Date>();
-  return (repo: string, refs: RepoRefs, now: Date) => {
+  return (repo: string, refs: RepoRefs, now: Date, kind: CodeReportKind) => {
     const current = inFlight.get(repo);
     const previous = memory.repos.get(repo);
     const cachedAt = previous && scannedAt.get(previous);
+    const wantsActivity = kind === "activity";
     if ((current && current.at > now) || (cachedAt && cachedAt > now)) {
-      return scanRepo(git, repo, { refs, now, previous: undefined });
+      return scanRepo(git, repo, { refs, now, previous: undefined, activityOnly: wantsActivity });
     }
-    if (current && current.refs.head === refs.head && current.refs.main === refs.main && current.refs.shallow === refs.shallow) return current;
-    const { code, effect } = scanRepo(git, repo, { refs, now, previous });
-    const stored = effect
+    const sameRefs = current && current.refs.head === refs.head && current.refs.main === refs.main && current.refs.shallow === refs.shallow;
+    if (sameRefs && (!current.activityOnly || wantsActivity)) return current;
+    const activityOnly = wantsActivity && previous?.shallow === (refs.shallow ?? "") && previous.head !== refs.head;
+    const scans = scanRepo(git, repo, { refs, now, previous, activityOnly, runningActivity: sameRefs ? current.activity : undefined });
+    const stored = scans.effect
       .then((scan) => {
         if (scan !== null && inFlight.get(repo)?.effect === stored) {
           memory.repos.set(repo, scan);
@@ -139,7 +142,7 @@ function repoReader(git: GitRunner, memory: CodeMemory) {
       .finally(() => {
         if (inFlight.get(repo)?.effect === stored) inFlight.delete(repo);
       });
-    const reading = { refs, at: now, code, effect: stored };
+    const reading = { ...scans, refs, at: now, activityOnly, effect: stored };
     inFlight.set(repo, reading);
     return reading;
   };

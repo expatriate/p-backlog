@@ -728,6 +728,84 @@ describe("сбор данных git по проектам", () => {
     expect(await source.startRead().collect(projects, NOW, "effect")).toEqual(await createCodeSource({ home: "/h" }).startRead().collect(projects, NOW, "effect"));
   });
 
+  it("«Код» использует уже начатый расчёт «Эффекта» для того же коммита", async () => {
+    const repo = await makeGitRepo(await makeTempDir(), "spa");
+    const projects = [projectOf("spa", [repo])];
+    await writeFiles(repo, { "a.ts": "a\n" });
+    gitCommitAll(repo, "init", "2026-09-10T10:00:00+03:00");
+    const store = createCodeCacheFile(await makeTempDir());
+    await createCodeSource({ home: "/h", store }).startRead().collect(projects, NOW, "effect");
+    await writeFiles(repo, { "a.ts": "a\nb\nc\n" });
+    gitCommitAll(repo, "next", "2026-09-11T10:00:00+03:00");
+
+    const started: PromiseWithResolvers<void> = Promise.withResolvers();
+    const held = heldNumstat();
+    let histories = 0;
+    const git: GitRunner = (dir, args, input) => {
+      if (args.includes("--numstat")) {
+        histories++;
+        started.resolve();
+      }
+      return held.git(dir, args, input);
+    };
+    const source = createCodeSource({ home: "/h", git, store });
+    const activity = source.startRead().collect(projects, NOW, "activity");
+    try {
+      await started.promise;
+      const code = await source.startRead().collect(projects, NOW, "code");
+      expect(code.projects[0]?.repos[0]?.lines).toEqual([{ path: "a.ts", lines: 3 }]);
+    } finally {
+      held.release();
+      await source.drain();
+    }
+    expect((await activity).projects[0]?.repos[0]?.units.map(({ lines }) => lines)).toEqual([2, 1]);
+    expect(histories).toBe(1);
+  });
+
+  it("«Эффект» следует за основной веткой без ожидания «Кода», в том числе при откате", async () => {
+    const repo = await makeGitRepo(await makeTempDir(), "spa");
+    const projects = [projectOf("spa", [repo])];
+    await writeFiles(repo, { "a.ts": "a\n" });
+    gitCommitAll(repo, "init", "2026-09-10T10:00:00+03:00");
+    const started: PromiseWithResolvers<void> = Promise.withResolvers();
+    const gate: PromiseWithResolvers<void> = Promise.withResolvers();
+    let hold = false;
+    const git: GitRunner = async (dir, args, input) => {
+      if (hold && args[0] === "grep") {
+        started.resolve();
+        await gate.promise;
+      }
+      return runGit(dir, args, input);
+    };
+    const store = createCodeCacheFile(await makeTempDir());
+    const source = createCodeSource({ home: "/h", git, store });
+    const activity = async () => (await source.startRead().collect(projects, NOW, "activity")).projects[0]?.repos[0]?.units.map(({ lines }) => lines);
+    await source.startRead().collect(projects, NOW, "effect");
+    gitCheckout(repo, "feature", { create: true });
+    await writeFiles(repo, { "a.ts": "a\nb\nc\n" });
+    gitCommitAll(repo, "feature", "2026-09-11T10:00:00+03:00");
+    hold = true;
+    try {
+      expect(await activity()).toEqual([1]);
+      await source.drain();
+      execFileSync("git", ["-C", repo, "branch", "-f", "master", "feature"]);
+      const code = source.startRead().collect(projects, NOW, "code");
+      await started.promise;
+      expect(await activity()).toEqual([2, 1]);
+      execFileSync("git", ["-C", repo, "branch", "-f", "master", "master^"]);
+      expect(await activity()).toEqual([1]);
+      gate.resolve();
+      expect((await code).projects[0]?.repos[0]?.lines).toEqual([{ path: "a.ts", lines: 3 }]);
+    } finally {
+      gate.resolve();
+      await source.drain();
+    }
+    const restarted = createCodeSource({ home: "/h", store });
+    const updated = (await restarted.startRead().collect(projects, NOW, "effect")).projects[0]?.repos[0];
+    expect(updated?.units.map(({ lines }) => lines)).toEqual([1]);
+    expect(updated?.lines).toEqual([{ path: "a.ts", lines: 3 }]);
+  });
+
   it("«Код» доступен до подсчёта строк, а «Эффект» получает полный результат того же снимка Git", async () => {
     const repo = await makeGitRepo(await makeTempDir(), "spa");
     await writeFiles(repo, { "src/a.ts": "a\n" });
@@ -795,6 +873,23 @@ describe("сбор данных git по проектам", () => {
     }
     expect(await commitsAt(NOW)).toEqual([["src/a.ts"]]);
     await source.drain();
+  });
+
+  it("более ранний запрос «Эффекта» дочитывает своё окно без пересчёта файлов", async () => {
+    const repo = await makeGitRepo(await makeTempDir(), "spa");
+    await writeFiles(repo, { "a.ts": "a\n" });
+    gitCommitAll(repo, "на краю окна", "2026-06-21T10:00:00+03:00");
+    const projects = [projectOf("spa", [repo])];
+    const counting = countingGit();
+    const source = createCodeSource({ home: "/h", git: counting.git });
+    const read = source.startRead();
+    await read.collect(projects, new Date(NOW.getTime() + 2 * DAY_MS), "code");
+    await source.drain();
+    counting.reset();
+    const activity = await read.collect(projects, NOW, "activity");
+    await source.drain();
+    expect(activity.projects[0]?.repos[0]?.units.map(({ lines }) => lines)).toEqual([1]);
+    expect(counting.processes()).toBe(1);
   });
 
   it("ключ состояния — один процесс git на репозиторий", async () => {
