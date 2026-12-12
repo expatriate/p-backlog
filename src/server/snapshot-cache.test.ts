@@ -20,6 +20,20 @@ describe("снимок беклога в сервере", () => {
     expect((await snapshots.read()).tasks.map((task) => task.id)).toEqual(["SPA-1"]);
   });
 
+  it("после смены префикса проекта неизменённый файл задачи больше не попадает в отчёт", async () => {
+    const root = await makeTempDir();
+    await writeFiles(root, { "spa/project.md": projectFile("SPA"), "spa/SPA-1.md": taskFile("SPA-1") });
+    const snapshots = createSnapshotCache({ root, revisions: createRevisions(), journalSources: createJournalSources(root), warn: async () => undefined });
+    expect((await snapshots.read()).tasks.map((task) => task.id)).toEqual(["SPA-1"]);
+
+    await writeFiles(root, { "spa/project.md": projectFile("WEB") });
+    snapshots.forget();
+    const updated = await snapshots.read();
+
+    expect(updated.tasks).toEqual([]);
+    expect(updated.errors).toMatchObject([{ problems: [{ code: "prefix-mismatch", prefix: "WEB" }] }]);
+  });
+
   it("сбой слушателя проектов не отклоняет чтение снимка, а уходит в предупреждение", async () => {
     const root = await makeTempDir();
     await writeFiles(root, { "spa/project.md": projectFile("SPA") });

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.14.16
+
+- Web statistics load faster on large backlogs. The Code tab can show results while Git is still counting changed lines for the Effect tab.
+- Statistics now reflect changes made while a report is loading for the first time.
+
 ## 0.14.15
 
 - Collapse web navigation into a compact bar with quick access to tasks, statistics, and projects. Scrollbars appear during scrolling, hover, or keyboard focus when content overflows.

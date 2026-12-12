@@ -5,7 +5,7 @@ import { coreMessages } from "../core/messages";
 import { STATS_MEMORY_ROUTE, STATS_REPORT_ROUTES, type StatsReportKind, type StatsReports } from "../core/api/stats-routes";
 import type { GraphHealth } from "../core/check/graph-health";
 import { createCodeCacheFile, type CodeCacheErrorKind } from "../core/code/code-cache";
-import { createCodeSource } from "../core/code/code-source";
+import { createCodeSource, type CodeRead, type CodeSource } from "../core/code/code-source";
 import { formatLocalDay, MINUTE_MS } from "../core/model/dates";
 import { projectsInScope } from "../core/model/project-scope";
 import type { ParseError, Project, Task } from "../core/model/types";
@@ -27,7 +27,7 @@ import type { JournalSources } from "./journal-sources";
 import { createTtlCache, type CacheKey } from "./ttl-cache";
 import type { UsageScanner } from "./usage-scanner";
 
-export type StatsServices = { usage: UsageScanner; memory: MemorySampler; warn: LocalizedWarn };
+export type StatsServices = { usage: UsageScanner; memory: MemorySampler; warn: LocalizedWarn; codeSource: CodeSource };
 
 type StatsApiOptions = {
   root: string;
@@ -49,6 +49,7 @@ type StatsApi = { routes: Hono; forgetAll: () => void; forgetChanged: (paths: re
 type RequestScope = { ok: true; projectId: string | undefined; projects: Project[]; tasks: Task[]; unparsedTasks: UnparsedTask[]; snapshot: BacklogSnapshot };
 
 type ReportSources = {
+  git: CodeRead;
   projectId: string | undefined;
   at: Date;
   projects: readonly Project[];
@@ -59,19 +60,22 @@ type ReportSources = {
 
 type ScopedReport<R> = (sources: ReportSources) => R | Promise<R>;
 
-type ScopedReportOptions = { sourceKey?: (projects: readonly Project[], snapshot: BacklogSnapshot) => Promise<string>; wholeBacklog?: boolean };
+type ScopedReportOptions = { sourceKey?: (sources: ReportSources) => Promise<string>; wholeBacklog?: boolean };
 
 const REPORT_TTL_MS = 5 * MINUTE_MS;
 const ALL_PROJECTS_TAG = "all-projects";
 const WHOLE_BACKLOG_TAG = "whole-backlog";
 const projectTag = (projectId: string) => `project:${projectId}`;
 
-export function createStatsApi({ root, readLanguage, now, home, services: { usage, memory, warn }, backlog, graphHealth, journalSources }: StatsApiOptions): StatsApi {
-  const routes = new Hono();
-  const reports = createForgettingReportCache(root, now);
+export function createStatsCodeSource(root: string, home: string, warn: LocalizedWarn): CodeSource {
   const onCodeSourceError = (kind: CodeCacheErrorKind, error: unknown) =>
     void warn((messages) => (kind === "read" ? messages.codeCacheReadFailed(errorText(error)) : messages.codeCacheWriteFailed(errorText(error))));
-  const codeSource = createCodeSource({ home, store: createCodeCacheFile(root), onError: onCodeSourceError });
+  return createCodeSource({ home, store: createCodeCacheFile(root), onError: onCodeSourceError });
+}
+
+export function createStatsApi({ root, readLanguage, now, home, services: { usage, memory, codeSource }, backlog, graphHealth, journalSources }: StatsApiOptions): StatsApi {
+  const routes = new Hono();
+  const reports = createForgettingReportCache(root, now);
   const costSource = createCostSource(root, home);
 
   const serveScoped = <K extends StatsReportKind>(kind: K, report: ScopedReport<StatsReports[K]>, { sourceKey, wholeBacklog = false }: ScopedReportOptions = {}) =>
@@ -80,22 +84,25 @@ export function createStatsApi({ root, readLanguage, now, home, services: { usag
       const scope = await requestScopeOf(c, await backlog(), { wholeBacklog, readLanguage });
       if (!scope.ok) return scope.response;
       const moment = now();
+      const sources = reportSources(scope, moment, { journalSources, git: codeSource.startRead() });
       const key = {
         slot: JSON.stringify([kind, scope.projectId ?? null]),
-        state: JSON.stringify([formatLocalDay(moment), sourceKey === undefined ? null : await sourceKey(scope.projects, scope.snapshot)]),
+        state: JSON.stringify([formatLocalDay(moment), sourceKey === undefined ? null : await sourceKey(sources)]),
       };
       const tags = wholeBacklog ? [WHOLE_BACKLOG_TAG] : [scope.projectId === undefined ? ALL_PROJECTS_TAG : projectTag(scope.projectId)];
-      const compute = async () => report(reportSources(scope, moment, journalSources));
+      const compute = async () => report(sources);
       return c.json(await cachedUnlessForgotten(key, compute, tags));
     });
 
-  const statsOfCode: ScopedReport<CodeReport> = async ({ context, projects, at }) => codeReport(await context(), await codeSource.collect(projects, at));
+  const statsOfCode: ScopedReport<CodeReport> = async ({ context, projects, at, git }) => {
+    const [scoped, code] = await Promise.all([context(), git.collect(projects, at, "code")]);
+    return codeReport(scoped, code);
+  };
 
-  const statsOfEffect: ScopedReport<EffectReport> = async ({ context, projectId, at, projects, wholeBacklogContext }) => {
+  const statsOfEffect: ScopedReport<EffectReport> = async ({ context, projectId, at, projects, wholeBacklogContext, git }) => {
     const scopedContext = await context();
     const backlogContext = projectId === undefined ? scopedContext : await wholeBacklogContext();
-    const code = await codeSource.collect(projectsInScope(projects, projectId), at);
-    const fixCommits = await codeSource.fixCommits(projects, fixRequests(backlogContext.histories, at), at);
+    const [code, fixCommits] = await Promise.all([git.collect(projectsInScope(projects, projectId), at, "effect"), git.fixCommits(projects, fixRequests(backlogContext.histories, at), at)]);
     return effectReport(scopedContext, { ...code, fixCommits }, backlogContext);
   };
 
@@ -106,8 +113,8 @@ export function createStatsApi({ root, readLanguage, now, home, services: { usag
     return costSource.costReport({ usage: usage.snapshot(), known: snapshot, projectId, now: at });
   };
 
-  const codeState = { sourceKey: (projects: readonly Project[]) => codeSource.stateKey(projects) };
-  const graphState = { sourceKey: async (projects: readonly Project[], snapshot: BacklogSnapshot) => JSON.stringify(await graphRowsOf(graphHealth, projects, snapshot)) };
+  const codeState = { sourceKey: ({ projects, git }: ReportSources) => git.stateKey(projects) };
+  const graphState = { sourceKey: async ({ projects, snapshot }: ReportSources) => JSON.stringify(await graphRowsOf(graphHealth, projects, snapshot)) };
   const usageState = { sourceKey: () => costSource.stateKey(usage.snapshot()) };
   serveScoped("overview", async ({ context }) => statsReport(await context()));
   serveScoped("code", statsOfCode, codeState);
@@ -159,7 +166,7 @@ function createForgettingReportCache(root: string, now: () => Date) {
   return { startRead, knowProjects, forgetAll, forgetChanged };
 }
 
-function reportSources(scope: RequestScope, now: Date, journalSources: JournalSources): ReportSources {
+function reportSources(scope: RequestScope, now: Date, { journalSources, git }: { journalSources: JournalSources; git: CodeRead }): ReportSources {
   const { projectId, projects, snapshot, tasks } = scope;
   let sources: ReturnType<JournalSources["read"]> | undefined;
   const contextFor = async (contextProjectId: string | undefined): Promise<ReportContext> => {
@@ -169,7 +176,7 @@ function reportSources(scope: RequestScope, now: Date, journalSources: JournalSo
     ));
     return contextOf({ tasks, journals, now, projectId: contextProjectId, unparsedTasks: scope.unparsedTasks });
   };
-  return { projectId, at: now, projects, snapshot, context: () => contextFor(projectId), wholeBacklogContext: () => contextFor(undefined) };
+  return { git, projectId, at: now, projects, snapshot, context: () => contextFor(projectId), wholeBacklogContext: () => contextFor(undefined) };
 }
 
 type RequestScopeOptions = { wholeBacklog: boolean; readLanguage: () => Promise<Language> };

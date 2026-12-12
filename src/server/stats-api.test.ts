@@ -16,7 +16,7 @@ import { failOnPathError } from "../core/store/testing/path-errors";
 import type { UsageCache } from "../core/usage/usage-cache";
 import { createJournalSources } from "./journal-sources";
 import { createMemorySampler } from "./memory-sampler";
-import { createStatsApi } from "./stats-api";
+import { createStatsApi, createStatsCodeSource } from "./stats-api";
 import { makeTestApp, SAMPLE_FILES, TEST_NOW } from "./testing/test-app";
 import { createUsageScanner } from "./usage-scanner";
 
@@ -36,6 +36,7 @@ describe("кэш отчётов статистики и смена снимка 
       services: {
         usage: createUsageScanner({ root, claudeProjectsDir: await makeTempDir(), warn: async () => undefined }),
         memory: createMemorySampler(),
+        codeSource: createStatsCodeSource(root, root, async () => undefined),
         warn: async () => undefined,
       },
       graphHealth: (snapshot, project) => projectGraphHealth(project, snapshot.tasks, root, root),

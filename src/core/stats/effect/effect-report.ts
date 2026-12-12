@@ -6,10 +6,10 @@ import { fixCommitEntry, retainedFixes, type FixCommitEntry } from "../code/fixe
 import { createdIn, isFixedNow, type TaskHistory } from "../history";
 import { median, smallest, sum } from "../../numbers";
 import { countBy } from "../../collections";
-import { period, type Period } from "../period";
+import type { Period } from "../period";
 import { grainPeriods } from "../report-periods";
 import { filterByProject, type ReportContext } from "../scope";
-import type { CollectedCode, CommitUnit, ProjectCode } from "../../code/types";
+import type { CollectedCode, ProjectCode } from "../../code/types";
 import type { EffectProject, EffectReport, EffectTotals, EffectPeriod, EffectNoise } from "../types";
 import { dayWindows } from "../days";
 import { statsPeriod, weekWindows } from "../weeks";
@@ -19,6 +19,7 @@ export const MIN_FIXES_FOR_ESTIMATE = 5;
 type OpenDeferred = { kind: "open"; history: TaskHistory };
 type FixedDeferred = { kind: "fixed"; history: TaskHistory; lines: number; testLines: number; at: number };
 type Deferred = OpenDeferred | FixedDeferred;
+type TimedUnit = { at: number; lines: number };
 type FixSize = { lines: number; testLines: number };
 type FixSample = FixSize & { category: Recorded<TaskCategory> | undefined };
 type Estimate = (category: Recorded<TaskCategory> | undefined) => FixSize | null;
@@ -33,11 +34,11 @@ export function effectReport(context: ReportContext, code: CollectedCode, wholeB
   const deferredByAgent = createdIn(histories, statsWindow).filter((history) => history.found === "incidental");
   const deferred = buildDeferred(deferredByAgent, retainedFixes(histories, now), code);
   const estimate = estimator(estimateSamples(retainedFixes(wholeBacklog.histories, now), code));
-  const adopted = projects.map((project) => ({ project, units: unitsSinceAdoption(project, histories, statsWindow) }));
-  const periodUnits = projects.flatMap(unitsOf).filter((unit) => statsWindow.contains(Date.parse(unit.date)));
+  const activity = projects.map((project) => projectActivity(project, histories, statsWindow));
+  const periodUnits = activity.flatMap(({ units }) => units);
   const totals = totalsOf(
     deferred,
-    adopted.flatMap(({ units }) => units),
+    activity.flatMap(({ adopted }) => adopted),
     estimate,
   );
   return {
@@ -47,12 +48,12 @@ export function effectReport(context: ReportContext, code: CollectedCode, wholeB
     totals: projects.length > 0 ? totals : { ...totals, noiseShare: null, noiseMissing: "no-repos" },
     weeks: effectPeriodsOf(weekWindows(now), deferred, periodUnits, estimate),
     days: effectPeriodsOf(dayWindows(now), deferred, periodUnits, estimate),
-    projects: adopted.map(({ project, units }) =>
+    projects: activity.map(({ project, adopted }) =>
       projectEffect(
         project,
         totalsOf(
           deferred.filter((item) => item.history.projectId === project.projectId),
-          units,
+          adopted,
           estimate,
         ),
       ),
@@ -60,14 +61,10 @@ export function effectReport(context: ReportContext, code: CollectedCode, wholeB
   };
 }
 
-function unitsOf(project: ProjectCode): CommitUnit[] {
-  return project.repos.flatMap((repo) => repo.units);
-}
-
-function unitsSinceAdoption(project: ProjectCode, histories: readonly TaskHistory[], statsWindow: Period): CommitUnit[] {
+function projectActivity(project: ProjectCode, histories: readonly TaskHistory[], statsWindow: Period) {
   const firstCreated = smallest(histories.filter((history) => history.projectId === project.projectId).map((history) => history.createdAt));
-  const adopted = period(firstCreated === null ? statsWindow.from : Math.max(statsWindow.from, firstCreated), statsWindow.to);
-  return unitsOf(project).filter((unit) => adopted.contains(Date.parse(unit.date)));
+  const units = project.repos.flatMap((repo) => repo.units.map(({ date, lines }) => ({ at: Date.parse(date), lines }))).filter(({ at }) => statsWindow.contains(at));
+  return { project, units, adopted: firstCreated === null ? units : units.filter(({ at }) => at >= firstCreated) };
 }
 
 function projectEffect({ projectId, name }: ProjectCode, { realLines, deferredTasks, fixedLines, estimatedLines, noiseShare }: EffectTotals): EffectProject {
@@ -118,7 +115,7 @@ function sizeOf(samples: readonly FixSample[]): FixSize | null {
   return { lines, testLines: lines * testShare };
 }
 
-function totalsOf(deferred: readonly Deferred[], units: readonly CommitUnit[], estimate: Estimate): EffectTotals {
+function totalsOf(deferred: readonly Deferred[], units: readonly TimedUnit[], estimate: Estimate): EffectTotals {
   const { fixed, open } = byKind(deferred);
   const estimated = estimatedSizeOf(open, estimate);
   const estimatedLines = estimated?.lines ?? null;
@@ -156,10 +153,10 @@ function estimatedSizeOf(open: readonly OpenDeferred[], estimate: Estimate): Fix
   return { lines: sum(sizes.map((size) => size.lines)), testLines: sum(sizes.map((size) => size.testLines)) };
 }
 
-function effectPeriodsOf(windows: readonly Period[], deferred: readonly Deferred[], periodUnits: readonly CommitUnit[], estimate: Estimate): EffectPeriod[] {
+function effectPeriodsOf(windows: readonly Period[], deferred: readonly Deferred[], periodUnits: readonly TimedUnit[], estimate: Estimate): EffectPeriod[] {
   const { fixed, open } = byKind(deferred);
   return windows.map((window) => {
-    const rawRealLines = sum(periodUnits.filter((unit) => window.contains(Date.parse(unit.date))).map((unit) => unit.lines));
+    const rawRealLines = sum(periodUnits.filter((unit) => window.contains(unit.at)).map((unit) => unit.lines));
     const fixedInWindow = fixed.filter((item) => window.contains(item.at));
     const openInWindow = open.filter((item) => window.contains(item.history.createdAt));
     const fixedLinesInWindow = sum(fixedInWindow.map((item) => item.lines));

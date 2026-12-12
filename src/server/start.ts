@@ -20,6 +20,7 @@ import { CHANGE_DEBOUNCE_MS, createChangeFeed } from "./change-feed";
 import { localHosts } from "./guards";
 import { createMemorySampler, type MemorySampler } from "./memory-sampler";
 import { localizedWarn, serverMessages, type ServerMessages } from "./messages";
+import { createStatsCodeSource } from "./stats-api";
 import { startSweeper } from "./sweeper";
 import { createUsageScanner, type UsageScanner } from "./usage-scanner";
 
@@ -63,7 +64,8 @@ export async function startServer({ root, port, home, env, platform, log, warn, 
   const memory = createMemorySampler({ now });
   const changes = createChangeFeed({ root, debounceMs: CHANGE_DEBOUNCE_MS, warn: warnLocalized });
   const allowedHosts = new Set<string>();
-  const app = createApp({ root, readLanguage, changes, allowedHosts, home, statsServices: { usage, memory, warn: warnLocalized }, staticDir, now });
+  const codeSource = createStatsCodeSource(root, home, warnLocalized);
+  const app = createApp({ root, readLanguage, changes, allowedHosts, home, statsServices: { usage, memory, codeSource, warn: warnLocalized }, staticDir, now });
 
   const maintenancePlan: MaintenancePlan = { trimRuns, sweepClosed: sweepClosedAndStamp, compactJournals: compactJournalsWhenDue, serviceLog: serviceLogToTrim(platform, home) };
   const maintain = async (): Promise<SweepReport | null> => runMaintenance(maintenancePlan, { root, now: now(), messages: coreMessages(await readLanguage()), warn });
@@ -80,6 +82,7 @@ export async function startServer({ root, port, home, env, platform, log, warn, 
     await stopBackground();
     await changes.close();
     await closeServer(server);
+    await codeSource.drain();
     if (pidFile !== undefined) await rm(pidFile, { force: true });
   };
 

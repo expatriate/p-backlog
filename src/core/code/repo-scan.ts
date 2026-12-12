@@ -11,21 +11,29 @@ export type RepoScan = {
   lines: FileLines[];
 };
 
-export async function scanRepo(git: GitRunner, repo: string, { refs, now, previous }: { refs: RepoRefs; now: Date; previous: RepoScan | undefined }): Promise<RepoScan | null> {
-  const { head, main } = refs;
-  if (head === null) return null;
+type ScanRequest = { refs: RepoRefs; now: Date; previous: RepoScan | undefined };
+
+export function scanRepo(git: GitRunner, repo: string, { refs: { head, main }, now, previous }: ScanRequest) {
+  if (head === null) return { code: Promise.resolve(null), effect: Promise.resolve(null) };
   const since = churnWindowStart(now);
-  const [commits, units, lines] = await Promise.all([
+  const code = Promise.all([
     extendHistory((range) => readCommitsSince(git, repo, since, range), head, historyOf(previous?.head, previous?.commits)),
-    main === null ? [] : extendHistory((range) => readUnits(git, repo, since, range), main, historyOf(previous?.main, previous?.units)),
     previous?.head === head ? previous.lines : readLines(git, repo, head),
-  ]);
-  if (commits === null || units === null || lines === null) return null;
-  return { head, main, commits: windowOf(commits, since), units: windowOf(units, since), lines };
+  ]).then(([commits, lines]): RepoScan | null => (commits === null || lines === null ? null : { head, main: null, commits: windowOf(commits, since), lines, units: [] }));
+  const changes = main === null ? [] : extendHistory((range) => readUnits(git, repo, since, range), main, historyOf(previous?.main, previous?.units));
+  const effect = Promise.all([code, changes]).then(([files, units]): RepoScan | null => (files === null || units === null ? null : { ...files, main, units: windowOf(units, since) }));
+  return { code, effect };
 }
 
-export function repoCodeOf(scan: RepoScan): RepoCode {
-  return { commits: scan.commits.map(({ paths }) => paths), lines: scan.lines, units: scan.units };
+export function repoCodeOf(scan: RepoScan, now: Date): RepoCode {
+  const since = churnWindowStart(now).getTime();
+  return { commits: inWindow(scan.commits, since).map(({ paths }) => paths), lines: scan.lines, units: inWindow(scan.units, since) };
+}
+
+function inWindow<T extends { date: string }>(entries: T[], since: number): T[] {
+  const oldest = entries.at(-1);
+  if (oldest === undefined || Date.parse(oldest.date) >= since) return entries;
+  return entries.filter(({ date }) => Date.parse(date) >= since);
 }
 
 type History<T> = { tip: string; entries: T[] };

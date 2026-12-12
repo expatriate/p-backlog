@@ -157,6 +157,32 @@ describe("страница статистики", () => {
     expect(await screen.findByText(/Строк журнала с неизвестным значением: 1\./)).toBeDefined();
   });
 
+  it("завершает первую загрузку отчёта и показывает изменения, пришедшие во время неё", async () => {
+    const firstReportReady: PromiseWithResolvers<void> = Promise.withResolvers();
+    const releaseFirstReport: PromiseWithResolvers<void> = Promise.withResolvers();
+    const { app, answerStatsWith } = await renderStatsWith(async (real) => {
+      const response = await real();
+      firstReportReady.resolve();
+      await releaseFirstReport.promise;
+      return response;
+    });
+    await firstReportReady.promise;
+    const releaseRefresh: PromiseWithResolvers<void> = Promise.withResolvers();
+    answerStatsWith(async (real) => {
+      await releaseRefresh.promise;
+      return real();
+    });
+
+    const taskPath = "spa/SPA-4.md";
+    await writeFiles(app.root, { [taskPath]: taskFile("SPA-4", { title: "Новая", created: "2026-09-18T10:00:00+03:00" }) });
+    await app.emitChange([join(app.root, taskPath)]);
+    releaseFirstReport.resolve();
+
+    await screen.findByText("создано 3, закрыто 1");
+    releaseRefresh.resolve();
+    expect(await screen.findByText("создано 4, закрыто 1")).toBeDefined();
+  });
+
   it("битые строки журнала, появившиеся после загрузки, объявляются через область статуса, существовавшую до них", async () => {
     const app = await renderApp(FILES, "/stats");
     await screen.findByRole("group", { name: "За неделю" });

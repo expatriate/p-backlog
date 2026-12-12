@@ -7,7 +7,7 @@ import { cx } from "../ui/cx";
 import { IconButton } from "../ui/IconButton";
 import { storedJson, useStoredValue } from "../ui/use-stored-value";
 import { useScrollbarActivity } from "../ui/use-scrollbar-activity";
-import type { StatsTab } from "../stats/stats-tabs";
+import { loadStatsPage, STATS_TABS, type StatsTab } from "../stats/stats-tabs";
 import { useStatsTab } from "../stats/use-stats-tab";
 import { GraphNotes } from "./GraphNotes";
 import { LanguageSwitch } from "./LanguageSwitch";
@@ -19,6 +19,10 @@ import styles from "./AppLayout.module.css";
 const sectionLinkClass = cx(rows.item, styles.sectionLink);
 const sidebarPreference = storedJson(z.boolean());
 
+function preloadOverview() {
+  void Promise.allSettled([loadStatsPage(), STATS_TABS[0].load()]);
+}
+
 export function AppLayout() {
   const { layout } = useMessages();
   const [compact = false, setCompact] = useStoredValue("p-backlog.sidebar-collapsed", sidebarPreference);
@@ -29,6 +33,7 @@ export function AppLayout() {
   const signalCount = signals.data?.signals.length ?? 0;
   const statsTab = useStatsTab();
   const onStats = statsTab !== undefined;
+  const statsLink = { onMouseEnter: preloadOverview, onFocus: preloadOverview, title: compact ? layout.statsNav : undefined };
   const scopePath = (id?: string) => (onStats ? statsTabPath(statsTab.key, id) : listPath(id));
   const scopeSearch = onStats ? "" : search;
 
@@ -47,7 +52,7 @@ export function AppLayout() {
             </Link>
           </li>
           <li>
-            <Link to={statsPath(projectId)} className={sectionLinkClass} aria-current={statsCurrent(statsTab)} title={compact ? layout.statsNav : undefined}>
+            <Link to={statsPath(projectId)} className={sectionLinkClass} aria-current={statsCurrent(statsTab)} {...statsLink}>
               {compact && <SectionIcon stats />}
               <span className={compact ? "visually-hidden" : rows.name}>{layout.statsNav}</span>
               {signalCount > 0 && (
