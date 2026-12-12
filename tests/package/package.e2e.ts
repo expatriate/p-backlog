@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import packageManifest from "../../package.json";
 import { claudeStopHookFor } from "../../src/cli/agents/claude-hooks";
 import { freePort } from "../../src/cli/testing/free-port";
 import { gitCommitAll, makeGitRepo, makeTempDir, writeFiles } from "../../src/core/store/testing/temp-dirs";
@@ -19,12 +20,10 @@ let work: string;
 beforeAll(async () => {
   work = await realpath(await mkdtemp(join(tmpdir(), "backlog-package-test-")));
   const npmEnv = { ...process.env, HOME: join(work, "npm-home"), USERPROFILE: join(work, "npm-home"), npm_config_cache: join(work, "npm-cache") };
-  const npm = (args: string[], options: { cwd?: string } = {}) => execFileSync("npm", isWindows ? args.map(quoteForWindowsShell) : args, { ...options, encoding: "utf8", shell: isWindows, env: npmEnv });
-  const destination = process.env.BACKLOG_PACKAGE_DIR ?? work;
-  const packed = npm(["pack", "--ignore-scripts", "--pack-destination", destination, "--json"], { cwd: repoRoot });
-  const tarball = join(destination, JSON.parse(packed)[0].filename);
+  const tarball = join(repoRoot, "dist", `${packageManifest.name}-${packageManifest.version}.tgz`);
   prefix = join(work, "prefix");
-  npm(["install", "-g", "--prefix", prefix, tarball]);
+  const args = ["install", "-g", "--prefix", prefix, tarball];
+  execFileSync("npm", isWindows ? args.map(quoteForWindowsShell) : args, { shell: isWindows, env: npmEnv });
   backlogBin = isWindows ? join(prefix, "backlog.cmd") : join(prefix, "bin", "backlog");
   packageDir = isWindows ? join(prefix, "node_modules", "p-backlog") : join(prefix, "lib", "node_modules", "p-backlog");
 }, 300_000);

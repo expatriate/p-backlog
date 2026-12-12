@@ -58,7 +58,7 @@
     "test:e2e": "playwright test --project=chromium",
     "screenshots": "npm run build && tsx scripts/screenshots/make.ts",
     "plugins": "tsx scripts/build-plugins.ts",
-    "test:package": "npm run build && vitest run --config vitest.package.config.ts",
+    "test:package": "npm pack --ignore-scripts=false --pack-destination dist && vitest run --config vitest.package.config.ts",
     "prepare": "npm run build",
     "test:coverage": "vitest run --coverage",
     "knip": "knip",
