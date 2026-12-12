@@ -22,8 +22,9 @@ async function sampleRepo(): Promise<string> {
 }
 
 const readCode = async (git: GitRunner, repo: string, since: Date) => {
-  const scan = await scanRepo(git, repo, { refs: await readRefs(git, repo), now: new Date(since.getTime() + CHURN_DAYS * DAY_MS), previous: undefined });
-  return scan === null ? null : repoCodeOf(scan);
+  const now = new Date(since.getTime() + CHURN_DAYS * DAY_MS);
+  const scan = await scanRepo(git, repo, { refs: await readRefs(git, repo), now, previous: undefined }).effect;
+  return scan === null ? null : repoCodeOf(scan, now);
 };
 
 const FIX_DATE = "2026-09-11T10:00:00+03:00";

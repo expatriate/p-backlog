@@ -49,8 +49,9 @@ export async function projectDirNames(root: string): Promise<string[]> {
   return (await projectEntries(root)).filter((entry) => entry.kind === "directory").map((entry) => entry.name);
 }
 
-export async function loadBacklog(root: string): Promise<LoadedBacklog> {
-  const parts = await Promise.all((await projectEntries(root)).map((entry) => loadProjectEntry(root, entry)));
+export async function loadBacklog(root: string, previousTasks: readonly Task[] = []): Promise<LoadedBacklog> {
+  const previous = new Map(previousTasks.map((task) => [task.path, task]));
+  const parts = await Promise.all((await projectEntries(root)).map((entry) => loadProjectEntry(root, entry, previous)));
   return {
     projects: parts.flatMap((part) => part.projects).sort((a, b) => a.id.localeCompare(b.id)),
     tasks: parts.flatMap((part) => part.tasks).sort((a, b) => compareIds(a.id, b.id)),
@@ -58,13 +59,13 @@ export async function loadBacklog(root: string): Promise<LoadedBacklog> {
   };
 }
 
-async function loadProjectEntry(root: string, { name, kind }: ListedEntry): Promise<LoadedBacklog> {
+async function loadProjectEntry(root: string, { name, kind }: ListedEntry, previous: ReadonlyMap<string, Task>): Promise<LoadedBacklog> {
   const path = join(root, name);
-  if (kind === "directory") return loadProjectDir(path, name);
+  if (kind === "directory") return loadProjectDir(path, name, previous);
   return { projects: [], tasks: [], errors: [{ path, projectId: name, fileKind: "project", problems: [{ code: "link-unreachable" }], hiddenTasks: [], claimedRepos: [] }] };
 }
 
-async function loadProjectDir(dir: string, projectId: string): Promise<LoadedBacklog> {
+async function loadProjectDir(dir: string, projectId: string, previous: ReadonlyMap<string, Task>): Promise<LoadedBacklog> {
   const projectPath = join(dir, PROJECT_FILE);
   const bytes = await readBytesOrNull(projectPath);
   if (bytes === null) return { projects: [], tasks: [], errors: [] };
@@ -77,7 +78,7 @@ async function loadProjectDir(dir: string, projectId: string): Promise<LoadedBac
   }
 
   const taskEntries = (await listDir(dir)).filter((entry) => isTaskFileName(entry.name)).map((entry) => ({ path: join(dir, entry.name), entry }));
-  const loaded = await Promise.all(taskEntries.map(async ({ path, entry }) => ({ path, result: await loadTaskEntry(path, entry, project.value) })));
+  const loaded = await Promise.all(taskEntries.map(async (task) => ({ path: task.path, result: await loadTaskEntry(task, project.value, previous.get(task.path)) })));
   return {
     projects: [project.value],
     tasks: loaded.flatMap(({ result }) => (result?.ok ? [result.value] : [])),
@@ -85,13 +86,16 @@ async function loadProjectDir(dir: string, projectId: string): Promise<LoadedBac
   };
 }
 
-async function loadTaskEntry(path: string, entry: Dirent, project: Project): Promise<ParseResult<Task> | null> {
-  if (entry.isFile()) return loadTaskFile(path, project);
+async function loadTaskEntry({ path, entry }: { path: string; entry: Dirent }, project: Project, previous: Task | undefined): Promise<ParseResult<Task> | null> {
+  if (entry.isFile()) return loadTaskFile(path, project, previous);
   return { ok: false, problems: [{ code: entry.isSymbolicLink() ? "task-is-link" : "not-a-file" }] };
 }
 
-async function loadTaskFile(path: string, project: Project): Promise<ParseResult<Task> | null> {
-  const parsed = await parseDocumentOrNull(path, (text) => parseTaskFile(text, { projectId: project.id, path, version: contentVersion(text) }));
+async function loadTaskFile(path: string, project: Project, previous: Task | undefined): Promise<ParseResult<Task> | null> {
+  const parsed = await parseDocumentOrNull<Task>(path, (text) => {
+    const version = contentVersion(text);
+    return previous?.version === version ? { ok: true, value: previous } : parseTaskFile(text, { projectId: project.id, path, version });
+  });
   if (parsed === null || !parsed.ok) return parsed;
   const stem = basename(path, ".md");
   if (parsed.value.id !== stem) return { ok: false, problems: [{ code: "id-mismatch", id: parsed.value.id, file: stem }] };

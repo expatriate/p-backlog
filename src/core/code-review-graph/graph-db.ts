@@ -51,7 +51,8 @@ function readMetadata(db: DatabaseSync): Map<string, string> {
 }
 
 function codeGraph(db: DatabaseSync, repo: string): CodeGraph {
-  const fileNode = db.prepare("select file_hash from nodes where kind = 'File' and file_path = ?");
+  // Unary + keeps SQLite from scanning every File via the low-selectivity kind index.
+  const fileNode = db.prepare("select file_hash from nodes where file_path = ? and +kind = 'File'");
   const enclosing = db.prepare(
     "select qualified_name, kind, line_start, line_end from nodes where file_path = ? and kind != 'File' and line_start <= ? and line_end >= ? order by line_end - line_start asc limit 1",
   );

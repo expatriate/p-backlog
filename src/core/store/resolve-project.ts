@@ -3,7 +3,7 @@ import type { PathErrorHandler } from "../errors";
 import { runGit, runGitSync } from "../git/run";
 import { projectIdBase } from "../model/ids";
 import type { ParseError, Project, ProjectFileError } from "../model/types";
-import { attemptReportingFailure, attemptReportingFailureSync, realpathOrNull } from "./fs-utils";
+import { attemptReportingFailure, attemptReportingFailureSync, realpathOrNull, statOrNull } from "./fs-utils";
 import { unparsedProjectFiles } from "./load";
 import { expandHome, relativeInside } from "./paths";
 
@@ -26,6 +26,7 @@ function findGitRoots(dir: string): GitRoots | null {
 }
 
 async function findGitRootsAsync(dir: string): Promise<GitRoots | null> {
+  if (isAbsolute(dir) && (await statOrNull(dir)) === null) return null;
   const parsed = parseRevParse(dir, await runGit(dir, SHOW_ROOTS));
   if (parsed === null) return null;
   return rootsOf(parsed, parsed.isMainWorktree ? null : await runGit(dir, LIST_WORKTREES));

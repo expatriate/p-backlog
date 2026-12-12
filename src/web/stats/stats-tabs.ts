@@ -10,3 +10,5 @@ export const STATS_TABS = [
   { key: "effect", load: async () => ({ Component: (await import("./EffectTab")).EffectTab }) },
   { key: "cost", load: async () => ({ Component: (await import("./CostTab")).CostTab }) },
 ] as const satisfies readonly StatsTab[];
+
+export const loadStatsPage = async () => ({ Component: (await import("./StatsPage")).StatsPage });

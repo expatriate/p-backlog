@@ -5,6 +5,7 @@ import type { Task } from "../../core/model/types";
 import { loadBacklog } from "../../core/store/load";
 import { readLanguageOrLocale, writeSettings } from "../../core/store/settings";
 import { makeTempDir, projectFile, taskFile, writeFiles } from "../../core/store/testing/temp-dirs";
+import { createStatsCodeSource } from "../stats-api";
 import { createApp } from "../app";
 import { createMemorySampler, type MemorySampler } from "../memory-sampler";
 import { createUsageScanner, type UsageScanner } from "../usage-scanner";
@@ -40,6 +41,7 @@ export async function makeTestApp(files: Record<string, string>, options: TestAp
   const usage = createUsageScanner({ root, claudeProjectsDir: options.transcriptsDir ?? (await makeTempDir()), warn: async () => undefined, now: () => TEST_NOW });
   const memory = createMemorySampler();
 
+  const codeSource = createStatsCodeSource(root, root, async () => undefined);
   const app = createApp({
     root,
     readLanguage: () =>
@@ -49,7 +51,7 @@ export async function makeTestApp(files: Record<string, string>, options: TestAp
     changes,
     allowedHosts: new Set([TEST_HOST]),
     home: root,
-    statsServices: { usage, memory, warn: async () => undefined },
+    statsServices: { usage, memory, codeSource, warn: async () => undefined },
     staticDir: options.staticDir,
     now: () => TEST_NOW,
   });
@@ -72,6 +74,7 @@ export async function makeTestApp(files: Record<string, string>, options: TestAp
   onTestFinished(async () => {
     await changes.close();
     await Promise.allSettled(inFlight);
+    await codeSource.drain();
     await usage.stop();
     memory.stop();
   });

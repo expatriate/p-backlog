@@ -106,7 +106,7 @@ function collectEvent(item: Known, event: JournalEvent): void {
 
 export function isOpenAt(history: TaskHistory, moment: number): boolean {
   if (history.createdAt > moment) return false;
-  const last = history.transitions.filter((transition) => transition.at <= moment).at(-1);
+  const last = history.transitions.findLast((transition) => transition.at <= moment);
   if (last !== undefined) return !isClosed(last.to);
   const first = history.transitions[0];
   return first?.from === undefined || !isClosed(first.from);
@@ -126,8 +126,8 @@ export function lastingClosingsIn(histories: readonly TaskHistory[], span: Span)
 }
 
 function lastingClosingOf({ transitions }: TaskHistory): Transition | undefined {
-  const sinceLastReopening = transitions.slice(transitions.findLastIndex(isReopening) + 1);
-  return sinceLastReopening.findLast(isClosingChange);
+  const lastChange = transitions.findLast((transition) => isClosingChange(transition) || isReopening(transition));
+  return lastChange !== undefined && isClosingChange(lastChange) ? lastChange : undefined;
 }
 
 export function createdIn(histories: readonly TaskHistory[], span: Span): TaskHistory[] {

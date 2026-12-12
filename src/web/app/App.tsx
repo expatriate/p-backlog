@@ -4,7 +4,7 @@ import { listPath, ROUTE_PATTERNS, statsTabSegment } from "../../core/api/web-pa
 import { useMessages } from "../i18n";
 import { AppLayout } from "../layout/AppLayout";
 import { TaskListPage } from "../list/TaskListPage";
-import { STATS_TABS } from "../stats/stats-tabs";
+import { loadStatsPage, STATS_TABS } from "../stats/stats-tabs";
 import { focusDropped } from "../ui/focus-dropped";
 import { PageHeading, PageMessage } from "../ui/Page";
 import { useDocumentTitle } from "../ui/use-document-title";
@@ -20,8 +20,6 @@ const STATS_TAB_ROUTES: RouteObject[] = [
   }),
   LEGACY_FLOW_TAB_ALIAS,
 ];
-
-const loadStatsPage = async () => ({ Component: (await import("../stats/StatsPage")).StatsPage });
 
 export const routes: RouteObject[] = [
   {
