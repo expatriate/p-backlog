@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.14.22
+
+- Effect excludes artificial changes at shallow Git history boundaries and refreshes the chart when more history becomes available.
+- Effect no longer waits for Code to count file lines after a branch change.
+
 ## 0.14.21
 
 - Effect refreshes faster after a pause. It skips repeated Git searches for missing commits until the repository changes or the cache expires.

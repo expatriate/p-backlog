@@ -102,7 +102,7 @@ export function createStatsApi({ root, readLanguage, now, home, services: { usag
   const statsOfEffect: ScopedReport<EffectReport> = async ({ context, projectId, at, projects, wholeBacklogContext, git }) => {
     const scopedContext = await context();
     const backlogContext = projectId === undefined ? scopedContext : await wholeBacklogContext();
-    const [code, fixCommits] = await Promise.all([git.collect(projectsInScope(projects, projectId), at, "effect"), git.fixCommits(projects, fixRequests(backlogContext.histories, at), at)]);
+    const [code, fixCommits] = await Promise.all([git.collect(projectsInScope(projects, projectId), at, "activity"), git.fixCommits(projects, fixRequests(backlogContext.histories, at), at)]);
     return effectReport(scopedContext, { ...code, fixCommits }, backlogContext);
   };
 

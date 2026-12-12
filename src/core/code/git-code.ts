@@ -1,5 +1,6 @@
 import { FIELD, RECORD, resolveCommits, type GitRunner } from "../git/run";
 import { sum } from "../numbers";
+import { readShallowBoundaries } from "./shallow";
 import type { CommitUnit, FileLines } from "./types";
 
 const LOCK_FILES = ["package-lock.json", "yarn.lock", "pnpm-lock.yaml"];
@@ -9,25 +10,25 @@ export const CHURN_EXCLUDES = [...LOCK_EXCLUDES, ...NON_CODE_EXTENSIONS.map((ext
 const HEAD = "HEAD";
 export const MAIN_REFS = ["origin/HEAD", "main", "master"];
 
-export type RepoRefs = { head: string | null; main: string | null };
+export type RepoRefs = { shallow?: string; head: string | null; main: string | null };
 
-export async function readRefs(git: GitRunner, repo: string): Promise<RepoRefs> {
+export async function readRefs(git: GitRunner, repo: string, shallowFileContents?: string): Promise<RepoRefs> {
   const commits = (await resolveCommits(git, repo, [HEAD, ...MAIN_REFS])) ?? new Map<string, string>();
   const head = commits.get(HEAD) ?? null;
   const main = MAIN_REFS.map((ref) => commits.get(ref)).find((commit) => commit !== undefined);
-  return { head, main: main ?? head };
+  if (head === null) return { head: null, main: null };
+  const shallow = await readShallowBoundaries(git, repo, shallowFileContents);
+  return shallow === null ? { head: null, main: null } : { head, main: main ?? head, shallow };
 }
 
-export type HistoryRange = { tip: string; after?: string | undefined };
+export type HistoryRange = { tip: string; shallow: string; after?: string | undefined };
 
 export type HistoryRead<T> = { entries: T[]; reachesAfter: boolean };
 
 export type ScannedCommit = { date: string; paths: string[] };
 
 export async function readCommitsSince(git: GitRunner, repo: string, since: Date, range: HistoryRange): Promise<HistoryRead<ScannedCommit> | null> {
-  const output = await git(repo, [
-    "log",
-    revisionsOf(range),
+  const output = await historyLog(git, repo, range, [
     "--full-history",
     "--sparse",
     `--since=${since.toISOString()}`,
@@ -52,9 +53,7 @@ export async function readCommitsSince(git: GitRunner, repo: string, since: Date
 }
 
 export async function readUnits(git: GitRunner, repo: string, since: Date, range: HistoryRange): Promise<HistoryRead<CommitUnit> | null> {
-  const output = await git(repo, [
-    "log",
-    revisionsOf(range),
+  const output = await historyLog(git, repo, range, [
     "--first-parent",
     "--sparse",
     "--diff-merges=first-parent",
@@ -79,12 +78,18 @@ export async function readUnits(git: GitRunner, repo: string, since: Date, range
 }
 
 export async function readLines(git: GitRunner, repo: string, head: string): Promise<FileLines[] | null> {
-  const output = await git(repo, ["grep", "-I", "-c", "-z", "", head, "--", ".", ...LOCK_EXCLUDES]);
+  const output = await git(repo, ["grep", "--no-color", "-I", "-c", "-z", "", head, "--", ".", ...LOCK_EXCLUDES]);
   return output === null ? null : parseLines(output, `${head}:`);
 }
 
-function revisionsOf({ tip, after }: HistoryRange): string {
-  return after === undefined ? tip : `${after}..${tip}`;
+export function historyLog(git: GitRunner, repo: string, { tip, after, shallow }: HistoryRange, options: string[]) {
+  const range = after === undefined ? tip : `${after}..${tip}`;
+  if (!shallow) return git(repo, ["log", "--no-color", range, ...options]);
+  const exclusions = shallow
+    .split("\n")
+    .map((id) => `^${id}\n`)
+    .join("");
+  return git(repo, ["log", "--no-color", range, "--stdin", ...options], exclusions);
 }
 
 function parseHistoryHeader(header: string): { parents: string[]; date: string } {

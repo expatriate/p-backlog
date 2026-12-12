@@ -9,7 +9,7 @@ const MAX_REF_BYTES = 4096;
 const SYMBOLIC_REF = /^ref: (refs\/(?:heads|remotes)\/[\w./-]+)$/u;
 const REF_PATHS = ["HEAD", ...MAIN_REFS.flatMap((name) => [name, `refs/${name}`, `refs/tags/${name}`, `refs/heads/${name}`, `refs/remotes/${name}`, `refs/remotes/${name}/HEAD`])];
 
-type RefSnapshot = { stamp: string; head: string; main: string };
+type RefSnapshot = { stamp: string; shallow: string; head: string; main: string };
 type CachedRefs = { stamp: string; refs: RepoRefs };
 
 export function cachedRefReader(git: GitRunner) {
@@ -19,7 +19,7 @@ export function cachedRefReader(git: GitRunner) {
     const previous = cached.get(repo);
     if (previous && previous.stamp === current?.stamp) return previous.refs;
     cached.delete(repo);
-    const refs = await readRefs(git, repo);
+    const refs = await readRefs(git, repo, current?.shallow);
     if (current && current.head === refs.head && current.main === refs.main) cached.set(repo, { stamp: current.stamp, refs });
     return refs;
   };
@@ -43,8 +43,9 @@ async function refSnapshot(repo: string): Promise<RefSnapshot | null> {
     const main = branches.find(Boolean) || head;
     const objectState = await objectStamp(dir, new Set([head, main]));
     if (objectState === null) return null;
-    const stamp = JSON.stringify([config.ino, config.ctimeMs, head, branches, objectState]);
-    return { stamp, head, main };
+    const shallow = (await readTextOrNull(join(dir, "shallow"))) ?? "";
+    const stamp = JSON.stringify([config.ino, config.ctimeMs, head, branches, objectState, shallow]);
+    return { stamp, head, main, shallow };
   } catch (error) {
     if (errorCode(error)) return null;
     throw error;
