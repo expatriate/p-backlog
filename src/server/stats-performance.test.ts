@@ -40,7 +40,7 @@ async function squashedTasks(home: string) {
   return files;
 }
 
-it("прогрев объединяет поиск squash, повторное открытие Кода и Эффекта требует только общей проверки веток", async () => {
+it("прогрев объединяет поиск squash, повторное открытие Кода и Эффекта обходится без процессов Git", async () => {
   const home = await makeTempDir();
   const counter = countingGit();
   const store = createCodeCacheFile(home);
@@ -58,5 +58,5 @@ it("прогрев объединяет поиск squash, повторное о
   const [code, effect] = await Promise.all([backlog.request("/api/stats/code"), backlog.request("/api/stats/effect")]);
   expect(await code.json()).toMatchObject({ density: { projects: [{ lines: FIX_COUNT + 1 }] } });
   expect(await effect.json()).toMatchObject({ totals: { realLines: FIX_COUNT } });
-  expect(counter.processes()).toBeLessThanOrEqual(REF_CHECK_BUDGET);
+  expect(counter.processes()).toBe(0);
 }, 30000);

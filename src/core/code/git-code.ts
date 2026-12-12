@@ -7,7 +7,7 @@ const LOCK_EXCLUDES = LOCK_FILES.map((name) => `:!*${name}`);
 const NON_CODE_EXTENSIONS = [".md", ".mdx", ".svg"];
 export const CHURN_EXCLUDES = [...LOCK_EXCLUDES, ...NON_CODE_EXTENSIONS.map((ext) => `:!*${ext}`)];
 const HEAD = "HEAD";
-const MAIN_REFS = ["origin/HEAD", "main", "master"];
+export const MAIN_REFS = ["origin/HEAD", "main", "master"];
 
 export type RepoRefs = { head: string | null; main: string | null };
 
