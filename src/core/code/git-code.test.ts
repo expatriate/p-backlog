@@ -77,6 +77,42 @@ describe("когда исправление попало в основную в�
     expect(counting.processes()).toBeLessThanOrEqual(5);
   });
 
+  it("общий поиск squash различает одинаковые заголовки по пути и берёт первое подходящее слияние", async () => {
+    const { repo, fix } = await fixOnBranch();
+    gitCheckout(repo, "fix");
+    await writeFiles(repo, { "src/c.ts": "c" });
+    gitCommitAll(repo, "fix: таймаут загрузки", "2026-09-13T10:00:00+03:00");
+    const other = gitShortHead(repo);
+    gitCheckout(repo, "master");
+    await writeFiles(repo, { "src/c.ts": "старое изменение" });
+    gitCommitAll(repo, "fix: таймаут загрузки", "2026-09-12T11:00:00+03:00");
+    await writeFiles(repo, { "src/a.ts": "a" });
+    gitCommitAll(repo, "Пакет (#10)\n\n- fix: таймаут загрузки", MERGE_DATE);
+    await writeFiles(repo, { "src/a.ts": "ещё" });
+    gitCommitAll(repo, "fix: таймаут загрузки (#11)", "2026-09-17T10:00:00+03:00");
+
+    const mainCommit = (await readRefs(runGit, repo)).main;
+    const dates = await readFixCommits(runGit, repo, { hashes: [other, fix], mainCommit });
+
+    expect(dates?.get(fix)?.landedAt).toBe(MERGE_DATE);
+    expect(dates?.get(other)).toMatchObject({ date: "2026-09-13T10:00:00+03:00" });
+    expect(dates?.get(other)?.landedAt).toBeUndefined();
+  });
+
+  it("сохраняет начальные пробелы заголовка в списке исправлений squash", async () => {
+    const { repo, fix } = await fixOnBranch();
+    gitCheckout(repo, "fix");
+    await writeFiles(repo, { "src/c.ts": "c" });
+    gitCommitAll(repo, "  fix: leading space", "2026-09-13T10:00:00+03:00");
+    const indented = gitShortHead(repo);
+    gitCheckout(repo, "master");
+    gitMergeSquash(repo, "fix");
+    gitCommitAll(repo, "batch\n\n-   fix: leading space (#202)", MERGE_DATE);
+    const dates = await readFixCommits(runGit, repo, { hashes: [fix, indented], mainCommit: (await readRefs(runGit, repo)).main });
+    expect(dates?.get(indented)?.landedAt).toBe(MERGE_DATE);
+    expect(dates?.get(fix)?.landedAt).toBeUndefined();
+  });
+
   it("коммит ветки, слитой merge-коммитом, — в дату слияния", async () => {
     const { repo, fix } = await fixOnBranch();
     gitMergeNoFastForward(repo, "fix", MERGE_DATE);

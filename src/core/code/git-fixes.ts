@@ -1,15 +1,12 @@
 import { firstParentLanding, recentLandingDates, type LandingDates } from "../git/landing";
-import { FIELD, literalPathspecs, RECORD, resolveCommits, type GitRunner } from "../git/run";
+import { FIELD, RECORD, resolveCommits, type GitRunner } from "../git/run";
 import { CHURN_EXCLUDES, numstatLines, records } from "./git-code";
+import { squashDates, type SquashCandidate } from "./squash-dates";
 import { isTestPath } from "./test-paths";
 import type { FixCommit } from "./types";
 
 const AGENT_TRAILER = /^claude/i;
 const RENAME_ARROW = " => ";
-const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;
-// git log --extended-regexp is POSIX ERE: no \s, \d or (?:), so classes are spelled [[:space:]] and [0-9].
-const LIST_BULLET = "([*-][[:space:]]+)?";
-const PULL_REQUEST_SUFFIX = "([[:space:]]*\\(#[0-9]+\\))?";
 
 export type FixCommitsRequest = { hashes: readonly string[]; mainCommit: string | null };
 
@@ -23,7 +20,7 @@ type FixHeader = { full: string; date: string; subject: string; byAgent: boolean
 
 type FixChanges = { lines: number; testLines: number; paths: string[] };
 
-type LandingQuestion = { fix: FixHeader; paths: readonly string[]; mainCommit: string; landings: LandingDates | null };
+type LandingQuestion = { fix: FixHeader; mainCommit: string; landings: LandingDates | null };
 
 async function readFixBatch(git: GitRunner, repo: string, fullHashes: ReadonlyMap<string, string>, mainCommit: string | null): Promise<Map<string, FixCommit> | null> {
   const commits = [...new Set(fullHashes.values())];
@@ -34,19 +31,24 @@ async function readFixBatch(git: GitRunner, repo: string, fullHashes: ReadonlyMa
   ]);
   if (headers === null || stats === null) return null;
   const changedLines = new Map(parseFixStats(stats));
+  const candidates: SquashCandidate[] = [];
   const byFullHash = new Map(
     await Promise.all(
       parseFixHeaders(headers).map(async (header): Promise<[string, FixCommit]> => {
         const { lines, testLines, paths } = changedLines.get(header.full) ?? { lines: 0, testLines: 0, paths: [] };
-        const landedAt = mainCommit === null ? undefined : await landingDate(git, repo, { fix: header, paths, mainCommit, landings });
+        const landedAt = mainCommit === null ? undefined : await landingDate(git, repo, { fix: header, mainCommit, landings });
+        if (mainCommit !== null && landedAt === undefined && header.subject && paths.length) candidates.push({ ...header, paths });
         return [header.full, { date: header.date, byAgent: header.byAgent, lines, testLines, ...(landedAt === undefined ? {} : { landedAt }) }];
       }),
     ),
   );
+  const squashes = mainCommit === null ? null : await squashDates(git, repo, mainCommit, candidates);
   return new Map(
     [...fullHashes].flatMap(([hash, full]): [string, FixCommit][] => {
       const commit = byFullHash.get(full);
-      return commit === undefined ? [] : [[hash, commit]];
+      if (commit === undefined) return [];
+      const landedAt = squashes?.get(full);
+      return [[hash, landedAt ? { ...commit, landedAt } : commit]];
     }),
   );
 }
@@ -58,25 +60,13 @@ function parseFixHeaders(output: string): FixHeader[] {
   });
 }
 
-async function landingDate(git: GitRunner, repo: string, { fix, paths, mainCommit, landings }: LandingQuestion): Promise<string | undefined> {
+async function landingDate(git: GitRunner, repo: string, { fix, mainCommit, landings }: LandingQuestion): Promise<string | undefined> {
   if (fix.full === mainCommit) return fix.date;
   const known = landings?.dates.get(fix.full);
   if (known !== undefined) return known;
   const landing = landings?.complete ? null : await firstParentLanding(git, repo, fix.full, mainCommit);
   if (landing !== null) return landing.firstParent === fix.full ? fix.date : landing.committedAt;
-  if (fix.subject === "" || paths.length === 0) return undefined;
-  const pathspecs = literalPathspecs(paths);
-  const squashes = await git(repo, ["log", mainCommit, "--first-parent", `--since=${fix.date}`, "--extended-regexp", `--grep=${subjectLinePattern(fix.subject)}`, "--format=tformat:%cI", "--", ...pathspecs]);
-  return lastLine(squashes) || undefined;
-}
-
-function subjectLinePattern(subject: string): string {
-  const escaped = subject.replace(REGEX_SPECIAL, "\\$&");
-  return `^[[:space:]]*${LIST_BULLET}${escaped}${PULL_REQUEST_SUFFIX}[[:space:]]*$`;
-}
-
-function lastLine(output: string | null): string {
-  return output?.trim().split("\n").at(-1) ?? "";
+  return undefined;
 }
 
 function parseFixStats(output: string): [string, FixChanges][] {
