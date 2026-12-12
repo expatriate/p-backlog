@@ -1,30 +1,28 @@
-import { contentVersion } from "../store/fs-utils";
 import { emptyCodeCache, type CodeCacheErrorKind, type CodeCacheSnapshot, type CodeCacheStore } from "./code-cache";
 import { fillMissing, snapshotOf, type CodeMemory } from "./code-memory";
 
 export type CachePersistence = { restore: () => Promise<void>; persist: () => Promise<void> };
 
 export function cachePersistence(memory: CodeMemory, store: CodeCacheStore | undefined, onError: (kind: CodeCacheErrorKind, error: unknown) => void): CachePersistence {
-  let storedFingerprint: string | null = null;
+  let stored: CodeCacheSnapshot | null = null;
   let restored: Promise<void> | null = null;
   let writing: Promise<void> = Promise.resolve();
   return {
     restore: () => {
       restored ??= readSnapshot(store, onError).then((snapshot) => {
         fillMissing(memory, snapshot);
-        storedFingerprint = fingerprintOf(snapshotOf(memory));
+        stored = snapshotOf(memory);
       });
       return restored;
     },
     persist: () => {
       if (store === undefined) return writing;
+      if (stored && unchanged(memory, stored)) return writing;
       const snapshot = snapshotOf(memory);
-      const fingerprint = fingerprintOf(snapshot);
-      if (fingerprint === storedFingerprint) return writing;
-      storedFingerprint = fingerprint;
+      stored = snapshot;
       writing = writing.then(() =>
         store.write(snapshot).catch((error: unknown) => {
-          storedFingerprint = null;
+          if (stored === snapshot) stored = null;
           onError("write", error);
         }),
       );
@@ -42,6 +40,12 @@ async function readSnapshot(store: CodeCacheStore | undefined, onError: (kind: C
   }
 }
 
-function fingerprintOf(snapshot: CodeCacheSnapshot): string {
-  return contentVersion(JSON.stringify(snapshot));
+function unchanged(memory: CodeMemory, stored: CodeCacheSnapshot): boolean {
+  return sameEntries(memory.repos, stored.repos) && sameEntries(memory.fixes, stored.fixes) && sameEntries(memory.checkedAt, stored.checkedAt) && sameEntries(memory.changes, stored.changes);
+}
+
+function sameEntries<T>(entries: ReadonlyMap<string, T>, stored: Record<string, T>): boolean {
+  if (entries.size !== Object.keys(stored).length) return false;
+  for (const [key, value] of entries) if (stored[key] !== value) return false;
+  return true;
 }

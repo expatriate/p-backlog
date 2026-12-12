@@ -4,6 +4,7 @@ import { UNKNOWN, type Recorded } from "../../journal/events";
 import type { TaskCategory } from "../../model/types";
 import { fixCommitEntry, retainedFixes, type FixCommitEntry } from "../code/fixes";
 import { createdIn, isFixedNow, type TaskHistory } from "../history";
+import { remembered } from "../../remembered";
 import { median, smallest, sum } from "../../numbers";
 import { countBy } from "../../collections";
 import type { Period } from "../period";
@@ -101,9 +102,11 @@ function estimateSamples(histories: readonly TaskHistory[], code: CollectedCode)
 
 function estimator(samples: readonly FixSample[]): Estimate {
   const overall = sizeOf(samples);
+  if (overall === null) return () => null;
+  const byCategory = new Map<TaskCategory, FixSize>();
   return (category) => {
     if (category === undefined || category === UNKNOWN) return overall;
-    return sizeOf(samples.filter((sample) => sample.category === category)) ?? overall;
+    return remembered(byCategory, category, () => sizeOf(samples.filter((sample) => sample.category === category)) ?? overall);
   };
 }
 

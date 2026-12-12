@@ -3,7 +3,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { DAY_MS, formatLocalDay } from "../model/dates";
+import { DAY_MS, formatLocalDay, MINUTE_MS } from "../model/dates";
 import type { Project } from "../model/types";
 import { gitCheckout, gitCommitAll, gitMergeNoFastForward, gitMergeSquash, gitShortHead, makeGitRepo, makeTempDir, writeFiles } from "../store/testing/temp-dirs";
 import { CODE_CACHE_FILE, createCodeCacheFile, type CodeCacheStore } from "./code-cache";
@@ -177,6 +177,38 @@ describe("сбор данных git по проектам", () => {
     expect(Object.keys(retained.repos).sort()).toEqual([a, c].sort());
     expect(Object.keys(retained.fixes)).not.toContain(removedFix);
     expect(Object.keys(retained.changes)).not.toContain(removedFix);
+  });
+
+  it("повторный расчёт Эффекта не обходит файлы неизменного снимка и сохраняет следующий коммит", async () => {
+    const home = await makeTempDir();
+    const repo = await makeGitRepo(home, "spa");
+    const projects = [projectOf("spa", [repo])];
+    const store = createCodeCacheFile(home);
+    await writeFiles(repo, { "a.ts": "a\n" });
+    gitCommitAll(repo, "init", "2026-09-10T10:00:00+03:00");
+    await createCodeSource({ home, store }).startRead().collect(projects, NOW, "effect");
+    const snapshot = await store.read();
+    const scan = snapshot.repos[repo];
+    if (!scan) throw new Error("нет снимка репозитория");
+    let fileReads = 0;
+    scan.lines = scan.lines.map(({ path, lines }) => ({
+      get path() {
+        fileReads++;
+        return path;
+      },
+      lines,
+    }));
+    const source = createCodeSource({ home, store: { read: async () => snapshot, write: store.write } });
+    const later = new Date(NOW.getTime() + 6 * MINUTE_MS);
+    const read = source.startRead();
+    const [code] = await Promise.all([read.collect(projects, later, "effect"), read.fixCommits(projects, [], later)]);
+    expect(code.projects[0]?.repos[0]?.units.map(({ lines }) => lines)).toEqual([1]);
+    expect(fileReads).toBe(0);
+
+    await writeFiles(repo, { "a.ts": "a\nb\n" });
+    gitCommitAll(repo, "next", "2026-09-11T10:00:00+03:00");
+    await source.startRead().collect(projects, later, "effect");
+    expect((await store.read()).repos[repo]?.lines).toEqual([{ path: "a.ts", lines: 2 }]);
   });
 
   it("неудавшаяся запись кэша повторяется при следующем сборе, даже если новых данных нет", async () => {

@@ -16,6 +16,13 @@ type ScanRequest = { refs: RepoRefs; now: Date; previous: RepoScan | undefined }
 export function scanRepo(git: GitRunner, repo: string, { refs: { head, main }, now, previous }: ScanRequest) {
   if (head === null) return { code: Promise.resolve(null), effect: Promise.resolve(null) };
   const since = churnWindowStart(now);
+  if (previous?.head === head && previous.main === main) {
+    const sinceMs = since.getTime();
+    const commits = inWindow(previous.commits, sinceMs);
+    const units = inWindow(previous.units, sinceMs);
+    const effect = Promise.resolve(commits === previous.commits && units === previous.units ? previous : { ...previous, commits, units });
+    return { code: Promise.resolve({ head, main: null, commits, lines: previous.lines, units: [] }), effect };
+  }
   const code = Promise.all([
     extendHistory((range) => readCommitsSince(git, repo, since, range), head, historyOf(previous?.head, previous?.commits)),
     previous?.head === head ? previous.lines : readLines(git, repo, head),
