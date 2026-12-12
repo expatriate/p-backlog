@@ -1,4 +1,4 @@
-import { firstParentLanding } from "../git/landing";
+import { firstParentLanding, recentLandingDates, type LandingDates } from "../git/landing";
 import { FIELD, literalPathspecs, RECORD, resolveCommits, type GitRunner } from "../git/run";
 import { CHURN_EXCLUDES, numstatLines, records } from "./git-code";
 import { isTestPath } from "./test-paths";
@@ -23,11 +23,12 @@ type FixHeader = { full: string; date: string; subject: string; byAgent: boolean
 
 type FixChanges = { lines: number; testLines: number; paths: string[] };
 
-type LandingQuestion = { fix: FixHeader; paths: readonly string[]; mainCommit: string };
+type LandingQuestion = { fix: FixHeader; paths: readonly string[]; mainCommit: string; landings: LandingDates | null };
 
 async function readFixBatch(git: GitRunner, repo: string, fullHashes: ReadonlyMap<string, string>, mainCommit: string | null): Promise<Map<string, FixCommit> | null> {
   const commits = [...new Set(fullHashes.values())];
-  const [headers, stats] = await Promise.all([
+  const [landings, headers, stats] = await Promise.all([
+    mainCommit !== null && commits.length > 1 ? recentLandingDates(git, repo, mainCommit) : null,
     git(repo, ["log", "--no-walk=unsorted", ...commits, `--format=tformat:${RECORD}%H${FIELD}%cI${FIELD}%s${FIELD}%(trailers:key=Co-authored-by,valueonly,separator=${FIELD})`, "--"]),
     git(repo, ["log", "--no-walk=unsorted", ...commits, `--format=tformat:${RECORD}%H`, "--numstat", "--diff-merges=first-parent", "--relative", "--", ".", ...CHURN_EXCLUDES]),
   ]);
@@ -37,7 +38,7 @@ async function readFixBatch(git: GitRunner, repo: string, fullHashes: ReadonlyMa
     await Promise.all(
       parseFixHeaders(headers).map(async (header): Promise<[string, FixCommit]> => {
         const { lines, testLines, paths } = changedLines.get(header.full) ?? { lines: 0, testLines: 0, paths: [] };
-        const landedAt = mainCommit === null ? undefined : await landingDate(git, repo, { fix: header, paths, mainCommit });
+        const landedAt = mainCommit === null ? undefined : await landingDate(git, repo, { fix: header, paths, mainCommit, landings });
         return [header.full, { date: header.date, byAgent: header.byAgent, lines, testLines, ...(landedAt === undefined ? {} : { landedAt }) }];
       }),
     ),
@@ -57,9 +58,11 @@ function parseFixHeaders(output: string): FixHeader[] {
   });
 }
 
-async function landingDate(git: GitRunner, repo: string, { fix, paths, mainCommit }: LandingQuestion): Promise<string | undefined> {
+async function landingDate(git: GitRunner, repo: string, { fix, paths, mainCommit, landings }: LandingQuestion): Promise<string | undefined> {
   if (fix.full === mainCommit) return fix.date;
-  const landing = await firstParentLanding(git, repo, fix.full, mainCommit);
+  const known = landings?.dates.get(fix.full);
+  if (known !== undefined) return known;
+  const landing = landings?.complete ? null : await firstParentLanding(git, repo, fix.full, mainCommit);
   if (landing !== null) return landing.firstParent === fix.full ? fix.date : landing.committedAt;
   if (fix.subject === "" || paths.length === 0) return undefined;
   const pathspecs = literalPathspecs(paths);

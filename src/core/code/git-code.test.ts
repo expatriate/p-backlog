@@ -56,6 +56,27 @@ describe("когда исправление попало в основную в�
     expect(await landedAt(repo, gitShortHead(repo))).toBe(Date.parse("2026-09-10T10:00:00+03:00"));
   });
 
+  it("при общем обходе истории различает дату прямого коммита, merge и squash", async () => {
+    const { repo, fix } = await fixOnBranch();
+    const direct = gitShortHead(repo);
+    gitMergeNoFastForward(repo, "fix", MERGE_DATE);
+    gitCheckout(repo, "next", { create: true });
+    await writeFiles(repo, { "src/c.ts": "c" });
+    gitCommitAll(repo, "fix: next", "2026-09-16T10:00:00+03:00");
+    const next = gitShortHead(repo);
+    gitCheckout(repo, "master");
+    gitMergeSquash(repo, "next");
+    const squashDate = "2026-09-17T10:00:00+03:00";
+    gitCommitAll(repo, "fix: next (#10)", squashDate);
+
+    const counting = countingGit();
+    const dates = await readFixCommits(counting.git, repo, { hashes: [fix, direct, next], mainCommit: (await readRefs(runGit, repo)).main });
+    expect(dates?.get(fix)?.landedAt).toBe(MERGE_DATE);
+    expect(dates?.get(direct)?.landedAt).toBe("2026-09-12T10:00:00+03:00");
+    expect(dates?.get(next)?.landedAt).toBe(squashDate);
+    expect(counting.processes()).toBeLessThanOrEqual(5);
+  });
+
   it("коммит ветки, слитой merge-коммитом, — в дату слияния", async () => {
     const { repo, fix } = await fixOnBranch();
     gitMergeNoFastForward(repo, "fix", MERGE_DATE);

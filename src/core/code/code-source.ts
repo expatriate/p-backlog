@@ -1,10 +1,12 @@
+import { setImmediate } from "node:timers/promises";
 import type { Project } from "../model/types";
+import { recentFirstParents } from "../git/landing";
 import { runGit, type GitRunner } from "../git/run";
 import { expandHome } from "../store/paths";
 import { remembered } from "../remembered";
 import { cachePersistence } from "./cache-persistence";
 import type { CodeCacheErrorKind, CodeCacheStore } from "./code-cache";
-import { emptyCodeMemory, forgetStaleFixes, needsReading, rememberFix, retainRepos, type CodeMemory } from "./code-memory";
+import { emptyCodeMemory, forgetStaleFixes, rememberFix, retainRepos, type CodeMemory } from "./code-memory";
 import { projectFixKey, repoFixKey, type ProjectFixKey, type RepoFixKey } from "./fix-key";
 import { readRefs, type RepoRefs } from "./git-code";
 import { readFixCommits } from "./git-fixes";
@@ -41,9 +43,10 @@ export function createCodeSource({ home, git = runGit, store, onError = () => {}
   };
   const expanded = (projects: readonly Project[]) => [...new Set(projects.flatMap((project) => project.repos.map((repo) => expandHome(repo, home))))];
 
+  const requestRefs = batchedRefs(git);
   const startRead = (): CodeRead => {
     const refs = new Map<string, Promise<RepoRefs>>();
-    const refsOf = (repo: string) => remembered(refs, repo, () => readRefs(git, repo));
+    const refsOf = (repo: string) => remembered(refs, repo, () => requestRefs(repo));
     const statesOf = (projects: readonly Project[]) => Promise.all(expanded(projects).map(async (path) => [path, await refsOf(path)] as const));
     return {
       stateKey: async (projects) => JSON.stringify(await statesOf(projects)),
@@ -64,9 +67,10 @@ export function createCodeSource({ home, git = runGit, store, onError = () => {}
         await cache.restore();
         const reposOf = await fixReposOf(refsOf, projects, home);
         const reposOfProject = (projectId: string) => reposOf.get(projectId) ?? [];
-        await Promise.all(requests.flatMap(({ projectId, hashes }) => reposOfProject(projectId).map((fixRepo) => readMissingFixes(git, memory, fixRepo, hashes))));
+        const results = await Promise.all(requests.flatMap(({ projectId, hashes }) => reposOfProject(projectId).map((fixRepo) => readRepoFixes(git, memory, fixRepo, hashes))));
+        const fixes = new Map(results.flat());
         const lookups = fixLookups(requests, reposOfProject);
-        const found = new Map(lookups.flatMap(({ key, repoKeys }) => cachedFixEntries(memory, key, repoKeys)));
+        const found = new Map(lookups.flatMap(({ key, repoKeys }) => cachedFixEntries(fixes, key, repoKeys)));
         forgetStaleFixes(memory, now, new Set(lookups.flatMap(({ repoKeys }) => repoKeys)));
         await retainAndPersist();
         return found;
@@ -82,6 +86,16 @@ export function createCodeSource({ home, git = runGit, store, onError = () => {}
       retainedRepos = new Set(expanded(backlogProjects));
     },
   };
+}
+
+function batchedRefs(git: GitRunner) {
+  const queuedRefs = new Map<string, Promise<RepoRefs>>();
+  return (repo: string) =>
+    remembered(queuedRefs, repo, async () => {
+      await setImmediate();
+      queuedRefs.delete(repo);
+      return readRefs(git, repo);
+    });
 }
 
 function scannedCode(projects: readonly Project[], ready: ReadonlyMap<string, RepoScan | null>, { home, now }: { home: string; now: Date }): ScannedCode {
@@ -133,16 +147,30 @@ function fixLookups(requests: readonly FixRequest[], reposOfProject: (projectId:
   return requests.flatMap(({ projectId, hashes }) => hashes.map((hash) => ({ key: projectFixKey(projectId, hash), repoKeys: reposOfProject(projectId).map(({ repo }) => repoFixKey(repo, hash)) })));
 }
 
-function cachedFixEntries(memory: CodeMemory, key: ProjectFixKey, repoKeys: readonly RepoFixKey[]): [ProjectFixKey, FixCommit][] {
-  const commit = repoKeys.map((repoKey) => memory.fixes.get(repoKey)).find((cached) => cached !== undefined);
+function cachedFixEntries(fixes: ReadonlyMap<RepoFixKey, FixCommit>, key: ProjectFixKey, repoKeys: readonly RepoFixKey[]): [ProjectFixKey, FixCommit][] {
+  const commit = repoKeys.map((repoKey) => fixes.get(repoKey)).find((cached) => cached !== undefined);
   return commit === undefined ? [] : [[key, commit]];
 }
 
-async function readMissingFixes(git: GitRunner, memory: CodeMemory, { repo, main }: FixRepo, hashes: readonly string[]): Promise<void> {
-  const unsettled = hashes.filter((hash) => needsReading(memory, repoFixKey(repo, hash), main));
-  if (unsettled.length === 0) return;
-  const found = await readFixCommits(git, repo, { hashes: unsettled, mainCommit: main });
-  for (const [hash, commit] of found ?? []) rememberFix(memory, repoFixKey(repo, hash), main, commit);
+async function readRepoFixes(git: GitRunner, memory: CodeMemory, { repo, main }: FixRepo, hashes: readonly string[]): Promise<[RepoFixKey, FixCommit][]> {
+  const result = new Map<RepoFixKey, FixCommit>();
+  let parents: ReadonlySet<string> | undefined;
+  const unsettled = [];
+  for (const hash of hashes) {
+    const key = repoFixKey(repo, hash);
+    const previous = memory.checkedAt.get(key);
+    const commit = memory.fixes.get(key);
+    if (commit?.landedAt && previous && main && previous !== main) parents ??= await recentFirstParents(git, repo, main);
+    const stillLanded = commit?.landedAt && previous && parents?.has(previous);
+    if (commit && (previous === main || stillLanded)) result.set(key, commit);
+    else unsettled.push(hash);
+  }
+  if (unsettled.length > 0) {
+    const found = await readFixCommits(git, repo, { hashes: unsettled, mainCommit: main });
+    for (const [hash, commit] of found ?? []) result.set(repoFixKey(repo, hash), commit);
+  }
+  for (const [key, commit] of result) rememberFix(memory, key, main, commit);
+  return [...result];
 }
 
 async function fixReposOf(refsOf: (repo: string) => Promise<RepoRefs>, projects: readonly Project[], home: string): Promise<Map<string, FixRepo[]>> {
