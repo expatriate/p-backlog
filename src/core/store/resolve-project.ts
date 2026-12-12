@@ -25,8 +25,19 @@ function findGitRoots(dir: string): GitRoots | null {
   return rootsOf(parsed, parsed.isMainWorktree ? null : runGitSync(dir, LIST_WORKTREES));
 }
 
+async function hasGitMarker(dir: string): Promise<boolean> {
+  let path = realpathOrNull(dir);
+  while (path !== null) {
+    if (await statOrNull(join(path, ".git"))) return true;
+    const parent = dirname(path);
+    if (parent === path) break;
+    path = parent;
+  }
+  return false;
+}
+
 async function findGitRootsAsync(dir: string): Promise<GitRoots | null> {
-  if (isAbsolute(dir) && (await statOrNull(dir)) === null) return null;
+  if (isAbsolute(dir) && !(await hasGitMarker(dir))) return null;
   const parsed = parseRevParse(dir, await runGit(dir, SHOW_ROOTS));
   if (parsed === null) return null;
   return rootsOf(parsed, parsed.isMainWorktree ? null : await runGit(dir, LIST_WORKTREES));

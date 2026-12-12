@@ -47,6 +47,7 @@ const NOT_LISTED: ScanProgress = { listed: false, filesTotal: 0, filesDone: 0, b
 const STOPPED: Schedule = { running: false };
 
 export function createUsageScanner({ root, claudeProjectsDir, codexHome, byteBudget = DEFAULT_BYTE_BUDGET, intervalMs = DEFAULT_INTERVAL_MS, warn, now = () => new Date() }: UsageScannerOptions): UsageScanner {
+  const initialCache = emptyUsageCache();
   let cache: UsageCache | null = null;
   let scan: ScanProgress = NOT_LISTED;
   let revision = 0;
@@ -69,7 +70,7 @@ export function createUsageScanner({ root, claudeProjectsDir, codexHome, byteBud
     const result = await scanTranscripts({ files, cache: current, byteBudget, now: moment, onUnreadable: reportPathError });
     const added = await newOutsideOwners(result.cache);
     const next = added.length === 0 ? result.cache : { ...result.cache, worktreeRepos: withNewOwners(result.cache.worktreeRepos, added, now()) };
-    if (cacheChanged(cache ?? emptyUsageCache(), next)) revision += 1;
+    if (cacheChanged(cache ?? initialCache, next)) revision += 1;
     cache = next;
     setScan({ listed: true, filesTotal: files.length, filesDone: result.filesDone, bytesLeft: result.bytesLeft });
     if (result.bytesRead > 0 || result.prunedBuckets > 0 || added.length > 0) await writeUsageCache(root, next, reportPathError);
@@ -107,7 +108,7 @@ export function createUsageScanner({ root, claudeProjectsDir, codexHome, byteBud
     scanIfNeverListed: () => {
       if (!scan.listed && inFlight === null) void scanOnce();
     },
-    snapshot: () => ({ cache: cache ?? emptyUsageCache(), scan, revision }),
+    snapshot: () => ({ cache: cache ?? initialCache, scan, revision }),
   };
 }
 

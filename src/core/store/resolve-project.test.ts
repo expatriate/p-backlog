@@ -192,6 +192,9 @@ describe("cachedRepoRoots", () => {
     await mkdir(plain);
     const rootOf = cachedRepoRoots({ onUnreadable: failOnPathError });
 
+    const alias = join(home, "linked-src");
+    await symlink(nested, alias, "junction");
+    expect(await rootOf(alias)).toEqual({ worktree: repo, main: repo });
     expect(await rootOf(nested)).toEqual({ worktree: repo, main: repo });
     expect(await rootOf(plain)).toBe("not-in-repo");
     expect(await rootOf(join(home, "нет"))).toBe("not-in-repo");
