@@ -8,8 +8,6 @@ import { settingsFilePath } from "../../core/store/settings";
 import { makeGitRepo, makeTempDir, projectFile, taskFile, writeFiles } from "../../core/store/testing/temp-dirs";
 import { interceptApi, renderApp, serverUnreachable } from "../testing/render-app";
 
-const failTasksRequest = interceptApi(async (path, _init, passOn) => (path === "/api/tasks" ? serverUnreachable() : passOn()));
-
 const failProjectActivePatch = interceptApi(async (path, init, passOn) => (path.startsWith("/api/projects/") && init?.method === "PATCH" ? serverUnreachable() : passOn()));
 
 const FILES = {
@@ -142,14 +140,23 @@ describe("боковая панель", () => {
     expect(app.route()).toBe(to);
   });
 
-  it("пока задачи не загружены, диалог удаления не называет число задач, а счётчики — «—»", async () => {
-    const { user } = await renderApp(FILES, "/", undefined, { beforeRender: failTasksRequest });
+  it("на статистике обновляет счётчики без загрузки списка задач и учитывает битые файлы при удалении", async () => {
+    const requests: string[] = [];
+    const app = await renderApp(FILES, "/stats", undefined, {
+      beforeRender: interceptApi((path, _init, passOn) => {
+        requests.push(path);
+        return passOn();
+      }),
+    });
+    const scope = await screen.findByRole("link", { name: "Проекты" });
+    await waitFor(() => expect(scope.closest("div")?.textContent).toContain("1 задача"));
 
-    await user.click(await screen.findByRole("button", { name: "Удалить проект spa" }));
-
-    expect(screen.getByText("Каталог проекта удалится со всеми задачами, отменить нельзя.")).toBeDefined();
-    expect(screen.queryByText(/Задач: 0/)).toBeNull();
-    expect(screen.getByRole("link", { name: "Проекты" }).closest("div")?.textContent).toContain("—");
+    await writeFiles(app.root, { "spa/SPA-2.md": taskFile("SPA-2"), "spa/SPA-3.md": "broken" });
+    await app.emitChange();
+    await waitFor(() => expect(scope.closest("div")?.textContent).toContain("2 задачи"));
+    await app.user.click(screen.getByRole("button", { name: "Удалить проект spa" }));
+    expect(await screen.findByText(/^Задач: 3\./)).toBeDefined();
+    expect(requests).not.toContain("/api/tasks");
   });
 
   it("после закрытия диалога удаления фокус возвращается на кнопку удаления", async () => {
