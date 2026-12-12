@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.14.21
+
+- Effect refreshes faster after a pause. It skips repeated Git searches for missing commits until the repository changes or the cache expires.
+
 ## 0.14.20
 
 - Code and Effect open faster under CPU load. Repeated requests reuse Git results while branch references are unchanged in standard repositories.
