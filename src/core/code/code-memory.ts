@@ -2,13 +2,14 @@ import type { CodeCacheSnapshot } from "./code-cache";
 import { churnWindowStart } from "./code-window";
 import type { FixChangesCache } from "./fix-changes";
 import { repoOfFixKey, storedRepoFixKey, type RepoFixKey } from "./fix-key";
+import type { MissingFixes } from "./missing-fixes";
 import type { RepoScan } from "./repo-scan";
 import type { FixCommit } from "./types";
 
-export type CodeMemory = { repos: Map<string, RepoScan>; fixes: Map<RepoFixKey, FixCommit>; checkedAt: Map<RepoFixKey, string | null>; changes: FixChangesCache };
+export type CodeMemory = { repos: Map<string, RepoScan>; fixes: Map<RepoFixKey, FixCommit>; checkedAt: Map<RepoFixKey, string | null>; changes: FixChangesCache; missing: MissingFixes };
 
 export function emptyCodeMemory(): CodeMemory {
-  return { repos: new Map(), fixes: new Map(), checkedAt: new Map(), changes: new Map() };
+  return { repos: new Map(), fixes: new Map(), checkedAt: new Map(), changes: new Map(), missing: new Map() };
 }
 
 export function snapshotOf({ repos, fixes, checkedAt, changes }: CodeMemory): CodeCacheSnapshot {
@@ -44,6 +45,7 @@ export function forgetStaleFixes(memory: CodeMemory, now: Date, requested: Reado
 }
 
 export function retainRepos(memory: CodeMemory, kept: ReadonlySet<string>): void {
+  for (const repo of memory.missing.keys()) if (!kept.has(repo)) memory.missing.delete(repo);
   for (const repo of memory.repos.keys()) if (!kept.has(repo)) memory.repos.delete(repo);
   for (const key of memory.changes.keys()) if (!kept.has(repoOfFixKey(key))) memory.changes.delete(key);
   for (const key of memory.fixes.keys()) if (!kept.has(repoOfFixKey(key))) forgetFix(memory, key);

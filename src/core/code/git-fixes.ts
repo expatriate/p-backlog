@@ -1,16 +1,17 @@
 import { firstParentLanding, recentLandingDates, type LandingDates } from "../git/landing";
-import { cloneCompletenessOf, FIELD, RECORD, resolveCommits, type GitRunner } from "../git/run";
+import { cloneCompletenessOf, FIELD, RECORD, type GitRunner } from "../git/run";
 import { readFixChanges, type FixChangesCache } from "./fix-changes";
+import { resolveFixCommits, type MissingFixes } from "./missing-fixes";
 import { records } from "./git-code";
 import { squashDates, type SquashCandidate } from "./squash-dates";
 import type { FixCommit } from "./types";
 
 const AGENT_TRAILER = /^claude/i;
 
-export type FixCommitsRequest = { hashes: readonly string[]; mainCommit: string | null; changes?: FixChangesCache };
+export type FixCommitsRequest = { hashes: readonly string[]; mainCommit: string | null; changes?: FixChangesCache; missing?: MissingFixes };
 
-export async function readFixCommits(git: GitRunner, repo: string, { hashes, mainCommit, changes = new Map() }: FixCommitsRequest): Promise<Map<string, FixCommit> | null> {
-  const fullHashes = await resolveCommits(git, repo, hashes);
+export async function readFixCommits(git: GitRunner, repo: string, { hashes, mainCommit, changes = new Map(), missing }: FixCommitsRequest): Promise<Map<string, FixCommit> | null> {
+  const fullHashes = await resolveFixCommits(git, repo, hashes, missing);
   if (fullHashes === null) return null;
   return fullHashes.size === 0 ? new Map() : readFixBatch(git, repo, { fullHashes, mainCommit, changes });
 }

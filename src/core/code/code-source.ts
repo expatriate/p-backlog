@@ -170,7 +170,7 @@ async function readRepoFixes(git: GitRunner, memory: CodeMemory, { repo, main }:
   }
   for (const [key, commit] of result) rememberFix(memory, key, main, commit);
   if (unsettled.length > 0) {
-    const found = await readFixCommits(git, repo, { hashes: unsettled, mainCommit: main, changes: memory.changes });
+    const found = await readFixCommits(git, repo, { hashes: unsettled, mainCommit: main, changes: memory.changes, missing: memory.missing });
     for (const [hash, commit] of found ?? []) {
       const key = repoFixKey(repo, hash);
       result.set(key, commit);

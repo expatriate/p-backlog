@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { DAY_MS, formatLocalDay, MINUTE_MS } from "../model/dates";
 import type { Project } from "../model/types";
 import { gitCheckout, gitCommitAll, gitMergeNoFastForward, gitMergeSquash, gitShortHead, makeGitRepo, makeTempDir, writeFiles } from "../store/testing/temp-dirs";
@@ -233,7 +233,7 @@ describe("сбор данных git по проектам", () => {
     ).toEqual(first);
   });
 
-  it("коммит исправления, подтянутый позже через fetch, находится без перезапуска", async () => {
+  it.each(["1", "100"])("коммит после fetch виден без сдвига веток и записи FETCH_HEAD (fetch.unpackLimit=%s)", async (limit) => {
     const repo = await makeGitRepo(await makeTempDir(), "spa");
     await writeFiles(repo, { "src/a.ts": "a\n" });
     gitCommitAll(repo, "init", "2026-09-10T10:00:00+03:00");
@@ -242,14 +242,47 @@ describe("сбор данных git по проектам", () => {
     await writeFiles(clone, { "src/a.ts": "b\n" });
     gitCommitAll(clone, "fix elsewhere", "2026-09-11T10:00:00+03:00");
     const hash = gitShortHead(clone);
-    const source = createCodeSource({ home: "/h" });
+    const counting = countingGit();
+    const source = createCodeSource({ home: "/h", git: counting.git });
+    const projects = [projectOf("spa", [repo])];
     const request = [{ projectId: "spa", hashes: [hash] }];
+    const lookup = async (now: Date) => (await source.startRead().fixCommits(projects, request, now)).get(projectFixKey("spa", hash));
+    const later = new Date(NOW.getTime() + 6 * MINUTE_MS);
 
-    expect((await source.startRead().fixCommits([projectOf("spa", [repo])], request, NOW)).has(projectFixKey("spa", hash))).toBe(false);
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    expect(await lookup(NOW)).toBeUndefined();
+    vi.setSystemTime(later);
+    counting.reset();
+    expect(await lookup(later)).toBeUndefined();
+    expect(counting.processes()).toBe(0);
 
-    execFileSync("git", ["-C", repo, "fetch", "-q", clone, "HEAD"]);
+    execFileSync("git", ["-C", repo, "-c", `fetch.unpackLimit=${limit}`, "fetch", "-q", "--no-write-fetch-head", clone, "HEAD"]);
 
-    expect((await source.startRead().fixCommits([projectOf("spa", [repo])], request, NOW)).has(projectFixKey("spa", hash))).toBe(true);
+    expect(await lookup(later)).toMatchObject({ lines: 2 });
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("исправление видно после восстановления прав на объект Git", async () => {
+    const repo = await makeGitRepo(await makeTempDir(), "spa");
+    await writeFiles(repo, { "a.ts": "a\n" });
+    gitCommitAll(repo, "fix", NOW.toISOString());
+    const hash = gitShortHead(repo);
+    const full = await fullHead(repo);
+    const object = join(repo, ".git", "objects", full.slice(0, 2), full.slice(2));
+    await writeFiles(repo, { "b.ts": "b\n" });
+    gitCommitAll(repo, "next", NOW.toISOString());
+    const source = createCodeSource({ home: "/h" });
+    const lookup = async () => (await source.startRead().fixCommits([projectOf("spa", [repo])], [{ projectId: "spa", hashes: [hash] }], NOW)).get(projectFixKey("spa", hash));
+
+    await chmod(object, 0o000);
+    try {
+      expect(await lookup()).toBeUndefined();
+    } finally {
+      await chmod(object, 0o444);
+    }
+    expect(await lookup()).toMatchObject({ lines: 1 });
   });
 
   it("коммит исправления, прочитанный до слияния ветки, получает дату слияния и теряет её при откате ветки", async () => {

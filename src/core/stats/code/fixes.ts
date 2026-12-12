@@ -20,13 +20,12 @@ export function fixRequests(histories: readonly TaskHistory[], now: Date): FixRe
 export type FixCommitEntry = { key: ProjectFixKey; commit: FixCommit };
 
 export function fixCommitEntry(history: TaskHistory, commits: ReadonlyMap<ProjectFixKey, FixCommit>): FixCommitEntry | undefined {
-  return reasonHashes(history.reason)
-    .map((hash) => projectFixKey(history.projectId, hash))
-    .flatMap((key) => {
-      const commit = commits.get(key);
-      return commit === undefined ? [] : [{ key, commit }];
-    })
-    .at(0);
+  for (const hash of reasonHashes(history.reason)) {
+    const key = projectFixKey(history.projectId, hash);
+    const commit = commits.get(key);
+    if (commit !== undefined) return { key, commit };
+  }
+  return undefined;
 }
 
 export function retainedFixes(histories: readonly TaskHistory[], now: Date): TaskHistory[] {
