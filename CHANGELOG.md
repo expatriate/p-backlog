@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.14.19
+
+- Effect refreshes faster after a pause or a task edit. It skips unchanged repository data and calculates each category estimate once per report.
+
 ## 0.14.18
 
 - The service prepares statistics in the background after startup. Effect now checks multiple squash merges in one history scan.
