@@ -1,8 +1,9 @@
 import { execFileSync, execSync, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import packageManifest from "../../package.json";
 import { claudeStopHookFor } from "../../src/cli/agents/claude-hooks";
 import { freePort } from "../../src/cli/testing/free-port";
 import { gitCommitAll, makeGitRepo, makeTempDir, writeFiles } from "../../src/core/store/testing/temp-dirs";
@@ -19,11 +20,10 @@ let work: string;
 beforeAll(async () => {
   work = await realpath(await mkdtemp(join(tmpdir(), "backlog-package-test-")));
   const npmEnv = { ...process.env, HOME: join(work, "npm-home"), USERPROFILE: join(work, "npm-home"), npm_config_cache: join(work, "npm-cache") };
-  const npm = (args: string[], options: { cwd?: string } = {}) => execFileSync("npm", isWindows ? args.map(quoteForWindowsShell) : args, { ...options, encoding: "utf8", shell: isWindows, env: npmEnv });
-  const packed = npm(["pack", "--pack-destination", work, "--json"], { cwd: repoRoot });
-  const tarball = join(work, JSON.parse(packed.slice(packed.search(/^\[\r?$/m)))[0].filename);
+  const tarball = join(repoRoot, "dist", `${packageManifest.name}-${packageManifest.version}.tgz`);
   prefix = join(work, "prefix");
-  npm(["install", "-g", "--prefix", prefix, tarball]);
+  const args = ["install", "-g", "--prefix", prefix, tarball];
+  execFileSync("npm", isWindows ? args.map(quoteForWindowsShell) : args, { shell: isWindows, env: npmEnv });
   backlogBin = isWindows ? join(prefix, "backlog.cmd") : join(prefix, "bin", "backlog");
   packageDir = isWindows ? join(prefix, "node_modules", "p-backlog") : join(prefix, "lib", "node_modules", "p-backlog");
 }, 300_000);
@@ -74,6 +74,13 @@ describe("путь нового пользователя из tarball", () => {
     for (const entry of [manifest.main, ...manifest.contributes.panels.map((panel) => panel.entry)]) {
       expect((await readFile(join(pluginDir, entry), "utf8")).trim()).not.toBe("");
     }
+  });
+
+  it("поставляет веб-клиент без отладочного React", async () => {
+    const assets = join(packageDir, "dist", "web", "assets");
+    const scripts = (await readdir(assets)).filter((file) => file.endsWith(".js"));
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const script of scripts) expect((await readFile(join(assets, script), "utf8")).includes("Download the React DevTools"), script).toBe(false);
   });
 
   it("setup, new, hook и serve работают из установленного пакета", async () => {

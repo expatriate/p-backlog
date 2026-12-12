@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { ProjectsResponse, ProjectView } from "../../src/core/api/contract";
 
 const longName = "очень-длинное-имя-проекта-которое-не-влезает-в-сайдбар";
-const longProject: ProjectView = { id: "long", name: longName, prefix: "LONG", repos: [], active: true, extra: {}, body: "", path: "/long/project.md", codeGraph: "none" };
+const longProject: ProjectView = { id: "long", name: longName, prefix: "LONG", repos: [], active: true, extra: {}, body: "", path: "/long/project.md", codeGraph: "none", openTasks: 0, taskCount: 0 };
 
 test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: "wait" });

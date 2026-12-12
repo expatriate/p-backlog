@@ -35,6 +35,24 @@ function gitAmendAll(repo: string, isoDate: string): void {
 }
 
 describe("сбор данных git по проектам", () => {
+  it("одновременные отчёты делят чтение веток, следующий видит новый HEAD", async () => {
+    const repo = await makeGitRepo(await makeTempDir(), "spa");
+    const projects = [projectOf("spa", [repo])];
+    const counting = countingGit();
+    const source = createCodeSource({ home: "/h", git: counting.git });
+    const readKey = () => source.startRead().stateKey(projects);
+    await writeFiles(repo, { "a.ts": "a" });
+    gitCommitAll(repo, "init", NOW.toISOString());
+
+    const [code, effect] = await Promise.all([readKey(), readKey()]);
+    expect(code).toBe(effect);
+    expect(counting.processes()).toBe(1);
+
+    await writeFiles(repo, { "a.ts": "b" });
+    gitCommitAll(repo, "next", NOW.toISOString());
+    expect(await readKey()).not.toBe(code);
+  });
+
   it("проекты с данными репозиториев, недоступные пути, коммиты исправлений по ключу проекта", async () => {
     const repo = await makeGitRepo(await makeTempDir(), "spa");
     await writeFiles(repo, { "src/a.ts": "a\n" });
@@ -199,7 +217,7 @@ describe("сбор данных git по проектам", () => {
     expect((await source.startRead().fixCommits([projectOf("spa", [repo])], request, NOW)).has(projectFixKey("spa", hash))).toBe(true);
   });
 
-  it("коммит исправления, прочитанный до слияния ветки, после слияния получает дату попадания в основную ветку", async () => {
+  it("коммит исправления, прочитанный до слияния ветки, получает дату слияния и теряет её при откате ветки", async () => {
     const repo = await makeGitRepo(await makeTempDir(), "spa");
     await writeFiles(repo, { "src/a.ts": "a\n" });
     gitCommitAll(repo, "init", "2026-09-10T10:00:00+03:00");
@@ -222,6 +240,48 @@ describe("сбор данных git по проектам", () => {
     expect(beforeMerge).toBeUndefined();
     expect(processesWhileMainUnchanged).toBeLessThan(processesBeforeMerge);
     expect(Date.parse((await landedAt()) ?? "")).toBe(Date.parse("2026-09-15T10:00:00+03:00"));
+    gitCheckout(repo, "fix");
+    execFileSync("git", ["-C", repo, "branch", "-f", "master", "master^"]);
+    expect(await landedAt()).toBeUndefined();
+  });
+
+  it("параллельные отчёты до и после отката сохраняют свою дату исправления", async () => {
+    const repo = await makeGitRepo(await makeTempDir(), "spa");
+    await writeFiles(repo, { "a.ts": "a" });
+    gitCommitAll(repo, "init", "2026-09-10T10:00:00+03:00");
+    await writeFiles(repo, { "a.ts": "b" });
+    const date = "2026-09-11T10:00:00+03:00";
+    gitCommitAll(repo, "fix: b", date);
+    const hash = gitShortHead(repo);
+    const paused: PromiseWithResolvers<void> = Promise.withResolvers();
+    const resume: PromiseWithResolvers<void> = Promise.withResolvers();
+    let hold = true;
+    const source = createCodeSource({
+      home: "/h",
+      git: async (dir, args, input) => {
+        if (hold && args.includes("--first-parent")) {
+          hold = false;
+          paused.resolve();
+          await resume.promise;
+        }
+        return runGit(dir, args, input);
+      },
+    });
+    const projects = [projectOf("spa", [repo])];
+    const request = [{ projectId: "spa", hashes: [hash] }];
+    const landedAt = async () => (await source.startRead().fixCommits(projects, request, NOW)).get(projectFixKey("spa", hash))?.landedAt;
+    expect(await landedAt()).toBe(date);
+    await writeFiles(repo, { "a.ts": "c" });
+    gitCommitAll(repo, "next", "2026-09-12T10:00:00+03:00");
+    const before = landedAt();
+    await Promise.race([paused.promise, before]);
+    gitCheckout(repo, "side", { create: true });
+    execFileSync("git", ["-C", repo, "branch", "-f", "master", "master~2"]);
+    const after = await landedAt();
+    resume.resolve();
+    expect(await before).toBe(date);
+    expect(after).toBeUndefined();
+    expect(await landedAt()).toBeUndefined();
   });
 
   it("хеши, которых нет в репозитории, проверяются одним процессом git, а не по процессу на хеш", async () => {

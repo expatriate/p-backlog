@@ -1,6 +1,6 @@
 {
   "name": "p-backlog",
-  "version": "0.14.16",
+  "version": "0.14.17",
   "description": "Local Markdown backlog for Claude Code, Codex, and Cursor. File review findings, recheck tasks as code changes, and use the web app or Orca panel to manage work.",
   "keywords": [
     "claude-code",
@@ -58,7 +58,7 @@
     "test:e2e": "playwright test --project=chromium",
     "screenshots": "npm run build && tsx scripts/screenshots/make.ts",
     "plugins": "tsx scripts/build-plugins.ts",
-    "test:package": "vitest run --config vitest.package.config.ts",
+    "test:package": "npm pack --ignore-scripts=false --pack-destination dist && vitest run --config vitest.package.config.ts",
     "prepare": "npm run build",
     "test:coverage": "vitest run --coverage",
     "knip": "knip",

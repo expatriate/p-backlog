@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.14.17
+
+- Statistics open faster under load on macOS. The sidebar no longer fetches the full task list, and the published web client avoids duplicate report requests.
+- Code and Effect share Git reads. Effect refreshes merge dates after the main branch is rolled back.
+- Switching projects in Cost reuses directory ownership lookups and skips Git for directories outside repositories.
+
 ## 0.14.16
 
 - Web statistics load faster on large backlogs. The Code tab can show results while Git is still counting changed lines for the Effect tab.

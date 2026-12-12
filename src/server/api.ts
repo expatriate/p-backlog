@@ -17,6 +17,8 @@ import {
   type TasksResponse,
 } from "../core/api/contract";
 import { projectGraphHealth } from "../core/check/graph-health";
+import { countBy } from "../core/collections";
+import { isClosed } from "../core/model/graph";
 import { warnPathErrors, type PathErrorHandler } from "../core/errors";
 import { MINUTE_MS } from "../core/model/dates";
 import type { NotLoadedTasks, Project } from "../core/model/types";
@@ -81,9 +83,20 @@ function rememberedGraphHealth(root: string, home: string, now: () => Date): Gra
 
 async function listProjects(c: Context, { backlog, graphHealth }: ApiDeps) {
   const loaded = await backlog();
-  const { projects, revision } = loaded;
-  const withGraph = async (project: Project): Promise<ProjectView> => ({ ...project, codeGraph: (await graphHealth(loaded, project)).state });
-  return c.json<ProjectsResponse>({ projects: await Promise.all(projects.map(withGraph)), revision });
+  const { projects, tasks, errors, revision } = loaded;
+  const openByProject = countBy(
+    tasks.filter((task) => !isClosed(task.status)),
+    (task) => task.projectId,
+  );
+  const taskErrors = errors.filter((error) => error.fileKind === "task");
+  const totalByProject = countBy([...tasks, ...taskErrors], (entry) => entry.projectId);
+  const projectView = async (project: Project): Promise<ProjectView> => ({
+    ...project,
+    codeGraph: (await graphHealth(loaded, project)).state,
+    openTasks: openByProject.get(project.id) ?? 0,
+    taskCount: totalByProject.get(project.id) ?? 0,
+  });
+  return c.json<ProjectsResponse>({ projects: await Promise.all(projects.map(projectView)), revision });
 }
 
 async function listTasks(c: Context, { backlog, readLanguage }: ApiDeps) {

@@ -8,7 +8,7 @@ import type { RepoScan } from "./repo-scan";
 export const CODE_CACHE_FILE = ".code-cache.json";
 const CODE_CACHE_VERSION = 3;
 
-export type CodeCacheSnapshot = { repos: Record<string, RepoScan>; fixes: Record<string, FixCommit>; unsettled: Record<string, string | null> };
+export type CodeCacheSnapshot = { repos: Record<string, RepoScan>; fixes: Record<string, FixCommit>; checkedAt: Record<string, string | null> };
 
 export type CodeCacheErrorKind = "read" | "write";
 
@@ -24,15 +24,18 @@ const repoScanSchema: z.ZodType<RepoScan> = z.object({
 
 const fixCommitSchema = z.object({ date: z.string(), landedAt: z.string().optional(), byAgent: z.boolean(), lines: z.number(), testLines: z.number() });
 
+const checkedAtSchema = z.record(z.string(), z.string().nullable()).optional();
+
 const snapshotSchema = z.object({
   version: z.literal(CODE_CACHE_VERSION),
   repos: z.record(z.string(), repoScanSchema),
   fixes: z.record(z.string(), fixCommitSchema),
-  unsettled: z.record(z.string(), z.string().nullable()),
+  checkedAt: checkedAtSchema,
+  unsettled: checkedAtSchema,
 });
 
 export function emptyCodeCache(): CodeCacheSnapshot {
-  return { repos: {}, fixes: {}, unsettled: {} };
+  return { repos: {}, fixes: {}, checkedAt: {} };
 }
 
 export function createCodeCacheFile(root: string): CodeCacheStore {
@@ -40,7 +43,7 @@ export function createCodeCacheFile(root: string): CodeCacheStore {
   return {
     read: async () => {
       const snapshot = await readJsonFile(path, snapshotSchema);
-      return snapshot === null ? emptyCodeCache() : { repos: snapshot.repos, fixes: snapshot.fixes, unsettled: snapshot.unsettled };
+      return snapshot === null ? emptyCodeCache() : { repos: snapshot.repos, fixes: snapshot.fixes, checkedAt: snapshot.checkedAt ?? snapshot.unsettled ?? {} };
     },
     write: (snapshot) => writeRecomputableFileAtomic(path, JSON.stringify({ version: CODE_CACHE_VERSION, ...snapshot })),
   };

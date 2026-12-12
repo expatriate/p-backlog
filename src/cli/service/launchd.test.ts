@@ -30,6 +30,7 @@ describe("launchdPlist", () => {
     const context = contextFor(home);
     const plist = launchdPlist({ ...context, env: { ...context.env, CODEX_HOME: "/opt/codex" } });
 
+    expect(plist).toContain("<key>ProcessType</key>\n  <string>Interactive</string>");
     expect(plist).toContain("<key>Label</key>\n  <string>local.p-backlog</string>");
     expect(plist).toContain("<key>ProgramArguments</key>\n  <array>\n    <string>/opt/node/bin/node</string>\n    <string>/opt/p-backlog/dist/cli.js</string>\n    <string>serve</string>\n  </array>");
     expect(plist).toContain("<key>BACKLOG_DIR</key>\n    <string>/Users/ann/backlog</string>");

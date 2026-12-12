@@ -1,11 +1,10 @@
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router";
-import type { ProjectView, TasksResponse } from "../../core/api/contract";
-import { countBy } from "../../core/collections";
-import { useProjects, useTasks } from "../app/queries";
+import type { ProjectView } from "../../core/api/contract";
+import { useProjects } from "../app/queries";
 import { RequestFailure } from "../app/RequestFailure";
 import { useFailureKeptWhileRefetching } from "../app/use-failure-kept-while-refetching";
-import { countOpenTasks, isOpenTask, scopeNote, taskScope, type TaskScope } from "../app/scope";
+import { scopeNote } from "../app/scope";
 import { useMessages } from "../i18n";
 import { NO_VALUE } from "../labels";
 import { cx } from "../ui/cx";
@@ -23,10 +22,8 @@ export function ProjectsScope({ projectId, scopePath, search }: ProjectsScopePro
   const { app, layout } = useMessages();
   const projects = useProjects();
   const projectsFailure = useFailureKeptWhileRefetching(projects);
-  const tasks = useTasks();
-  const allProjects = useMemo(() => projects.data ?? [], [projects.data]);
-  const isInScope = useMemo(() => taskScope(projects.data, undefined), [projects.data]);
-  const counts = useMemo(() => (tasks.data === undefined ? undefined : taskCounts(tasks.data, isInScope)), [tasks.data, isInScope]);
+  const allProjects = projects.data ?? [];
+  const scopeOpen = projects.data?.reduce((total, project) => (project.active ? total + project.openTasks : total), 0);
   const [listOpen, setListOpen] = useState(true);
   const scopeLink = useRef<HTMLAnchorElement>(null);
   const navigate = useNavigate();
@@ -51,7 +48,7 @@ export function ProjectsScope({ projectId, scopePath, search }: ProjectsScopePro
         <Link ref={scopeLink} to={{ pathname: scopePath(), search }} aria-current={projectId === undefined ? "true" : undefined} className={cx(styles.rowLink, styles.scopeName)}>
           {layout.projects}
         </Link>
-        <ScopeOpenCount count={counts?.scopeOpen} />
+        <ScopeOpenCount count={scopeOpen} />
       </div>
       {projects.data !== undefined && (
         <p className={styles.scopeNote}>
@@ -67,7 +64,6 @@ export function ProjectsScope({ projectId, scopePath, search }: ProjectsScopePro
       {listOpen && (
         <ProjectList
           projects={allProjects}
-          counts={counts}
           scopePath={scopePath}
           search={search}
           onDeleted={(project) => {
@@ -95,30 +91,22 @@ function ScopeOpenCount({ count }: { count: number | undefined }) {
   );
 }
 
-type ProjectListProps = Pick<ProjectsScopeProps, "scopePath" | "search"> & { projects: readonly ProjectView[]; counts: TaskCounts | undefined; onDeleted: (project: ProjectView) => void };
+type ProjectListProps = Pick<ProjectsScopeProps, "scopePath" | "search"> & { projects: readonly ProjectView[]; onDeleted: (project: ProjectView) => void };
 
-function ProjectList({ projects, counts, scopePath, search, onDeleted }: ProjectListProps) {
+function ProjectList({ projects, scopePath, search, onDeleted }: ProjectListProps) {
   const { layout } = useMessages();
   return (
     <ul className={rows.list} id={PROJECT_LIST_ID} aria-label={layout.projects}>
       {projects.map((project) => (
-        <ProjectRow
-          key={project.id}
-          project={project}
-          to={scopePath(project.id)}
-          search={search}
-          openTasks={counts === undefined ? undefined : (counts.openByProject.get(project.id) ?? 0)}
-          taskCount={counts === undefined ? undefined : (counts.totalByProject.get(project.id) ?? 0)}
-          onDeleted={() => onDeleted(project)}
-        />
+        <ProjectRow key={project.id} project={project} to={scopePath(project.id)} search={search} onDeleted={() => onDeleted(project)} />
       ))}
     </ul>
   );
 }
 
-type ProjectRowProps = { to: string; search: string; openTasks: number | undefined; taskCount: number | undefined; project: ProjectView; onDeleted: () => void };
+type ProjectRowProps = { to: string; search: string; project: ProjectView; onDeleted: () => void };
 
-function ProjectRow({ to, search, openTasks, taskCount, project, onDeleted }: ProjectRowProps) {
+function ProjectRow({ to, search, project, onDeleted }: ProjectRowProps) {
   return (
     <li className={cx(rows.item, styles.row, !project.active && rows.muted)}>
       <ProjectCheckbox project={project} />
@@ -127,22 +115,10 @@ function ProjectRow({ to, search, openTasks, taskCount, project, onDeleted }: Pr
           {project.name}
         </span>
       </NavLink>
-      <span className={rows.count}>{openTasks ?? NO_VALUE}</span>
-      <ProjectDeleteButton project={project} taskCount={taskCount} onDeleted={onDeleted} />
+      <span className={rows.count}>{project.openTasks}</span>
+      <ProjectDeleteButton project={project} taskCount={project.taskCount} onDeleted={onDeleted} />
     </li>
   );
-}
-
-type TaskCounts = { scopeOpen: number | undefined; openByProject: ReadonlyMap<string, number>; totalByProject: ReadonlyMap<string, number> };
-
-function taskCounts({ tasks, errors }: Pick<TasksResponse, "tasks" | "errors">, isInScope: TaskScope | undefined): TaskCounts {
-  const open = tasks.filter(isOpenTask);
-  const taskParseErrors = errors.filter((error) => error.fileKind === "task");
-  return {
-    scopeOpen: isInScope === undefined ? undefined : countOpenTasks(tasks, isInScope).inScope,
-    openByProject: countBy(open, (task) => task.projectId),
-    totalByProject: countBy([...tasks, ...taskParseErrors], ({ projectId }) => projectId),
-  };
 }
 
 function Chevron({ open }: { open: boolean }) {
