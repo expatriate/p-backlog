@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.14.20
+
+- Code and Effect open faster under CPU load. Repeated requests reuse Git results while branch references are unchanged in standard repositories.
+
 ## 0.14.19
 
 - Effect refreshes faster after a pause or a task edit. It skips unchanged repository data and calculates each category estimate once per report.

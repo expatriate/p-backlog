@@ -8,7 +8,8 @@ import { cachePersistence } from "./cache-persistence";
 import type { CodeCacheErrorKind, CodeCacheStore } from "./code-cache";
 import { emptyCodeMemory, forgetFix, forgetStaleFixes, rememberFix, retainRepos, type CodeMemory } from "./code-memory";
 import { projectFixKey, repoFixKey, type ProjectFixKey, type RepoFixKey } from "./fix-key";
-import { readRefs, type RepoRefs } from "./git-code";
+import type { RepoRefs } from "./git-code";
+import { cachedRefReader } from "./ref-cache";
 import { readFixCommits } from "./git-fixes";
 import { repoCodeOf, scanRepo, type RepoScan } from "./repo-scan";
 import type { FixCommit, FixRequest, ProjectCode, ScannedCode } from "./types";
@@ -43,7 +44,8 @@ export function createCodeSource({ home, git = runGit, store, onError = () => {}
   };
   const expanded = (projects: readonly Project[]) => [...new Set(projects.flatMap((project) => project.repos.map((repo) => expandHome(repo, home))))];
 
-  const requestRefs = batchedRefs(git);
+  const refReader = cachedRefReader(git);
+  const requestRefs = batchedRefs(refReader.read);
   const startRead = (): CodeRead => {
     const refs = new Map<string, Promise<RepoRefs>>();
     const refsOf = (repo: string) => remembered(refs, repo, () => requestRefs(repo));
@@ -84,17 +86,18 @@ export function createCodeSource({ home, git = runGit, store, onError = () => {}
     },
     retain: (backlogProjects) => {
       retainedRepos = new Set(expanded(backlogProjects));
+      refReader.retain(retainedRepos);
     },
   };
 }
 
-function batchedRefs(git: GitRunner) {
+function batchedRefs(read: (repo: string) => Promise<RepoRefs>) {
   const queuedRefs = new Map<string, Promise<RepoRefs>>();
   return (repo: string) =>
     remembered(queuedRefs, repo, async () => {
       await setImmediate();
       queuedRefs.delete(repo);
-      return readRefs(git, repo);
+      return read(repo);
     });
 }
 

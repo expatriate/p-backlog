@@ -459,7 +459,7 @@ describe("сбор данных git по проектам", () => {
     const again = await source.startRead().fixCommits([projectOf("spa", [repo])], request, NOW);
 
     expect(again.has(projectFixKey("spa", head))).toBe(true);
-    expect(counting.processes()).toBe(1);
+    expect(counting.processes()).toBe(0);
   });
 
   it("после новых коммитов результат равен полному сканированию, а git читает только новый диапазон", async () => {
