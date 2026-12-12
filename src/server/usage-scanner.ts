@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { errorText, warnPathErrors, type PathErrorHandler } from "../core/errors";
+import { createLimiter } from "../core/git/limit";
 import { MINUTE_MS } from "../core/model/dates";
 import { BYTES_PER_MEBIBYTE, sum } from "../core/numbers";
 import type { ScanProgress } from "../core/stats/types";
@@ -38,6 +39,7 @@ export type UsageScanner = {
   snapshot: () => UsageSnapshot;
 };
 
+const BACKGROUND_REPO_CONCURRENCY = 2;
 const DEFAULT_BYTE_BUDGET = 16 * BYTES_PER_MEBIBYTE;
 const DEFAULT_INTERVAL_MS = MINUTE_MS;
 export const CATCH_UP_DELAY_MS = 100;
@@ -52,8 +54,7 @@ export function createUsageScanner({ root, claudeProjectsDir, codexHome, byteBud
   let schedule: Schedule = STOPPED;
 
   const reportPathError = warnPathErrors((line) => void warn(() => line));
-  const runsTail = createJsonlTail<CliRun>(join(root, RUNS_FILE), cliRunSchema);
-  const newOutsideOwners = outsideWorktreeRecorder();
+  const newOutsideOwners = outsideWorktreeRecorder(root);
 
   const setScan = (next: ScanProgress): void => {
     if (!scanEquals(scan, next)) revision += 1;
@@ -66,8 +67,7 @@ export function createUsageScanner({ root, claudeProjectsDir, codexHome, byteBud
     const files = await transcriptFiles(claudeProjectsDir, codexHome, moment, reportPathError);
     setScan(progressBefore(files, current));
     const result = await scanTranscripts({ files, cache: current, byteBudget, now: moment, onUnreadable: reportPathError });
-    const { values: runs } = await runsTail.read();
-    const added = await newOutsideOwners(result.cache, runs);
+    const added = await newOutsideOwners(result.cache);
     const next = added.length === 0 ? result.cache : { ...result.cache, worktreeRepos: withNewOwners(result.cache.worktreeRepos, added, now()) };
     if (cacheChanged(cache ?? emptyUsageCache(), next)) revision += 1;
     cache = next;
@@ -124,7 +124,9 @@ type SettledCwd = { worktree: string; createdAt: number | null } | typeof IN_OWN
 
 const IN_OWN_REPO = "in-own-repo";
 
-function outsideWorktreeRecorder(): (scanned: UsageCache, runs: readonly CliRun[]) => Promise<ObservedOwner[]> {
+function outsideWorktreeRecorder(root: string): (scanned: UsageCache) => Promise<ObservedOwner[]> {
+  const runsTail = createJsonlTail<CliRun>(join(root, RUNS_FILE), cliRunSchema);
+  const backgroundSlot = createLimiter(BACKGROUND_REPO_CONCURRENCY);
   const lookupNewCwd = cachedRepoRoots({ onUnreadable: unreadableDirHasNoRepo });
   const lookupChangedCwd = cachedRepoRoots({ onUnreadable: unreadableDirHasNoRepo, ttlMs: 0 });
   const settledCwds = new Map<string, SettledCwd>();
@@ -145,9 +147,10 @@ function outsideWorktreeRecorder(): (scanned: UsageCache, runs: readonly CliRun[
     settledCwds.set(cwd, { worktree: roots.worktree, createdAt });
     return { ...roots, createdAt };
   };
-  return async (scanned, runs) => {
+  return async (scanned) => {
+    const { values: runs } = await runsTail.read();
     const cwds = new Set([...usageBucketsOf(scanned), ...runs].map((entry) => entry.cwd));
-    const observed = await Promise.all([...cwds].filter((cwd) => isAbsolute(cwd)).map(observeOutsideOwner));
+    const observed = await Promise.all([...cwds].filter(isAbsolute).map((cwd) => backgroundSlot(() => observeOutsideOwner(cwd))));
     const newOwners = observed.filter((owner) => owner !== null).filter((owner) => scanned.worktreeRepos[owner.worktree]?.at(-1)?.main !== owner.main);
     return [...new Map(newOwners.map((owner) => [owner.worktree, owner])).values()];
   };
