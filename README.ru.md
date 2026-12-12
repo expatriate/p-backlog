@@ -18,18 +18,22 @@ p-backlog ведёт локальный беклог в Markdown для Claude C
 
 ## Скриншоты
 
-![Список задач трёх проектов: боковая панель с галочками проектов и числом задач, фильтры по статусу, приоритету и типу, открытые задачи с тегами, статусом, приоритетом и датой создания](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/ru/tasks.png)
+![Список открытых задач трёх проектов с поиском, тегами, статусами и приоритетами](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/ru/tasks.png)
 
-![Карточка бага в работе: поля статуса, приоритета, категории и эпика, источник файл:строка, описание с наполовину выполненным чеклистом, задача-блокер и связанная задача](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/ru/task.png)
+![Доска с колонками для задач в беклоге, в работе, заблокированных и выполненных](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/ru/board.png)
+
+![Карточка SHOP-26 с описанием ошибки при оплате, чеклистом, блокером и связанной задачей](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/ru/task.png)
 
 <details>
-<summary>Статистика: обзор, эффект, код</summary>
+<summary>Статистика по задачам, коду, качеству и эффекту</summary>
 
-![Обзор статистики: тревоги о застоявшихся срочных и низкоприоритетных задачах, задачи за сегодня и за неделю, долг по неделям и созданные задачи по дням](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/ru/stats.png)
+![Обзор статистики с предупреждениями, динамикой долга по неделям и числом созданных задач по дням](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/ru/stats.png)
 
-![Вкладка «Эффект»: строки, вынесенные в беклог, рядом со строками в пулреквестах по неделям и доля посторонних правок, не попавших в пулреквесты](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/ru/effect.png)
+![Долг в часто меняющихся папках shop-web и число открытых задач на тысячу строк кода](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/ru/code.png)
 
-![Вкладка «Код» одного проекта: открытый долг в часто меняемых папках, ранжированный по коммитам и весу задач, и плотность долга на 1000 строк](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/ru/code.png)
+![Точность автоматической проверки по неделям и по типам кандидатов](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/ru/quality.png)
+
+![Объём правок в пулреквестах и правок, вынесенных в беклог, по неделям и проектам](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/ru/effect.png)
 
 </details>
 

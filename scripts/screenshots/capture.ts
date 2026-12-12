@@ -25,7 +25,7 @@ const SERVER_PROBE_TIMEOUT_MS = 1000;
 const RETINA_SCALE = 2;
 const CHART_SETTLE_MS = 1500;
 const SEEN_SINCE_DAYS = 1;
-const QUANTIZED_PNG = { palette: true, quality: 90, effort: 10, compressionLevel: 9 } as const;
+const QUANTIZED_PNG = { palette: true, dither: 0, quality: 90, effort: 10, compressionLevel: 9 } as const;
 
 export async function startDemoServer(repoRoot: string, home: string, backlogRoot: string, port: number): Promise<DemoServer> {
   const origin = loopbackOrigin(port);

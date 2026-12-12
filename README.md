@@ -18,18 +18,22 @@ Tasks are stored in `~/backlog` by default.
 
 ## Screenshots
 
-![Task list across three projects: the sidebar with project checkboxes and task counts, status, priority and type filters, and open tasks with tags, status, priority and creation date](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/en/tasks.png)
+![Open tasks across three projects with search, tags, statuses and priorities](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/en/tasks.png)
 
-![Task card of a bug in progress: status, priority, category and epic fields, the source file:line, a description with a half-done checklist, the task that blocked it and a related task](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/en/task.png)
+![Board with columns for tasks in the backlog, in progress, blocked and done](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/en/board.png)
+
+![SHOP-26 payment bug with a description, checklist, blocker and related task](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/en/task.png)
 
 <details>
-<summary>Statistics: overview, effect, code</summary>
+<summary>Statistics for tasks, code, quality and effect</summary>
 
-![Statistics overview: alerts about stale urgent and low-priority tasks, tasks created and closed today and this week, debt by week and tasks created by day](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/en/stats.png)
+![Overview with alerts, weekly backlog trends and daily counts of new tasks](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/en/stats.png)
 
-![Effect tab: lines deferred to the backlog next to lines in pull requests, week by week, with the share of unrelated edits kept out of pull requests](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/en/effect.png)
+![Frequently changed folders in shop-web and open tasks per thousand lines of code](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/en/code.png)
 
-![Code tab of one project: open debt in frequently changed folders ranked by commits times task weight, and debt density per 1000 lines](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/en/code.png)
+![Recheck precision by week and by candidate type](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/en/quality.png)
+
+![Lines changed in pull requests and lines deferred to the backlog by week and project](https://raw.githubusercontent.com/expatriate/p-backlog/main/docs/screenshots/en/effect.png)
 
 </details>
 
