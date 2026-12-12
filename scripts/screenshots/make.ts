@@ -23,12 +23,15 @@ for (const language of LANGUAGES) {
 
   const { scenario, texts } = await readDemoInputs(DATA_DIR, language);
   const backlog = await buildDemoBacklog(scenario, texts, language, { home, backlogRoot }, REPO_ROOT);
+  const width = 1280;
   const shots: Shot[] = [
     { name: "tasks", path: listPath() },
-    { name: "task", path: taskPath(undefined, backlog.idOf(HERO_TASK)), viewport: { width: 1280, height: 1180 } },
-    { name: "stats", path: statsTabPath("overview") },
-    { name: "effect", path: statsTabPath("effect") },
-    { name: "code", path: statsTabPath("code", CODE_PROJECT) },
+    { name: "board", path: `${listPath()}?status=backlog,in-progress,blocked,done&view=board`, viewport: { width: 1440, height: 712 } },
+    { name: "task", path: taskPath(undefined, backlog.idOf(HERO_TASK)), viewport: { width, height: 1234 } },
+    { name: "stats", path: statsTabPath("overview"), viewport: { width, height: 1215 } },
+    { name: "effect", path: statsTabPath("effect"), viewport: { width, height: 1085 } },
+    { name: "code", path: statsTabPath("code", CODE_PROJECT), viewport: { width, height: 1000 } },
+    { name: "quality", path: statsTabPath("quality"), viewport: { width, height: 930 } },
   ];
 
   const server = await startDemoServer(REPO_ROOT, home, backlogRoot, PORT);
