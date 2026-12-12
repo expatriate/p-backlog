@@ -2,7 +2,10 @@
 
 ## Unreleased
 
+## 0.14.18
+
 - The service prepares statistics in the background after startup. Effect now checks multiple squash merges in one history scan.
+- Effect counts changed lines in batches and reuses saved counts when the main branch changes.
 
 ## 0.14.17
 
