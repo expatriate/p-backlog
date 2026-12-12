@@ -5,6 +5,7 @@ import { readCommitsSince, readLines, readUnits, type HistoryRange, type History
 
 export type RepoScan = {
   head: string;
+  shallow: string | null;
   main: string | null;
   commits: ScannedCommit[];
   units: CommitUnit[];
@@ -13,21 +14,22 @@ export type RepoScan = {
 
 type ScanRequest = { refs: RepoRefs; now: Date; previous: RepoScan | undefined };
 
-export function scanRepo(git: GitRunner, repo: string, { refs: { head, main }, now, previous }: ScanRequest) {
+export function scanRepo(git: GitRunner, repo: string, { refs: { head, main, shallow = "" }, now, previous: cached }: ScanRequest) {
   if (head === null) return { code: Promise.resolve(null), effect: Promise.resolve(null) };
+  const previous = cached?.shallow === shallow ? cached : undefined;
   const since = churnWindowStart(now);
   if (previous?.head === head && previous.main === main) {
     const sinceMs = since.getTime();
     const commits = inWindow(previous.commits, sinceMs);
     const units = inWindow(previous.units, sinceMs);
     const effect = Promise.resolve(commits === previous.commits && units === previous.units ? previous : { ...previous, commits, units });
-    return { code: Promise.resolve({ head, main: null, commits, lines: previous.lines, units: [] }), effect };
+    return { code: Promise.resolve({ head, shallow, main: null, commits, lines: previous.lines, units: [] }), effect };
   }
   const code = Promise.all([
-    extendHistory((range) => readCommitsSince(git, repo, since, range), head, historyOf(previous?.head, previous?.commits)),
-    previous?.head === head ? previous.lines : readLines(git, repo, head),
-  ]).then(([commits, lines]): RepoScan | null => (commits === null || lines === null ? null : { head, main: null, commits: windowOf(commits, since), lines, units: [] }));
-  const changes = main === null ? [] : extendHistory((range) => readUnits(git, repo, since, range), main, historyOf(previous?.main, previous?.units));
+    extendHistory((range) => readCommitsSince(git, repo, since, { ...range, shallow }), head, historyOf(previous?.head, previous?.commits)),
+    cached?.head === head && (previous || cached.lines.length > 0) ? cached.lines : readLines(git, repo, head),
+  ]).then(([commits, lines]): RepoScan | null => (commits === null || lines === null ? null : { head, shallow, main: null, commits: windowOf(commits, since), lines, units: [] }));
+  const changes = main === null ? [] : extendHistory((range) => readUnits(git, repo, since, { ...range, shallow }), main, historyOf(previous?.main, previous?.units));
   const effect = Promise.all([code, changes]).then(([files, units]): RepoScan | null => (files === null || units === null ? null : { ...files, main, units: windowOf(units, since) }));
   return { code, effect };
 }
@@ -49,7 +51,7 @@ function historyOf<T>(tip: string | null | undefined, entries: T[] | undefined):
   return tip === undefined || tip === null || entries === undefined ? undefined : { tip, entries };
 }
 
-async function extendHistory<T>(read: (range: HistoryRange) => Promise<HistoryRead<T> | null>, tip: string, previous: History<T> | undefined): Promise<T[] | null> {
+async function extendHistory<T>(read: (range: Omit<HistoryRange, "shallow">) => Promise<HistoryRead<T> | null>, tip: string, previous: History<T> | undefined): Promise<T[] | null> {
   if (previous?.tip === tip) return previous.entries;
   if (previous !== undefined) {
     const added = await read({ tip, after: previous.tip });

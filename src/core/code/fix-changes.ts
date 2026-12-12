@@ -18,7 +18,7 @@ export async function readFixChanges(git: GitRunner, repo: string, { hashes, cac
     const cached = cache.get(repoFixKey(repo, hash));
     if (cached?.full === full) changes.set(full, cached);
   }
-  const missing = [...new Set(hashes.values())].filter((full) => !changes.has(full));
+  const missing = [...new Set(hashes.values())].filter((full) => !boundaries.has(full) && !changes.has(full));
   const batches = [];
   for (let i = 0; i < missing.length; i += COMMITS_PER_DIFF) batches.push(readDiff(git, repo, missing.slice(i, i + COMMITS_PER_DIFF)));
   for (const batch of await Promise.all(batches)) {

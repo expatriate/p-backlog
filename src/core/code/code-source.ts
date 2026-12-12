@@ -2,6 +2,7 @@ import { setImmediate } from "node:timers/promises";
 import type { Project } from "../model/types";
 import { recentFirstParents } from "../git/landing";
 import { runGit, type GitRunner } from "../git/run";
+import { contentVersion } from "../store/fs-utils";
 import { expandHome } from "../store/paths";
 import { remembered } from "../remembered";
 import { cachePersistence } from "./cache-persistence";
@@ -30,7 +31,7 @@ export type CodeRead = {
   stateKey: (projects: readonly Project[]) => Promise<string>;
 };
 
-type FixRepo = { repo: string; main: string | null };
+type FixRepo = { repo: string; main: string | null; shallow: string };
 
 export function createCodeSource({ home, git = runGit, store, onError = () => {} }: CodeSourceOptions): CodeSource {
   const memory = emptyCodeMemory();
@@ -125,7 +126,7 @@ function repoReader(git: GitRunner, memory: CodeMemory) {
     if ((current && current.at > now) || (cachedAt && cachedAt > now)) {
       return scanRepo(git, repo, { refs, now, previous: undefined });
     }
-    if (current && current.refs.head === refs.head && current.refs.main === refs.main) return current;
+    if (current && current.refs.head === refs.head && current.refs.main === refs.main && current.refs.shallow === refs.shallow) return current;
     const { code, effect } = scanRepo(git, repo, { refs, now, previous });
     const stored = effect
       .then((scan) => {
@@ -155,26 +156,27 @@ function cachedFixEntries(fixes: ReadonlyMap<RepoFixKey, FixCommit>, key: Projec
   return commit === undefined ? [] : [[key, commit]];
 }
 
-async function readRepoFixes(git: GitRunner, memory: CodeMemory, { repo, main }: FixRepo, hashes: readonly string[]): Promise<[RepoFixKey, FixCommit][]> {
+async function readRepoFixes(git: GitRunner, memory: CodeMemory, { repo, main, shallow }: FixRepo, hashes: readonly string[]): Promise<[RepoFixKey, FixCommit][]> {
   const result = new Map<RepoFixKey, FixCommit>();
+  const checkedAt = shallow ? `${main}:${contentVersion(shallow)}` : main;
   let parents: ReadonlySet<string> | undefined;
   const unsettled = [];
   for (const hash of hashes) {
     const key = repoFixKey(repo, hash);
     const previous = memory.checkedAt.get(key);
     const commit = memory.fixes.get(key);
-    if (commit?.landedAt && previous && main && previous !== main) parents ??= await recentFirstParents(git, repo, main);
+    if (!shallow && commit?.landedAt && previous && main && previous !== main) parents ??= await recentFirstParents(git, repo, main);
     const stillLanded = commit?.landedAt && previous && parents?.has(previous);
-    if (commit && (previous === main || stillLanded)) result.set(key, commit);
+    if (commit && (previous === checkedAt || stillLanded)) result.set(key, commit);
     else unsettled.push(hash);
   }
-  for (const [key, commit] of result) rememberFix(memory, key, main, commit);
+  for (const [key, commit] of result) rememberFix(memory, key, checkedAt, commit);
   if (unsettled.length > 0) {
-    const found = await readFixCommits(git, repo, { hashes: unsettled, mainCommit: main, changes: memory.changes, missing: memory.missing });
+    const found = await readFixCommits(git, repo, { hashes: unsettled, mainCommit: main, shallow, changes: memory.changes, missing: memory.missing });
     for (const [hash, commit] of found ?? []) {
       const key = repoFixKey(repo, hash);
       result.set(key, commit);
-      if (memory.changes.has(key)) rememberFix(memory, key, main, commit);
+      if (memory.changes.has(key)) rememberFix(memory, key, checkedAt, commit);
       else forgetFix(memory, key);
     }
   }
@@ -188,7 +190,7 @@ async function fixReposOf(refsOf: (repo: string) => Promise<RepoRefs>, projects:
         project.repos.map(async (repo) => {
           const expanded = expandHome(repo, home);
           const refs = await refsOf(expanded);
-          return refs.head === null ? [] : [{ repo: expanded, main: refs.main }];
+          return refs.head === null ? [] : [{ repo: expanded, main: refs.main, shallow: refs.shallow ?? "" }];
         }),
       );
       return [project.id, repos.flat()] as const;

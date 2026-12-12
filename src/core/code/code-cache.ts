@@ -7,7 +7,7 @@ import { writeRecomputableFileAtomic } from "../store/atomic-write";
 import type { RepoScan } from "./repo-scan";
 
 export const CODE_CACHE_FILE = ".code-cache.json";
-const CODE_CACHE_VERSION = 3;
+const CODE_CACHE_VERSION = 4;
 
 export type CodeCacheSnapshot = { repos: Record<string, RepoScan>; fixes: Record<string, FixCommit>; checkedAt: Record<string, string | null>; changes: Record<string, FixChanges> };
 
@@ -17,6 +17,7 @@ export type CodeCacheStore = { read: () => Promise<CodeCacheSnapshot>; write: (s
 
 const repoScanSchema: z.ZodType<RepoScan> = z.object({
   head: z.string(),
+  shallow: z.string().nullable().default(null),
   main: z.string().nullable(),
   commits: z.array(z.object({ date: z.string(), paths: z.array(z.string()) })),
   units: z.array(z.object({ date: z.string(), lines: z.number() })),
@@ -30,7 +31,7 @@ const changesSchema = z.object({ full: z.string(), lines: z.number(), testLines:
 const checkedAtSchema = z.record(z.string(), z.string().nullable()).optional();
 
 const snapshotSchema = z.object({
-  version: z.literal(CODE_CACHE_VERSION),
+  version: z.literal([3, CODE_CACHE_VERSION]),
   repos: z.record(z.string(), repoScanSchema),
   fixes: z.record(z.string(), fixCommitSchema),
   changes: z
@@ -38,7 +39,6 @@ const snapshotSchema = z.object({
     .catch({})
     .transform((entries) => Object.fromEntries(Object.entries(entries).filter((entry): entry is [string, FixChanges] => entry[1] !== undefined))),
   checkedAt: checkedAtSchema,
-  unsettled: checkedAtSchema,
 });
 
 export function emptyCodeCache(): CodeCacheSnapshot {
@@ -50,7 +50,10 @@ export function createCodeCacheFile(root: string): CodeCacheStore {
   return {
     read: async () => {
       const snapshot = await readJsonFile(path, snapshotSchema);
-      return snapshot === null ? emptyCodeCache() : { repos: snapshot.repos, fixes: snapshot.fixes, changes: snapshot.changes, checkedAt: snapshot.checkedAt ?? snapshot.unsettled ?? {} };
+      if (snapshot === null) return emptyCodeCache();
+      const { repos, fixes, changes, checkedAt } = snapshot;
+      if (snapshot.version !== CODE_CACHE_VERSION) return { repos, changes, fixes: {}, checkedAt: {} };
+      return { repos, changes, fixes, checkedAt: checkedAt ?? {} };
     },
     write: (snapshot) => writeRecomputableFileAtomic(path, JSON.stringify({ version: CODE_CACHE_VERSION, ...snapshot })),
   };

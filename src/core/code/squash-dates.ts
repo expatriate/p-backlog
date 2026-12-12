@@ -1,5 +1,6 @@
 import { groupBy } from "../collections";
 import { literalPathspecs, type GitRunner } from "../git/run";
+import { historyLog, type HistoryRange } from "./git-code";
 
 export type SquashCandidate = { full: string; date: string; subject: string; paths: readonly string[] };
 
@@ -7,12 +8,12 @@ const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;
 const LIST_BULLET = "([*-][[:space:]]+)?";
 const PULL_REQUEST_SUFFIX = "([[:space:]]*\\(#[0-9]+\\))?";
 
-export async function squashDates(git: GitRunner, repo: string, main: string, candidates: SquashCandidate[]): Promise<Map<string, string>> {
+export async function squashDates(git: GitRunner, repo: string, range: HistoryRange, candidates: SquashCandidate[]): Promise<Map<string, string>> {
   let individual = candidates;
   const dates = new Map<string, string>();
   if (candidates.length > 1) {
     const since = candidates.reduce((a, b) => (Date.parse(a.date) < Date.parse(b.date) ? a : b)).date;
-    const history = await git(repo, ["log", main, "--first-parent", `--since=${since}`, "--format=%x00%cI%x00%B", "--name-only", "--diff-merges=first-parent", "--no-renames", "--relative", "-z", "--"]);
+    const history = await historyLog(git, repo, range, ["--first-parent", `--since=${since}`, "--format=%x00%cI%x00%B", "--name-only", "--diff-merges=first-parent", "--no-renames", "--relative", "-z", "--"]);
     if (history !== null) {
       individual = candidates.filter(({ subject }) => subject.trim() !== subject);
       matchSquashes(history, candidates, dates);
@@ -22,7 +23,7 @@ export async function squashDates(git: GitRunner, repo: string, main: string, ca
     individual.map(async ({ full, date, subject, paths }) => {
       const escaped = subject.replace(REGEX_SPECIAL, "\\$&");
       const pattern = `^[[:space:]]*${LIST_BULLET}${escaped}${PULL_REQUEST_SUFFIX}[[:space:]]*$`;
-      const result = await git(repo, ["log", main, "--first-parent", `--since=${date}`, "--extended-regexp", `--grep=${pattern}`, "--format=tformat:%cI", "--", ...literalPathspecs(paths)]);
+      const result = await historyLog(git, repo, range, ["--first-parent", `--since=${date}`, "--extended-regexp", `--grep=${pattern}`, "--format=tformat:%cI", "--", ...literalPathspecs(paths)]);
       const landed = result?.trim().split("\n").at(-1);
       if (landed) dates.set(full, landed);
     }),

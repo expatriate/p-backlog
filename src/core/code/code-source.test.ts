@@ -405,6 +405,74 @@ describe("сбор данных git по проектам", () => {
     expect(restarted.get(projectFixKey("spa", hash))).toMatchObject({ lines: 3, testLines: 2, landedAt: merged });
   });
 
+  it("на границе неполной истории нет фиктивных изменений, догрузка истории обновляет кэш без смены HEAD", async () => {
+    const home = await makeTempDir();
+    const origin = await makeGitRepo(home, "origin");
+    await writeFiles(origin, { "a.ts": "a\nb\nc\n" });
+    gitCommitAll(origin, "root", "2026-09-10T10:00:00+03:00");
+    await writeFiles(origin, { "a.ts": "a\nb\nc\nd\n" });
+    gitCommitAll(origin, "boundary", "2026-09-11T10:00:00+03:00");
+    await writeFiles(origin, { "b.ts": "1\n2\n" });
+    gitCommitAll(origin, "tip", "2026-09-12T10:00:00+03:00");
+    const repo = join(home, "spa");
+    execFileSync("git", ["clone", "--quiet", "--depth=2", pathToFileURL(origin).href, repo]);
+    execFileSync("git", ["-C", repo, "config", "color.ui", "always"]);
+    const projects = [projectOf("spa", [repo])];
+    const store = createCodeCacheFile(home);
+    const head = await fullHead(repo);
+    const stale = { head, main: head, commits: [], lines: [], units: [{ date: NOW.toISOString(), lines: 9000 }] };
+    await writeFile(join(home, CODE_CACHE_FILE), JSON.stringify({ version: 3, repos: { [repo]: stale }, changes: {}, fixes: {}, checkedAt: {} }));
+    const source = createCodeSource({ home, store });
+    const read = async (client: CodeSource) => (await client.startRead().collect(projects, NOW, "effect")).projects[0]?.repos[0];
+    const key = await source.startRead().stateKey(projects);
+    const shallow = await read(source);
+    expect(shallow?.units.map(({ lines }) => lines)).toEqual([2]);
+    expect(shallow?.commits).toEqual([["b.ts"]]);
+    expect(shallow?.lines.map(({ lines }) => lines)).toEqual([4, 2]);
+    expect(await read(createCodeSource({ home, store }))).toEqual(shallow);
+
+    execFileSync("git", ["-C", repo, "fetch", "--quiet", "--unshallow"]);
+    expect(await source.startRead().stateKey(projects)).not.toBe(key);
+    const full = await read(source);
+    expect(full?.units.map(({ lines }) => lines)).toEqual([2, 1, 3]);
+    expect(full?.commits).toEqual([["b.ts"], ["a.ts"], ["a.ts"]]);
+    expect(full).toEqual(await read(createCodeSource({ home })));
+  });
+
+  it("совпадение заголовка на границе клона не создаёт squash, догрузка истории открывает настоящее совпадение", async () => {
+    const home = await makeTempDir();
+    const origin = await makeGitRepo(home, "origin");
+    await writeFiles(origin, { "a.ts": "a\n" });
+    gitCommitAll(origin, "root", "2026-09-10T10:00:00+03:00");
+    gitCheckout(origin, "side", { create: true });
+    await writeFiles(origin, { "a.ts": "edit\n" });
+    gitCommitAll(origin, "fix", "2026-09-11T10:00:00+03:00");
+    const hash = gitShortHead(origin);
+    gitCheckout(origin, "master");
+    await writeFiles(origin, { "a.ts": "edit\n" });
+    const merged = "2026-09-12T10:00:00+03:00";
+    gitCommitAll(origin, "fix (#2)", merged);
+    await writeFiles(origin, { "b.ts": "b\n" });
+    gitCommitAll(origin, "fix", "2026-09-13T10:00:00+03:00");
+    await writeFiles(origin, { "c.ts": "c\n" });
+    gitCommitAll(origin, "tip", "2026-09-14T10:00:00+03:00");
+    const repo = join(home, "spa");
+    execFileSync("git", ["clone", "--quiet", "--depth=2", "--no-single-branch", pathToFileURL(origin).href, repo]);
+    const source = createCodeSource({ home });
+    const read = async (client: CodeSource) => (await client.startRead().fixCommits([projectOf("spa", [repo])], [{ projectId: "spa", hashes: [hash] }], NOW)).get(projectFixKey("spa", hash));
+
+    const partial = await read(source);
+    expect(partial?.lines).toBe(2);
+    expect(partial?.landedAt).toBeUndefined();
+    execFileSync("git", ["-C", repo, "fetch", "--quiet", "--unshallow"]);
+    expect((await read(source))?.landedAt).toBe(merged);
+
+    const key = repoFixKey(repo, hash);
+    const fixes = { [key]: { ...partial, landedAt: "2026-09-13T10:00:00+03:00" } };
+    await writeFile(join(home, CODE_CACHE_FILE), JSON.stringify({ version: 3, repos: {}, fixes, checkedAt: { [key]: await fullHead(repo) } }));
+    expect((await read(createCodeSource({ home, store: createCodeCacheFile(home) })))?.landedAt).toBe(merged);
+  });
+
   it("после загрузки полной истории не считает весь файл изменением граничного коммита", async () => {
     const home = await makeTempDir();
     const origin = await makeGitRepo(home, "origin");
@@ -414,6 +482,7 @@ describe("сбор данных git по проектам", () => {
     gitCommitAll(origin, "fix", "2026-09-11T10:00:00+03:00");
     const repo = join(home, "spa");
     execFileSync("git", ["clone", "--quiet", "--depth=1", pathToFileURL(origin).href, repo]);
+    execFileSync("git", ["-C", repo, "config", "color.ui", "always"]);
     const hash = gitShortHead(repo);
     const store = createCodeCacheFile(home);
     const read = async () => {
@@ -422,7 +491,7 @@ describe("сбор данных git по проектам", () => {
         .fixCommits([projectOf("spa", [repo])], [{ projectId: "spa", hashes: [hash] }], NOW);
       return commits.get(projectFixKey("spa", hash));
     };
-    expect(await read()).toMatchObject({ lines: 4, testLines: 4 });
+    expect(await read()).toBeUndefined();
     execFileSync("git", ["-C", repo, "fetch", "--quiet", "--unshallow"]);
     expect(await read()).toMatchObject({ lines: 1, testLines: 1 });
   });
