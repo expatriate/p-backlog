@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The service prepares statistics in the background after startup. Effect now checks multiple squash merges in one history scan.
+
 ## 0.14.17
 
 - Statistics open faster under load on macOS. The sidebar no longer fetches the full task list, and the published web client avoids duplicate report requests.

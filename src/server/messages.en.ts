@@ -36,6 +36,7 @@ export const serverEn: ServerMessages = {
   listenFailed: (reason) => `p-backlog failed to start: ${reason}`,
   portBusy: (port) => `port ${port} is already in use`,
 
+  statsWarmupFailed: (path, detail) => `Could not prepare report ${path}: ${detail}`,
   codeCacheReadFailed: (detail) => `Could not read the git cache: ${detail}`,
   codeCacheWriteFailed: (detail) => `Could not save the git cache: ${detail}`,
   projectsListenerFailed: (detail) => `Could not pass the new project list to the caches, stale entries stay until the next load: ${detail}`,
