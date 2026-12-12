@@ -21,6 +21,7 @@ import { localHosts } from "./guards";
 import { createMemorySampler, type MemorySampler } from "./memory-sampler";
 import { localizedWarn, serverMessages, type ServerMessages } from "./messages";
 import { createStatsCodeSource } from "./stats-api";
+import { warmStats } from "./stats-warmup";
 import { startSweeper } from "./sweeper";
 import { createUsageScanner, type UsageScanner } from "./usage-scanner";
 
@@ -78,10 +79,14 @@ export async function startServer({ root, port, home, env, platform, log, warn, 
   for (const host of localHosts(actualPort)) allowedHosts.add(host);
   const stopBackground = startBackground({ usage, memory, maintain, messages: readMessages, log, warn });
 
+  const warmup = new AbortController();
+  const warming = warmStats(app, { port: actualPort, signal: warmup.signal, warn, messages: startupMessages });
   const close = async (): Promise<void> => {
+    warmup.abort();
     await stopBackground();
     await changes.close();
     await closeServer(server);
+    await warming;
     await codeSource.drain();
     if (pidFile !== undefined) await rm(pidFile, { force: true });
   };

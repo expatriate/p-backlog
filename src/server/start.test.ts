@@ -4,11 +4,13 @@ import { request as httpRequest, type IncomingMessage } from "node:http";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { createCodeCacheFile } from "../core/code/code-cache";
 import { coreMessages } from "../core/messages";
+import { loopbackOrigin } from "../core/server-address";
 import { localeLanguage, settingsFilePath } from "../core/store/settings";
 import { sweepClosedWhenDue } from "../core/store/sweep";
 import { journalWithTaskGoneLongAgo } from "../core/store/testing/stale-journal";
-import { makeTempDir, projectFile, taskFile, writeFiles } from "../core/store/testing/temp-dirs";
+import { gitCommitAll, makeGitRepo, makeTempDir, projectFile, taskFile, writeFiles } from "../core/store/testing/temp-dirs";
 import { failOnPathError } from "../core/store/testing/path-errors";
 import { startServer } from "./start";
 import { QUIET_HOST } from "./testing/quiet-host";
@@ -64,6 +66,26 @@ describe("startServer", () => {
       await server.close();
     }
   });
+
+  it("прогревает данные git без открытой вкладки и видит новый коммит после прогрева", async () => {
+    const home = await makeTempDir();
+    const root = join(home, "backlog");
+    const repo = await makeGitRepo(home, "spa");
+    await writeFiles(repo, { "a.ts": "a\n" });
+    gitCommitAll(repo, "init", NOW.toISOString());
+    await writeFiles(root, { "spa/project.md": projectFile("SPA", [repo]) });
+    const cache = createCodeCacheFile(root);
+    const server = await startServer({ ...QUIET_HOST, root, port: 0, home, env: {}, now: () => NOW });
+    try {
+      await vi.waitFor(async () => expect((await cache.read()).repos[repo]?.lines).toEqual([{ path: "a.ts", lines: 1 }]), { timeout: 10_000 });
+      await writeFiles(repo, { "a.ts": "a\nb\n" });
+      gitCommitAll(repo, "change", NOW.toISOString());
+      const response = await fetch(`${loopbackOrigin(server.port)}/api/stats/code`);
+      expect(await response.json()).toMatchObject({ density: { projects: [{ projectId: "spa", lines: 2 }] } });
+    } finally {
+      await server.close();
+    }
+  }, 15_000);
 
   it("слишком большое тело по HTTP отвергается 413", async () => {
     const home = await makeTempDir();

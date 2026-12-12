@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import { onTestFinished } from "vitest";
+import type { CodeSource } from "../../core/code/code-source";
 import type { Language } from "../../core/i18n/language";
 import type { Task } from "../../core/model/types";
 import { loadBacklog } from "../../core/store/load";
@@ -16,7 +17,7 @@ import { failOnPathError } from "../../core/store/testing/path-errors";
 const TEST_HOST = "localhost:4317";
 export const TEST_NOW = new Date("2026-09-18T12:00:00Z");
 
-export type TestAppOptions = { staticDir?: string; transcriptsDir?: string; language?: Language };
+export type TestAppOptions = { staticDir?: string; transcriptsDir?: string; language?: Language; codeSource?: CodeSource };
 
 export type TestApp = {
   root: string;
@@ -41,7 +42,7 @@ export async function makeTestApp(files: Record<string, string>, options: TestAp
   const usage = createUsageScanner({ root, claudeProjectsDir: options.transcriptsDir ?? (await makeTempDir()), warn: async () => undefined, now: () => TEST_NOW });
   const memory = createMemorySampler();
 
-  const codeSource = createStatsCodeSource(root, root, async () => undefined);
+  const codeSource = options.codeSource ?? createStatsCodeSource(root, root, async () => undefined);
   const app = createApp({
     root,
     readLanguage: () =>

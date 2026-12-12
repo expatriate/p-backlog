@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { DAY_MS, formatLocalDay } from "../model/dates";
 import type { Project } from "../model/types";
-import { gitCheckout, gitCommitAll, gitMergeNoFastForward, gitShortHead, makeGitRepo, makeTempDir, writeFiles } from "../store/testing/temp-dirs";
+import { gitCheckout, gitCommitAll, gitMergeNoFastForward, gitMergeSquash, gitShortHead, makeGitRepo, makeTempDir, writeFiles } from "../store/testing/temp-dirs";
 import { CODE_CACHE_FILE, createCodeCacheFile, type CodeCacheStore } from "./code-cache";
 import { createCodeSource, type CodeSource } from "./code-source";
 import { projectFixKey, repoFixKey } from "./fix-key";
@@ -160,7 +161,7 @@ describe("сбор данных git по проектам", () => {
     const bHead = gitShortHead(b);
     const removedFix = `${b} ${bHead}`;
     const cacheRoot = await makeTempDir();
-    const cached = async () => JSON.parse(await readFile(join(cacheRoot, CODE_CACHE_FILE), "utf8")) as { repos: object; fixes: object };
+    const cached = async () => JSON.parse(await readFile(join(cacheRoot, CODE_CACHE_FILE), "utf8")) as { repos: object; fixes: object; changes: object };
     const source = createCodeSource({ home: "/h", store: createCodeCacheFile(cacheRoot) });
     const all = [projectOf("a", [a]), projectOf("b", [b]), projectOf("c", [c])];
     source.retain(all);
@@ -172,8 +173,10 @@ describe("сбор данных git по проектам", () => {
     source.retain(withoutB);
     await source.startRead().collect(withoutB.slice(0, 1), NOW, "effect");
 
-    expect(Object.keys((await cached()).repos).sort()).toEqual([a, c].sort());
-    expect(Object.keys((await cached()).fixes)).not.toContain(removedFix);
+    const retained = await cached();
+    expect(Object.keys(retained.repos).sort()).toEqual([a, c].sort());
+    expect(Object.keys(retained.fixes)).not.toContain(removedFix);
+    expect(Object.keys(retained.changes)).not.toContain(removedFix);
   });
 
   it("неудавшаяся запись кэша повторяется при следующем сборе, даже если новых данных нет", async () => {
@@ -311,6 +314,85 @@ describe("сбор данных git по проектам", () => {
     git = runGit;
 
     expect((await source.startRead().fixCommits([projectOf("spa", [repo])], request, NOW)).has(projectFixKey("spa", head))).toBe(true);
+  });
+
+  it("после перезапуска находит squash по сохранённым путям, не пересчитывая строки исходного исправления", async () => {
+    const home = await makeTempDir();
+    const repo = await makeGitRepo(home, "spa");
+    const store = createCodeCacheFile(home);
+    const projects = [projectOf("spa", [repo])];
+    await writeFiles(repo, { "a.ts": "a\n" });
+    gitCommitAll(repo, "init", "2026-09-10T10:00:00+03:00");
+    gitCheckout(repo, "fix", { create: true });
+    await writeFiles(repo, { "a.ts": "a\nb\n", "a.test.ts": "1\n2\n" });
+    gitCommitAll(repo, "fix: b", "2026-09-11T10:00:00+03:00");
+    const hash = gitShortHead(repo);
+    gitCheckout(repo, "master");
+    const requests = [{ projectId: "spa", hashes: [hash] }];
+    const first = await createCodeSource({ home, store }).startRead().fixCommits(projects, requests, NOW);
+    expect(first.get(projectFixKey("spa", hash))?.landedAt).toBeUndefined();
+
+    gitMergeSquash(repo, "fix");
+    const merged = "2026-09-12T10:00:00+03:00";
+    gitCommitAll(repo, "fix: b (#1)", merged);
+    const withoutDiff: GitRunner = (dir, args, input) => (args.includes("--numstat") ? Promise.resolve(null) : runGit(dir, args, input));
+    const restarted = await createCodeSource({ home, store, git: withoutDiff }).startRead().fixCommits(projects, requests, NOW);
+    expect(restarted.get(projectFixKey("spa", hash))).toMatchObject({ lines: 3, testLines: 2, landedAt: merged });
+  });
+
+  it("после загрузки полной истории не считает весь файл изменением граничного коммита", async () => {
+    const home = await makeTempDir();
+    const origin = await makeGitRepo(home, "origin");
+    await writeFiles(origin, { "a.test.ts": "a\nb\nc\n" });
+    gitCommitAll(origin, "first", "2026-09-10T10:00:00+03:00");
+    await writeFiles(origin, { "a.test.ts": "a\nb\nc\nd\n" });
+    gitCommitAll(origin, "fix", "2026-09-11T10:00:00+03:00");
+    const repo = join(home, "spa");
+    execFileSync("git", ["clone", "--quiet", "--depth=1", pathToFileURL(origin).href, repo]);
+    const hash = gitShortHead(repo);
+    const store = createCodeCacheFile(home);
+    const read = async () => {
+      const commits = await createCodeSource({ home, store })
+        .startRead()
+        .fixCommits([projectOf("spa", [repo])], [{ projectId: "spa", hashes: [hash] }], NOW);
+      return commits.get(projectFixKey("spa", hash));
+    };
+    expect(await read()).toMatchObject({ lines: 4, testLines: 4 });
+    execFileSync("git", ["-C", repo, "fetch", "--quiet", "--unshallow"]);
+    expect(await read()).toMatchObject({ lines: 1, testLines: 1 });
+  });
+
+  it("после потери дат проверяет полный хеш и читает строки только отсутствующих исправлений", async () => {
+    const home = await makeTempDir();
+    const repo = await makeGitRepo(home, "spa");
+    const store = createCodeCacheFile(home);
+    const projects = [projectOf("spa", [repo])];
+    await writeFiles(repo, { "a.ts": "a\n" });
+    gitCommitAll(repo, "first", "2026-09-10T10:00:00+03:00");
+    const first = gitShortHead(repo);
+    gitCheckout(repo, "fix", { create: true });
+    await writeFiles(repo, { "b.test.ts": "x\ny\n" });
+    gitCommitAll(repo, "second", "2026-09-11T10:00:00+03:00");
+    const second = gitShortHead(repo);
+    gitCheckout(repo, "master");
+    gitMergeNoFastForward(repo, "fix", "2026-09-12T10:00:00+03:00");
+    const requests = [{ projectId: "spa", hashes: [first, second] }];
+    const expected = await createCodeSource({ home, store }).startRead().fixCommits(projects, requests, NOW);
+    const snapshot = await store.read();
+    const initial = snapshot.changes[repoFixKey(repo, first)];
+    if (!initial) throw new Error("нет строк первого исправления");
+    snapshot.changes[repoFixKey(repo, second)] = initial;
+    const changes = { ...snapshot.changes, broken: { full: "deadbee" } };
+    await writeFile(join(home, CODE_CACHE_FILE), JSON.stringify({ ...snapshot, version: 3, changes, fixes: {}, checkedAt: {} }));
+    const diffHashes: string[] = [];
+    const git: GitRunner = (dir, args, input) => {
+      if (args.includes("--numstat")) diffHashes.push(...(input ?? "").trim().split("\n"));
+      return runGit(dir, args, input);
+    };
+    const restored = await createCodeSource({ home, store, git }).startRead().fixCommits(projects, requests, NOW);
+    expect(restored).toEqual(expected);
+    expect(restored.get(projectFixKey("spa", second))).toMatchObject({ lines: 2, testLines: 2, landedAt: "2026-09-12T10:00:00+03:00" });
+    expect(diffHashes).toEqual([expect.stringMatching(`^${second}`)]);
   });
 
   it("сбой подсчёта строк коммита исправления не запоминает его с нулём строк", async () => {

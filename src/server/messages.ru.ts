@@ -34,6 +34,7 @@ export const serverRu = {
   listenFailed: (reason: string): string => `p-backlog не запустился: ${reason}`,
   portBusy: (port: number): string => `порт ${port} уже занят`,
 
+  statsWarmupFailed: (path: string, detail: string): string => `Не удалось подготовить отчёт ${path}: ${detail}`,
   codeCacheReadFailed: (detail: string): string => `Не удалось прочитать кэш git: ${detail}`,
   codeCacheWriteFailed: (detail: string): string => `Не удалось сохранить кэш git: ${detail}`,
   projectsListenerFailed: (detail: string): string => `Не удалось передать кэшам новый список проектов, лишние записи останутся до следующей загрузки: ${detail}`,
