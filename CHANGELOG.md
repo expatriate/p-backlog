@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.14.24
+
+- Opening a statistics page no longer loads the same report twice when the live connection starts late. Edits made before it connects still appear automatically.
+
 ## 0.14.23
 
 - After a task edit, the server refreshes statistics without rereading the contents of unchanged task files.

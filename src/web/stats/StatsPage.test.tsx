@@ -210,31 +210,49 @@ describe("страница статистики", () => {
     await screen.findByRole("region", { name: "Эффективность" });
   });
 
-  it("после переподключения во время загрузки отчёта догоняет пропущенную правку", async () => {
-    const reconnect = new TransformStream<Uint8Array>();
-    const writer = reconnect.writable.getWriter();
+  it.each([
+    { age: 0, expected: 1 },
+    { age: 120_000, expected: 2 },
+  ])("при подключении ленты обновляет только устаревший отчёт проекта (возраст $age мс)", async ({ age, expected }) => {
+    const connect: PromiseWithResolvers<void> = Promise.withResolvers();
+    let reports = 0;
+    let projects = 0;
+    await renderApp(FILES, "/p/spa/stats/code", routes, {
+      beforeRender: interceptApi(async (path, _init, passOn) => {
+        if (path === "/api/events") await connect.promise;
+        if (path === "/api/stats/code?project=spa") reports++;
+        if (path === "/api/projects") projects++;
+        return passOn();
+      }),
+    });
+    await screen.findByText("Долг не лежит в коде, который меняли за 90 дней");
+    const before = projects;
+    freezeDate(new Date(Date.now() + age).toISOString());
+    connect.resolve();
+    await waitFor(() => expect(projects).toBeGreaterThan(before));
+    expect(reports).toBe(expected);
+  });
+
+  it("при подключении во время загрузки отчёта догоняет пропущенную правку", async () => {
+    const connect: PromiseWithResolvers<void> = Promise.withResolvers();
+    const subscribed: PromiseWithResolvers<void> = Promise.withResolvers();
     const firstReport: PromiseWithResolvers<void> = Promise.withResolvers();
-    const release: PromiseWithResolvers<void> = Promise.withResolvers();
     const app = await renderApp(FILES, "/stats", routes, {
       beforeRender: interceptApi(async (path, _init, passOn) => {
-        if (path === "/api/events") return new Response(reconnect.readable);
+        if (path === "/api/events") await connect.promise;
         const response = await passOn();
+        if (path === "/api/events") subscribed.resolve();
         if (path === "/api/stats") {
           firstReport.resolve();
-          await release.promise;
+          await subscribed.promise;
         }
         return response;
       }),
     });
-    try {
-      await firstReport.promise;
-      await writeFiles(app.root, { "spa/SPA-4.md": taskFile("SPA-4", { created: "2026-09-18T10:00:00+03:00" }) });
-      await app.emitChange();
-      await writer.write(new TextEncoder().encode("event: open\ndata: \n\n"));
-      await writer.close();
-    } finally {
-      release.resolve();
-    }
+    await firstReport.promise;
+    await writeFiles(app.root, { "spa/SPA-4.md": taskFile("SPA-4", { created: "2026-09-18T10:00:00+03:00" }) });
+    await app.emitChange();
+    connect.resolve();
     await screen.findByText("создано 4, закрыто 1");
   });
 

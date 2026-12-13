@@ -421,6 +421,10 @@ describe("GET /api/events", () => {
 
     const reader = response.body?.getReader();
     if (!reader) throw new Error("нет потока событий");
+    const ready = new TextDecoder().decode((await reader.read()).value);
+    expect(ready).toContain("event: ready");
+    const { revision } = (await (await backlog.request("/api/tasks")).json()) as TasksResponse;
+    expect(ready).toContain(`data: ${JSON.stringify(revision)}`);
     await backlog.emitChange();
     const chunk = await reader.read();
     expect(new TextDecoder().decode(chunk.value)).toContain("event: change");
@@ -453,6 +457,7 @@ describe("ревизия данных в ответах и событиях", ()
     const reader = (await backlog.request("/api/events")).body?.pipeThrough(new TextDecoderStream()).getReader();
     if (!reader) throw new Error("нет потока событий");
     onTestFinished(() => reader.cancel());
+    await reader.read();
     return async (paths: readonly string[]): Promise<Revision> => {
       await backlog.emitChange(paths);
       const { value = "" } = await reader.read();

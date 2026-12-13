@@ -171,12 +171,12 @@ async function removeProject(c: Context, id: string, { root, readLanguage, chang
 
 function revisionEvents(c: Context, changeHub: ChangeHub, closed: AbortSignal) {
   return streamSSE(c, async (stream) => {
-    const stopSending = changeHub.onRevision((revision) => void stream.writeSSE({ event: "change", data: JSON.stringify(revision) }));
+    if (closed.aborted) return;
+    const stopSending = changeHub.onRevision((event, revision) => void stream.writeSSE({ event, data: JSON.stringify(revision) }));
     const { promise: ended, resolve }: PromiseWithResolvers<void> = Promise.withResolvers();
     const end = () => resolve();
     stream.onAbort(end);
     closed.addEventListener("abort", end);
-    if (closed.aborted) end();
     await ended;
     closed.removeEventListener("abort", end);
     stopSending();

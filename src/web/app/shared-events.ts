@@ -4,9 +4,8 @@ type EventListenerFor = Parameters<EventStream["addEventListener"]>[1];
 type Relayed = { type: string; data: unknown };
 type Broadcast = (type: string, data: unknown) => void;
 
-const LEADER_LOCK = "p-backlog:events";
-const RELAY_CHANNEL = "p-backlog:events";
-const RELAYED_EVENTS = ["open", "change"];
+const EVENTS_CHANNEL = "p-backlog:events:v2";
+const RELAYED_EVENTS = ["ready", "change"];
 const LEADER_RETRY_MS = 5_000;
 
 export function openSharedEvents(url: string): EventStream {
@@ -14,7 +13,7 @@ export function openSharedEvents(url: string): EventStream {
 
   const listeners = new Map<string, Set<EventListenerFor>>();
   const notify = (type: string, data: unknown) => listeners.get(type)?.forEach((listener) => listener(new MessageEvent(type, { data })));
-  const relay = new BroadcastChannel(RELAY_CHANNEL);
+  const relay = new BroadcastChannel(EVENTS_CHANNEL);
   relay.onmessage = (event: MessageEvent<unknown>) => {
     if (isRelayed(event.data)) notify(event.data.type, event.data.data);
   };
@@ -57,11 +56,11 @@ function leadWhenPossible(url: string, broadcast: Broadcast, following: () => vo
     });
   const seekLeadership = () => {
     navigator.locks
-      .request(LEADER_LOCK, { ifAvailable: true }, (lock) => {
+      .request(EVENTS_CHANNEL, { ifAvailable: true }, (lock) => {
         if (closed.signal.aborted) return;
         if (lock) return lead();
         following();
-        return navigator.locks.request(LEADER_LOCK, { signal: closed.signal }, lead);
+        return navigator.locks.request(EVENTS_CHANNEL, { signal: closed.signal }, lead);
       })
       .catch((error: unknown) => {
         if (!isAbort(error)) throw error;

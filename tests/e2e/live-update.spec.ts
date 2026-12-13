@@ -56,3 +56,29 @@ test("семь вкладок делят одну ленту: все загру�
   await writeTask("SPA-5", "Лента пережила ведущую");
   for (const page of followers) await expect(page.getByRole("link", { name: "Лента пережила ведущую" })).toBeVisible({ timeout: 10_000 });
 });
+
+test("после смены ведущей вкладки статистика догоняет правку между подключениями", async ({ page, context }) => {
+  await resetProject();
+  await writeTask("SPA-1", "Первая задача");
+  await untilServerSees(context.request, projectDir);
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "Первая задача" })).toBeVisible();
+
+  const follower = await context.newPage();
+  const connect: PromiseWithResolvers<void> = Promise.withResolvers();
+  await follower.route("**/api/events", async (route) => {
+    await connect.promise;
+    await route.continue();
+  });
+  await follower.goto("/p/spa/stats");
+  await expect(follower.getByRole("figure", { name: /открыто сейчас 1$/ })).toBeVisible();
+
+  try {
+    await page.close();
+    await writeTask("SPA-2", "Между подключениями");
+    await untilServerSees(context.request, projectDir);
+  } finally {
+    connect.resolve();
+  }
+  await expect(follower.getByRole("figure", { name: /открыто сейчас 2$/ })).toBeVisible();
+});

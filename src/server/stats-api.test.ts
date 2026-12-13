@@ -47,7 +47,7 @@ describe("кэш отчётов статистики и смена снимка 
           current = after;
           stats.forgetAll();
         }
-        return read;
+        return { ...read, revision: { boot: "test", seq: read === before ? 0 : 1 } };
       },
     });
 

@@ -9,9 +9,10 @@ import type {
   TaskChangesRequest,
   TasksResponse,
 } from "../../core/api/contract";
-import { STATS_MEMORY_ROUTE, STATS_REPORT_ROUTES, type StatsReportKind, type StatsReports } from "../../core/api/stats-routes";
+import { STATS_MEMORY_ROUTE, STATS_REPORT_ROUTES, STATS_REVISION_HEADER, type StatsReportKind, type StatsReports } from "../../core/api/stats-routes";
 import type { Language } from "../../core/i18n/language";
 import type { Project, Task } from "../../core/model/types";
+import { parseRevision } from "./revision";
 
 export type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -79,7 +80,10 @@ export function createApiClient(apiFetch: ApiFetch, { readMs, writeMs }: Respons
     const body: unknown = await response.json().catch((error: unknown) => {
       throw unansweredError(error);
     });
-    if (response.ok) return body as T;
+    if (response.ok) {
+      const revision = parseRevision(response.headers.get(STATS_REVISION_HEADER));
+      return revision === null ? (body as T) : { ...(body as T), revision };
+    }
     const { errors = [], current } = body as Partial<ConflictResponse>;
     if (response.status === SERVICE_UNAVAILABLE_STATUS && errors.length === 0) throw unreachable();
     throw new ApiError(response.status, errors, current);
