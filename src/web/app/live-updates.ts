@@ -1,8 +1,8 @@
 import { useQueryClient, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect } from "react";
-import type { MemorySamplesResponse, Revision } from "../../core/api/contract";
+import type { BacklogChange, MemorySamplesResponse, Revision } from "../../core/api/contract";
 import { SECOND_MS } from "../../core/model/dates";
-import { parseRevision } from "../api/revision";
+import { parseChange, parseRevision } from "../api/revision";
 import { reportDayEnded, watchReportDay } from "./report-day";
 import { useBacklogApi } from "./backlog-api";
 import { STATS_STALE_MS } from "./queries";
@@ -20,12 +20,14 @@ export function useLiveUpdates(onOpen: () => void): void {
       dayRefresh = Date.now();
     });
     let connected = false;
+    let previous: Revision | null = null;
     const opened = () => {
       connected = true;
       onOpen();
     };
-    const refreshReports = (revision: Revision | null = null) => {
+    const refreshReports = (revision: Revision | null, change: BacklogChange | null = null) => {
       for (const report of queryClient.getQueryCache().findAll({ queryKey: STATS_KEY })) {
+        if (change && unaffected(report, change, previous)) continue;
         const kind = report.queryKey[1];
         const backlogOnly = kind === "overview" || kind === "signals";
         const justRefreshed = report.state.dataUpdatedAt >= dayRefresh && Date.now() - dayRefresh < DAY_RECONNECT_WINDOW_MS;
@@ -34,8 +36,9 @@ export function useLiveUpdates(onOpen: () => void): void {
       }
     };
     stream.addEventListener("change", (event) => {
-      refreshReports();
-      const revision = parseRevision(event.data);
+      const revision = parseChange(event.data);
+      refreshReports(null, revision);
+      previous = revision;
       if (revision === null) {
         void invalidateBacklogOnly(queryClient);
         return;
@@ -45,6 +48,7 @@ export function useLiveUpdates(onOpen: () => void): void {
     stream.addEventListener("following", opened);
     stream.addEventListener("ready", (event) => {
       const revision = parseRevision(event.data);
+      previous = revision;
       refreshReports(revision);
       dayRefresh = -Infinity;
       for (const key of REVISIONED_KEYS) void refreshIfBehind(queryClient, key, connected && key === PROJECTS_KEY ? null : revision);
@@ -88,4 +92,16 @@ async function refreshIfBehind(queryClient: QueryClient, queryKey: readonly stri
 function isCurrent(queryClient: QueryClient, queryKey: QueryKey, revision: Revision): boolean {
   const known = queryClient.getQueryData<{ revision?: Revision }>(queryKey)?.revision;
   return known?.boot === revision.boot && known.seq >= revision.seq;
+}
+
+function unaffected(report: Query, change: BacklogChange, previous: Revision | null): boolean {
+  const [, kind, scope] = report.queryKey;
+  if (kind === "effect" || kind === "cost" || !change.projectIds) return false;
+  if (!scope || typeof scope !== "object" || !("projectId" in scope) || typeof scope.projectId !== "string") return false;
+  const last = previous ?? reportRevision(report);
+  return last?.boot === change.boot && change.seq === last.seq + 1 && !change.projectIds.includes(scope.projectId);
+}
+
+function reportRevision(report: Query): Revision | undefined {
+  return (report.state.data as { revision?: Revision } | undefined)?.revision;
 }

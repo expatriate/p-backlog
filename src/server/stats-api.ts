@@ -46,7 +46,7 @@ type BacklogSnapshot = Pick<LoadedBacklog, "projects" | "tasks" | "errors">;
 
 export type GraphHealthOf = (snapshot: BacklogSnapshot, project: Project) => Promise<GraphHealth>;
 
-type StatsApi = { routes: Hono; forgetAll: () => void; forgetChanged: (paths: readonly string[]) => void; retain: (projects: readonly Project[]) => void };
+type StatsApi = { routes: Hono; forgetAll: () => void; forgetChanged: (paths: readonly string[]) => readonly string[] | undefined; retain: (projects: readonly Project[]) => void };
 
 type RequestScope = { ok: true; projectId: string | undefined; projects: Project[]; tasks: Task[]; unparsedTasks: UnparsedTask[]; snapshot: BacklogSnapshot };
 
@@ -154,10 +154,14 @@ function createForgettingReportCache(root: string, now: () => Date) {
   };
 
   const forgetChanged = (paths: readonly string[]) => {
-    const changedProjectIds = paths.map(projectIdOfPath);
-    if (!changedProjectIds.every((projectId) => projectId !== undefined)) return forgetAll();
+    const changedProjectIds = [...new Set(paths.map(projectIdOfPath))];
+    if (!changedProjectIds.length || !changedProjectIds.every((projectId) => projectId !== undefined)) {
+      forgetAll();
+      return undefined;
+    }
     forgetCount += 1;
     reports.forgetTagged([ALL_PROJECTS_TAG, WHOLE_BACKLOG_TAG, ...changedProjectIds.map(projectTag)]);
+    return changedProjectIds;
   };
 
   const startRead = () => {

@@ -71,6 +71,7 @@ export type BatchResponse = { results: BatchOutcome[] };
 export type ParseErrorView = { path: string; projectId: string; fileKind: UnparsedFile; message: string };
 type NotLoadedTaskView = { id: string; fileKind: UnparsedFile };
 export type Revision = { boot: string; seq: number };
+export type BacklogChange = Revision & { projectIds?: readonly string[] };
 export type TasksResponse = { tasks: Task[]; closedInWeb: string[]; errors: ParseErrorView[]; notLoadedTasks: NotLoadedTaskView[]; revision: Revision };
 export type ProjectView = Project & { codeGraph: GraphState; openTasks: number; taskCount: number };
 export type ProjectsResponse = { projects: ProjectView[]; revision: Revision };

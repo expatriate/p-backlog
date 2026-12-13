@@ -1,5 +1,5 @@
 import { dirname, join } from "node:path";
-import type { Revision } from "../core/api/contract";
+import type { BacklogChange, Revision } from "../core/api/contract";
 import { errorText } from "../core/errors";
 import { tasksClosedInWeb } from "../core/journal/closed-in-web";
 import type { ProjectJournal } from "../core/journal/events";
@@ -64,9 +64,9 @@ export function createSnapshotCache({ root, revisions, journalSources, warn }: S
   };
 }
 
-type DerivedCaches = { forgetAll: () => void; forgetChanged: (paths: readonly string[]) => void };
+type DerivedCaches = { forgetAll: () => void; forgetChanged: (paths: readonly string[]) => readonly string[] | undefined };
 
-type RevisionListener = (event: "ready" | "change", revision: Revision) => void;
+type RevisionListener = (event: "ready" | "change", revision: BacklogChange) => void;
 
 export type ChangeHub = {
   forgetAll: () => void;
@@ -82,20 +82,19 @@ export function createChangeHub({ revisions, snapshots, derived, changes }: Chan
     snapshots.forget();
     derived.forgetAll();
   };
-  const forgetChanged = (paths: readonly string[]) => {
-    snapshots.forget(paths);
-    derived.forgetChanged(paths);
-  };
   changes.subscribe(async (paths) => {
-    if ((await revisions.settle(paths)) === "foreign") forgetChanged(paths);
-    else derived.forgetChanged(paths);
+    if ((await revisions.settle(paths)) === "foreign") snapshots.forget(paths);
+    const projectIds = derived.forgetChanged(paths);
     const revision = revisions.current();
-    for (const listener of listeners) listener("change", revision);
+    const change = projectIds ? { ...revision, projectIds } : revision;
+    for (const listener of listeners) listener("change", change);
   });
   const recordOwnWrites = async (writes: readonly OwnWrite[]): Promise<void> => {
     if (writes.length === 0) return snapshots.forget();
     await revisions.recordOwnWrites(writes, [...new Set(writes.map((write) => join(dirname(write.path), JOURNAL_FILE)))]);
-    forgetChanged(writes.map((write) => write.path));
+    const paths = writes.map((write) => write.path);
+    snapshots.forget(paths);
+    derived.forgetChanged(paths);
   };
   return {
     forgetAll,

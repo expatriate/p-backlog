@@ -78,3 +78,27 @@ describe("живое обновление после своей правки", (
     expect(loads.started - before).toBe(2);
   });
 });
+
+it("обзор проекта пропускает чужую правку и показывает свою в смешанной серии", async () => {
+  const files = { ...FILES, "web/project.md": projectFile("WEB") };
+  const reports: string[] = [];
+  const app = await renderApp(files, "/p/spa/stats", undefined, {
+    beforeRender: interceptApi((path, _init, passOn) => {
+      if (path.startsWith("/api/stats")) reports.push(path);
+      return passOn();
+    }),
+  });
+  await screen.findByRole("figure", { name: /открыто сейчас 2$/ });
+  await app.eventsReady;
+  reports.length = 0;
+
+  await writeFiles(app.root, { "web/WEB-1.md": taskFile("WEB-1") });
+  await act(() => app.emitChange([join(app.root, "web/WEB-1.md")]));
+  await waitFor(() => expect(screen.getByRole("link", { name: /web/ }).closest("li")?.textContent).toContain("1"));
+  expect(reports).toEqual([]);
+
+  await writeFiles(app.root, { "spa/SPA-4.md": taskFile("SPA-4"), "web/WEB-2.md": taskFile("WEB-2") });
+  await act(() => app.emitChange([join(app.root, "web/WEB-2.md"), join(app.root, "spa/SPA-4.md")]));
+  await screen.findByRole("figure", { name: /открыто сейчас 3$/ });
+  expect(reports.sort()).toEqual(["/api/stats/signals?project=spa", "/api/stats?project=spa"]);
+});
