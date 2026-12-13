@@ -2,7 +2,8 @@ import { Hono, type Context } from "hono";
 import { relative, sep } from "node:path";
 import { errorText } from "../core/errors";
 import { coreMessages } from "../core/messages";
-import { STATS_MEMORY_ROUTE, STATS_REPORT_ROUTES, type StatsReportKind, type StatsReports } from "../core/api/stats-routes";
+import type { Revision } from "../core/api/contract";
+import { STATS_MEMORY_ROUTE, STATS_REPORT_ROUTES, STATS_REVISION_HEADER, type StatsReportKind, type StatsReports } from "../core/api/stats-routes";
 import type { GraphHealth } from "../core/check/graph-health";
 import { createCodeCacheFile, type CodeCacheErrorKind } from "../core/code/code-cache";
 import { createCodeSource, type CodeRead, type CodeSource } from "../core/code/code-source";
@@ -35,7 +36,7 @@ type StatsApiOptions = {
   now: () => Date;
   home: string;
   services: StatsServices;
-  backlog: () => Promise<BacklogSnapshot>;
+  backlog: () => Promise<BacklogSnapshot & { revision: Revision }>;
   graphHealth: GraphHealthOf;
   journalSources: JournalSources;
 };
@@ -81,7 +82,8 @@ export function createStatsApi({ root, readLanguage, now, home, services: { usag
   const serveScoped = <K extends StatsReportKind>(kind: K, report: ScopedReport<StatsReports[K]>, { sourceKey, wholeBacklog = false }: ScopedReportOptions = {}) =>
     routes.get(STATS_REPORT_ROUTES[kind], async (c) => {
       const cachedUnlessForgotten = reports.startRead();
-      const scope = await requestScopeOf(c, await backlog(), { wholeBacklog, readLanguage });
+      const snapshot = await backlog();
+      const scope = await requestScopeOf(c, snapshot, { wholeBacklog, readLanguage });
       if (!scope.ok) return scope.response;
       const moment = now();
       const sources = reportSources(scope, moment, { journalSources, git: codeSource.startRead() });
@@ -91,6 +93,7 @@ export function createStatsApi({ root, readLanguage, now, home, services: { usag
       };
       const tags = wholeBacklog ? [WHOLE_BACKLOG_TAG] : [scope.projectId === undefined ? ALL_PROJECTS_TAG : projectTag(scope.projectId)];
       const compute = async () => report(sources);
+      c.header(STATS_REVISION_HEADER, JSON.stringify(snapshot.revision));
       return c.json(await cachedUnlessForgotten(key, compute, tags));
     });
 

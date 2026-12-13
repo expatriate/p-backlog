@@ -70,7 +70,6 @@ function serverEvents(request: TestApp["request"]): () => EventStream {
     const reading = request("/api/events").then((opened) => opened.body?.pipeThrough(new TextDecoderStream()).getReader());
     void reading.then(async (reader) => {
       if (!reader) return;
-      fire("open");
       let buffered = "";
       for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
         buffered += chunk.value;

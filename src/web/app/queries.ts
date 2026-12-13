@@ -10,7 +10,7 @@ import { useBacklogApi } from "./backlog-api";
 import { batchInChunks } from "./batch-chunks";
 import { invalidateBacklogAndStats, invalidateBacklogOnly, MEMORY_SAMPLES_KEY, PROJECTS_KEY, SETTINGS_KEY, statsReportKey, TASKS_KEY } from "./query-keys";
 
-const STATS_STALE_MS = 60_000;
+export const STATS_STALE_MS = 60_000;
 const COST_SCAN_POLL_MS = 10_000;
 
 export function useSettings() {

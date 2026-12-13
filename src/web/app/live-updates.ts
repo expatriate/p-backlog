@@ -1,7 +1,9 @@
-import { useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
+import { useQueryClient, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect } from "react";
 import type { Revision } from "../../core/api/contract";
+import { parseRevision } from "../api/revision";
 import { useBacklogApi } from "./backlog-api";
+import { STATS_STALE_MS } from "./queries";
 import { invalidateBacklogOnly, REVISIONED_KEYS, STATS_KEY } from "./query-keys";
 
 export function useLiveUpdates(onOpen: () => void): void {
@@ -9,8 +11,17 @@ export function useLiveUpdates(onOpen: () => void): void {
   const queryClient = useQueryClient();
   useEffect(() => {
     const stream = openEvents();
-    const refreshReports = () => {
-      for (const report of queryClient.getQueryCache().findAll({ queryKey: STATS_KEY })) void refreshReport(queryClient, report);
+    let connected = false;
+    const opened = () => {
+      connected = true;
+      onOpen();
+    };
+    const refreshReports = (revision: Revision | null = null) => {
+      for (const report of queryClient.getQueryCache().findAll({ queryKey: STATS_KEY })) {
+        const kind = report.queryKey[1];
+        const backlogOnly = kind === "overview" || kind === "signals";
+        void refreshReport(queryClient, report, connected && !backlogOnly ? null : revision);
+      }
     };
     stream.addEventListener("change", (event) => {
       refreshReports();
@@ -21,18 +32,19 @@ export function useLiveUpdates(onOpen: () => void): void {
       }
       for (const queryKey of REVISIONED_KEYS) void refreshIfBehind(queryClient, queryKey, revision);
     });
-    stream.addEventListener("following", onOpen);
-    stream.addEventListener("open", () => {
-      refreshReports();
+    stream.addEventListener("following", opened);
+    stream.addEventListener("ready", (event) => {
+      refreshReports(parseRevision(event.data));
       void invalidateBacklogOnly(queryClient);
-      onOpen();
+      opened();
     });
     return () => stream.close();
   }, [onOpen, openEvents, queryClient]);
 }
 
-async function refreshReport(queryClient: QueryClient, report: Query): Promise<void> {
+async function refreshReport(queryClient: QueryClient, report: Query, revision: Revision | null): Promise<void> {
   await Promise.allSettled([report.promise]);
+  if (revision && report.state.status === "success" && !report.isStaleByTime(STATS_STALE_MS) && isCurrent(queryClient, report.queryKey, revision)) return;
   const filter = { queryKey: report.queryKey, exact: true };
   if (report.state.status === "error" && report.meta?.preloaded && report.getObserversCount() === 0) {
     queryClient.removeQueries({ ...filter, type: "inactive" });
@@ -42,22 +54,12 @@ async function refreshReport(queryClient: QueryClient, report: Query): Promise<v
 }
 
 async function refreshIfBehind(queryClient: QueryClient, queryKey: readonly string[], revision: Revision): Promise<void> {
-  await Promise.allSettled([queryClient.getQueryCache().find({ queryKey, exact: true })?.promise]);
+  const filter = { queryKey, exact: true };
+  await Promise.allSettled([queryClient.getQueryCache().find(filter)?.promise]);
+  if (!isCurrent(queryClient, queryKey, revision)) await queryClient.invalidateQueries(filter);
+}
+
+function isCurrent(queryClient: QueryClient, queryKey: QueryKey, revision: Revision): boolean {
   const known = queryClient.getQueryData<{ revision?: Revision }>(queryKey)?.revision;
-  if (known === undefined || known.boot !== revision.boot || known.seq < revision.seq) await queryClient.invalidateQueries({ queryKey, exact: true });
-}
-
-function parseRevision(data: unknown): Revision | null {
-  if (typeof data !== "string") return null;
-  try {
-    const parsed: unknown = JSON.parse(data);
-    return isRevision(parsed) ? parsed : null;
-  } catch (error) {
-    if (error instanceof SyntaxError) return null;
-    throw error;
-  }
-}
-
-function isRevision(value: unknown): value is Revision {
-  return typeof value === "object" && value !== null && "boot" in value && typeof value.boot === "string" && "seq" in value && typeof value.seq === "number";
+  return known?.boot === revision.boot && known.seq >= revision.seq;
 }

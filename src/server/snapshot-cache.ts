@@ -66,7 +66,7 @@ export function createSnapshotCache({ root, revisions, journalSources, warn }: S
 
 type DerivedCaches = { forgetAll: () => void; forgetChanged: (paths: readonly string[]) => void };
 
-type RevisionListener = (revision: Revision) => void;
+type RevisionListener = (event: "ready" | "change", revision: Revision) => void;
 
 export type ChangeHub = {
   forgetAll: () => void;
@@ -90,7 +90,7 @@ export function createChangeHub({ revisions, snapshots, derived, changes }: Chan
     if ((await revisions.settle(paths)) === "foreign") forgetChanged(paths);
     else derived.forgetChanged(paths);
     const revision = revisions.current();
-    for (const listener of listeners) listener(revision);
+    for (const listener of listeners) listener("change", revision);
   });
   const recordOwnWrites = async (writes: readonly OwnWrite[]): Promise<void> => {
     if (writes.length === 0) return snapshots.forget();
@@ -109,6 +109,7 @@ export function createChangeHub({ revisions, snapshots, derived, changes }: Chan
     },
     onRevision: (listener) => {
       listeners.add(listener);
+      listener("ready", revisions.current());
       return () => listeners.delete(listener);
     },
   };
