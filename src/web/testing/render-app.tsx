@@ -10,6 +10,7 @@ import { createApiClient } from "../api/client";
 import { createQueryClient } from "../app/query-client";
 
 export type RenderedApp = TestApp & {
+  eventsReady: Promise<void>;
   user: ReturnType<typeof userEvent.setup>;
   router: ReturnType<typeof createMemoryRouter>;
   route: () => string;
@@ -37,9 +38,10 @@ export async function renderApp(files: Record<string, string>, route = "/", appR
     await backlog.usage.scanOnce();
   }
   await beforeRender?.(backlog);
+  const ready: PromiseWithResolvers<void> = Promise.withResolvers();
   const api: BacklogApi = {
     client: createApiClient((path, init) => backlog.request(path, init)),
-    openEvents: serverEvents((path, init) => backlog.request(path, init)),
+    openEvents: serverEvents((path, init) => backlog.request(path, init), ready.resolve),
     batchChunkSize,
   };
   const queryClient = createQueryClient({ retries: 0 });
@@ -55,6 +57,7 @@ export async function renderApp(files: Record<string, string>, route = "/", appR
 
   return {
     ...backlog,
+    eventsReady: ready.promise,
     user: userEvent.setup(),
     router,
     route: () => `${router.state.location.pathname}${router.state.location.search}`,
@@ -63,10 +66,13 @@ export async function renderApp(files: Record<string, string>, route = "/", appR
 
 type Listener = Parameters<EventStream["addEventListener"]>[1];
 
-function serverEvents(request: TestApp["request"]): () => EventStream {
+function serverEvents(request: TestApp["request"], ready: () => void): () => EventStream {
   return () => {
     const listeners = new Map<string, Set<Listener>>();
-    const fire = (type: string, data: unknown = "") => listeners.get(type)?.forEach((listener) => listener(new MessageEvent(type, { data })));
+    const fire = (type: string, data: unknown = "") => {
+      listeners.get(type)?.forEach((listener) => listener(new MessageEvent(type, { data })));
+      if (type === "ready") ready();
+    };
     const reading = request("/api/events").then((opened) => opened.body?.pipeThrough(new TextDecoderStream()).getReader());
     void reading.then(async (reader) => {
       if (!reader) return;

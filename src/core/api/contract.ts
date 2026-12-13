@@ -79,5 +79,5 @@ export type ErrorResponse = { errors: string[] };
 export type ConflictResponse = ErrorResponse & { current: Task };
 export type * from "../stats/types";
 
-export type MemorySamplesResponse = { samples: MemorySample[] };
+export type MemorySamplesResponse = { boot?: string; samples: MemorySample[] };
 export type SettingsResponse = { language: Language };

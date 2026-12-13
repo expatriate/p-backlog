@@ -29,6 +29,7 @@ describe("кэш отчётов статистики и смена снимка 
     const after = await loadBacklog(root);
     let current: LoadedBacklog = before;
     const stats = createStatsApi({
+      boot: "test",
       root,
       home: root,
       now: () => TEST_NOW,

@@ -31,6 +31,7 @@ import type { UsageScanner } from "./usage-scanner";
 export type StatsServices = { usage: UsageScanner; memory: MemorySampler; warn: LocalizedWarn; codeSource: CodeSource };
 
 type StatsApiOptions = {
+  boot: string;
   root: string;
   readLanguage: () => Promise<Language>;
   now: () => Date;
@@ -74,7 +75,7 @@ export function createStatsCodeSource(root: string, home: string, warn: Localize
   return createCodeSource({ home, store: createCodeCacheFile(root), onError: onCodeSourceError });
 }
 
-export function createStatsApi({ root, readLanguage, now, home, services: { usage, memory, codeSource }, backlog, graphHealth, journalSources }: StatsApiOptions): StatsApi {
+export function createStatsApi({ boot, root, readLanguage, now, home, services: { usage, memory, codeSource }, backlog, graphHealth, journalSources }: StatsApiOptions): StatsApi {
   const routes = new Hono();
   const reports = createForgettingReportCache(root, now);
   const costSource = createCostSource(root, home);
@@ -125,7 +126,7 @@ export function createStatsApi({ root, readLanguage, now, home, services: { usag
   serveScoped("quality", statsOfQuality, graphState);
   serveScoped("signals", async ({ context }) => ({ signals: statsSignals(await context()) }));
   serveScoped("cost", statsOfCost, { ...usageState, wholeBacklog: true });
-  routes.get(STATS_MEMORY_ROUTE, (c) => c.json({ samples: memory.samples() }));
+  routes.get(STATS_MEMORY_ROUTE, (c) => c.json({ boot, samples: memory.samples() }));
 
   const retain = (projects: readonly Project[]) => {
     reports.knowProjects(projects.map((project) => project.id));

@@ -1,10 +1,10 @@
 import { useQueryClient, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect } from "react";
-import type { Revision } from "../../core/api/contract";
+import type { MemorySamplesResponse, Revision } from "../../core/api/contract";
 import { parseRevision } from "../api/revision";
 import { useBacklogApi } from "./backlog-api";
 import { STATS_STALE_MS } from "./queries";
-import { invalidateBacklogOnly, REVISIONED_KEYS, STATS_KEY } from "./query-keys";
+import { invalidateBacklogOnly, MEMORY_SAMPLES_KEY, PROJECTS_KEY, REVISIONED_KEYS, STATS_KEY } from "./query-keys";
 
 export function useLiveUpdates(onOpen: () => void): void {
   const { openEvents } = useBacklogApi();
@@ -34,8 +34,10 @@ export function useLiveUpdates(onOpen: () => void): void {
     });
     stream.addEventListener("following", opened);
     stream.addEventListener("ready", (event) => {
-      refreshReports(parseRevision(event.data));
-      void invalidateBacklogOnly(queryClient);
+      const revision = parseRevision(event.data);
+      refreshReports(revision);
+      for (const key of REVISIONED_KEYS) void refreshIfBehind(queryClient, key, connected && key === PROJECTS_KEY ? null : revision);
+      void refreshMemoryAfterRestart(queryClient, revision);
       opened();
     });
     return () => stream.close();
@@ -53,10 +55,20 @@ async function refreshReport(queryClient: QueryClient, report: Query, revision: 
   await queryClient.invalidateQueries(filter, { cancelRefetch: false });
 }
 
-async function refreshIfBehind(queryClient: QueryClient, queryKey: readonly string[], revision: Revision): Promise<void> {
+async function refreshMemoryAfterRestart(queryClient: QueryClient, revision: Revision | null): Promise<void> {
+  const filter = { queryKey: MEMORY_SAMPLES_KEY, exact: true };
+  const memory = queryClient.getQueryCache().find(filter);
+  if (!memory) return;
+  await Promise.allSettled([memory.promise]);
+  if (revision && queryClient.getQueryData<MemorySamplesResponse>(MEMORY_SAMPLES_KEY)?.boot === revision.boot) return;
+  await queryClient.invalidateQueries(filter);
+}
+
+async function refreshIfBehind(queryClient: QueryClient, queryKey: readonly string[], revision: Revision | null): Promise<void> {
   const filter = { queryKey, exact: true };
   await Promise.allSettled([queryClient.getQueryCache().find(filter)?.promise]);
-  if (!isCurrent(queryClient, queryKey, revision)) await queryClient.invalidateQueries(filter);
+  if (revision && queryClient.getQueryState(queryKey)?.status === "success" && isCurrent(queryClient, queryKey, revision)) return;
+  await queryClient.invalidateQueries(filter);
 }
 
 function isCurrent(queryClient: QueryClient, queryKey: QueryKey, revision: Revision): boolean {

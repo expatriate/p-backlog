@@ -5,7 +5,7 @@ export const PROJECTS_KEY = ["projects"];
 export const TASKS_KEY = ["tasks"];
 export const STATS_KEY = ["stats"];
 export const SETTINGS_KEY = ["settings"];
-export const MEMORY_SAMPLES_KEY = [...STATS_KEY, "memory"];
+export const MEMORY_SAMPLES_KEY = ["memory"];
 
 export const REVISIONED_KEYS = [TASKS_KEY, PROJECTS_KEY];
 

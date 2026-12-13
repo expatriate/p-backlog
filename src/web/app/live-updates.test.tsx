@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { projectFile, taskFile, writeFiles } from "../../core/store/testing/temp-dirs";
 import { interceptApi, renderApp } from "../testing/render-app";
@@ -26,6 +26,33 @@ function countTaskLoads() {
   const settled = () => waitFor(() => expect(loads).toMatchObject({ eventsOpened: true, inFlight: 0 }));
   return { loads, beforeRender, settled };
 }
+
+describe("позднее подключение ленты", () => {
+  it.each([false, true])("повторяет загрузку только при изменении снимка (правка — %s)", async (changed) => {
+    const connect: PromiseWithResolvers<void> = Promise.withResolvers();
+    let tasks = 0;
+    let projects = 0;
+    const app = await renderApp(FILES, "/", undefined, {
+      beforeRender: interceptApi(async (path, _init, passOn) => {
+        if (path === "/api/events") await connect.promise;
+        if (path === "/api/tasks") tasks++;
+        if (path === "/api/projects") projects++;
+        return passOn();
+      }),
+    });
+    await screen.findByRole("link", { name: "Таймауты загрузки" });
+    if (changed) {
+      await writeFiles(app.root, { "spa/SPA-1.md": taskFile("SPA-1", { title: "Внешняя правка" }) });
+      await app.emitChange();
+    }
+    connect.resolve();
+    await act(() => app.eventsReady);
+    if (changed) await screen.findByRole("link", { name: "Внешняя правка" });
+    const expected = changed ? 2 : 1;
+    expect(tasks).toBe(expected);
+    expect(projects).toBe(expected);
+  });
+});
 
 describe("живое обновление после своей правки", () => {
   it("событие о своей записи не перезапрашивает список, чужое изменение — перезапрашивает", async () => {

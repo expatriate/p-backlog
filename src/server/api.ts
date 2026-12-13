@@ -49,7 +49,7 @@ export function createApi({ root, readLanguage, changes, now, home, statsService
   const journalSources = createJournalSources(root);
   const snapshots = createSnapshotCache({ root, revisions, journalSources, warn: statsServices.warn });
   const graphHealth = rememberedGraphHealth(root, home, now);
-  const stats = createStatsApi({ root, readLanguage, now, home, services: statsServices, backlog: snapshots.read, graphHealth, journalSources });
+  const stats = createStatsApi({ boot: revisions.current().boot, root, readLanguage, now, home, services: statsServices, backlog: snapshots.read, graphHealth, journalSources });
   snapshots.onProjects((projects) => {
     journalSources.retain(projects.map((project) => project.id));
     stats.retain(projects);
