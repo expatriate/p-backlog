@@ -18,10 +18,11 @@ export function openSharedEvents(url: string): EventStream {
   relay.onmessage = (event: MessageEvent<unknown>) => {
     if (isRelayed(event.data)) notify(event.data.type, event.data.data);
   };
-  const stopLeading = leadWhenPossible(url, (type, data) => {
+  const broadcast: Broadcast = (type, data) => {
     notify(type, data);
     relay.postMessage({ type, data } satisfies Relayed);
-  });
+  };
+  const stopLeading = leadWhenPossible(url, broadcast, () => notify("following", null));
 
   return {
     addEventListener: (type, listener) => listeners.set(type, (listeners.get(type) ?? new Set()).add(listener)),
@@ -32,7 +33,7 @@ export function openSharedEvents(url: string): EventStream {
   };
 }
 
-function leadWhenPossible(url: string, broadcast: Broadcast): () => void {
+function leadWhenPossible(url: string, broadcast: Broadcast, following: () => void): () => void {
   const closed = new AbortController();
   let retry: ReturnType<typeof setTimeout> | undefined;
   const lead = () =>
@@ -55,9 +56,16 @@ function leadWhenPossible(url: string, broadcast: Broadcast): () => void {
       closed.signal.addEventListener("abort", stepDown, { once: true });
     });
   const seekLeadership = () => {
-    navigator.locks.request(LEADER_LOCK, { signal: closed.signal }, lead).catch((error: unknown) => {
-      if (!isAbort(error)) throw error;
-    });
+    navigator.locks
+      .request(LEADER_LOCK, { ifAvailable: true }, (lock) => {
+        if (closed.signal.aborted) return;
+        if (lock) return lead();
+        following();
+        return navigator.locks.request(LEADER_LOCK, { signal: closed.signal }, lead);
+      })
+      .catch((error: unknown) => {
+        if (!isAbort(error)) throw error;
+      });
   };
   seekLeadership();
   return () => {

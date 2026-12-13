@@ -16,7 +16,7 @@ export function usePendingStatsTab(projectId: string | undefined): StatsTab | un
   return pending !== undefined && pending.projectId === projectId ? pending.tab : undefined;
 }
 
-function statsRouteAt(pathname: string): StatsRoute | undefined {
+export function statsRouteAt(pathname: string): StatsRoute | undefined {
   const match = matchRoutes(TAB_PATH_PATTERNS, pathname)?.[0];
   return match === undefined ? undefined : { tab: match.route.tab, projectId: match.params.projectId };
 }

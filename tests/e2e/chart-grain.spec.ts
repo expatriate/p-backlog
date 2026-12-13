@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Response } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { E2E_BACKLOG_DIR } from "./backlog-dir";
@@ -25,6 +25,41 @@ test.beforeEach(({ request }) =>
     tasks: [{ id: "GRN-1", fields: { title: "Масштаб графика", created: new Date().toISOString() }, body: "Описание." }],
   }),
 );
+
+test("прямой переход к эффекту укладывается в бюджет JavaScript без списка задач", async ({ page }) => {
+  const scriptBudgetBytes = 1050 * 1024;
+  const scripts: Response[] = [];
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname.endsWith(".js")) scripts.push(response);
+  });
+  await page.goto("/p/grain/stats/effect");
+  await expect(page.getByRole("region", { name: "Эффективность" })).toBeVisible();
+  const sizes = await Promise.all(scripts.map(async (response) => (await response.body()).byteLength));
+  expect(sizes.reduce((total, size) => total + size, 0)).toBeLessThan(scriptBudgetBytes);
+});
+
+test("вторая вкладка получает отчёт проекта до завершения загрузки настроек", async ({ page, context }) => {
+  await page.goto("/p/grain/stats/effect");
+  await expect(page.getByRole("region", { name: "Эффективность" })).toBeVisible();
+
+  const follower = await context.newPage();
+  const settings: PromiseWithResolvers<void> = Promise.withResolvers();
+  await follower.route("**/api/settings", async (route) => {
+    await settings.promise;
+    await route.continue();
+  });
+  const report = follower.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/stats/cost" && url.searchParams.get("project") === "grain";
+  });
+  try {
+    await follower.goto("/p/grain/stats/cost", { waitUntil: "domcontentloaded" });
+    expect((await report).ok()).toBe(true);
+  } finally {
+    settings.resolve();
+  }
+  await expect(follower.getByRole("region", { name: "Расход по дням" })).toBeVisible();
+});
 
 test("масштаб «неделя / день» переключается на 320px без нарушений CSP и горизонтальной прокрутки", async ({ page }) => {
   const violations = await collectCspViolations(page);

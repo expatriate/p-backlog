@@ -2,15 +2,18 @@ import { useQueryClient, type Query, type QueryClient } from "@tanstack/react-qu
 import { useEffect } from "react";
 import type { Revision } from "../../core/api/contract";
 import { useBacklogApi } from "./backlog-api";
-import { invalidateBacklogAndStats, invalidateBacklogOnly, REVISIONED_KEYS, STATS_KEY } from "./query-keys";
+import { invalidateBacklogOnly, REVISIONED_KEYS, STATS_KEY } from "./query-keys";
 
-export function useLiveUpdates(): void {
+export function useLiveUpdates(onOpen: () => void): void {
   const { openEvents } = useBacklogApi();
   const queryClient = useQueryClient();
   useEffect(() => {
     const stream = openEvents();
-    stream.addEventListener("change", (event) => {
+    const refreshReports = () => {
       for (const report of queryClient.getQueryCache().findAll({ queryKey: STATS_KEY })) void refreshReport(queryClient, report);
+    };
+    stream.addEventListener("change", (event) => {
+      refreshReports();
       const revision = parseRevision(event.data);
       if (revision === null) {
         void invalidateBacklogOnly(queryClient);
@@ -18,14 +21,24 @@ export function useLiveUpdates(): void {
       }
       for (const queryKey of REVISIONED_KEYS) void refreshIfBehind(queryClient, queryKey, revision);
     });
-    stream.addEventListener("open", () => void invalidateBacklogAndStats(queryClient));
+    stream.addEventListener("following", onOpen);
+    stream.addEventListener("open", () => {
+      refreshReports();
+      void invalidateBacklogOnly(queryClient);
+      onOpen();
+    });
     return () => stream.close();
-  }, [openEvents, queryClient]);
+  }, [onOpen, openEvents, queryClient]);
 }
 
 async function refreshReport(queryClient: QueryClient, report: Query): Promise<void> {
   await Promise.allSettled([report.promise]);
-  await queryClient.invalidateQueries({ queryKey: report.queryKey, exact: true }, { cancelRefetch: false });
+  const filter = { queryKey: report.queryKey, exact: true };
+  if (report.state.status === "error" && report.meta?.preloaded && report.getObserversCount() === 0) {
+    queryClient.removeQueries({ ...filter, type: "inactive" });
+    return;
+  }
+  await queryClient.invalidateQueries(filter, { cancelRefetch: false });
 }
 
 async function refreshIfBehind(queryClient: QueryClient, queryKey: readonly string[], revision: Revision): Promise<void> {

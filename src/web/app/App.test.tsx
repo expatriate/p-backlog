@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { projectFile } from "../../core/store/testing/temp-dirs";
 import { renderApp } from "../testing/render-app";
@@ -30,6 +30,6 @@ describe("неизвестный адрес", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Страница не найдена" })).toBeDefined();
     expect(screen.getByRole("navigation", { name: "Навигация" })).toBeDefined();
     await app.user.click(screen.getByRole("link", { name: "Вернуться к проектам" }));
-    expect(app.route()).toBe("/");
+    await waitFor(() => expect(app.route()).toBe("/"));
   });
 });
