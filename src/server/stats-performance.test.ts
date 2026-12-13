@@ -50,6 +50,7 @@ it("прогрев объединяет поиск squash, повторное о
   await warmStats(backlog.app, { port: DEFAULT_PORT, signal: backlog.changes.closed, warn: (line) => warnings.push(line), messages: serverMessages("ru") });
 
   expect(warnings).toEqual([]);
+  await codeSource.drain();
   const fixes = Object.values((await store.read()).fixes);
   expect(fixes.map((fix) => fix.landedAt)).toEqual(Array<string>(FIX_COUNT).fill(SQUASH_DATE));
   expect(counter.processes()).toBeLessThanOrEqual(REF_CHECK_BUDGET + REPO_SCAN_BUDGET + FIX_BATCH_BUDGET);
@@ -60,3 +61,35 @@ it("прогрев объединяет поиск squash, повторное о
   expect(await effect.json()).toMatchObject({ totals: { realLines: FIX_COUNT } });
   expect(counter.processes()).toBe(0);
 }, 30000);
+
+it("параллельные Код и Эффект отвечают до записи одного общего снимка", async () => {
+  const home = await makeTempDir();
+  const file = createCodeCacheFile(home);
+  const gate: PromiseWithResolvers<void> = Promise.withResolvers();
+  let writes = 0;
+  const codeSource = createCodeSource({
+    home,
+    store: {
+      read: file.read,
+      write: async (snapshot) => {
+        writes++;
+        await gate.promise;
+        await file.write(snapshot);
+      },
+    },
+  });
+  const backlog = await makeTestApp(await squashedTasks(home), { codeSource });
+  const reports = Promise.all([backlog.request("/api/stats/code"), backlog.request("/api/stats/effect")]);
+  try {
+    const [code, effect] = await reports;
+    expect(await code.json()).toMatchObject({ density: { projects: [{ lines: FIX_COUNT + 1 }] } });
+    expect(await effect.json()).toMatchObject({ totals: { realLines: FIX_COUNT } });
+  } finally {
+    gate.resolve();
+    await codeSource.drain();
+  }
+  const saved = await file.read();
+  expect(Object.values(saved.fixes)).toHaveLength(FIX_COUNT);
+  expect(Object.values(saved.repos)[0]?.units.length).toBeGreaterThan(0);
+  expect(writes).toBe(1);
+});
