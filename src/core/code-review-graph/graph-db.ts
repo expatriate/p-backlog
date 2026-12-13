@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
+import { remembered } from "../remembered";
 import { errorCode, hasErrorCode } from "../errors";
 
 const SYMBOL_KINDS = ["Class", "Function", "Type", "Test"] as const;
@@ -9,7 +10,7 @@ export type GraphSymbolKind = (typeof SYMBOL_KINDS)[number] | "other";
 
 export type GraphSymbol = { qualifiedName: string; kind: GraphSymbolKind; from: number; to: number };
 
-export type GraphFileState = "fresh" | "changed" | "absent";
+type GraphFileState = "fresh" | "changed" | "absent";
 
 export type CodeGraph = {
   fileState(path: string, fileHash: string): GraphFileState;
@@ -26,18 +27,21 @@ export function hasCodeGraph(repo: string): boolean {
   return existsSync(join(repo, GRAPH_FILE));
 }
 
-export function openCodeGraph(repo: string): CodeGraph | null {
+type ReadMode = "live" | "snapshot";
+
+export function openCodeGraph(repo: string, mode: ReadMode = "live"): CodeGraph | null {
   let db: DatabaseSync | null = null;
   try {
     const { DatabaseSync: SqliteDatabase } = process.getBuiltinModule("node:sqlite");
     db = new SqliteDatabase(join(repo, GRAPH_FILE), { readOnly: true });
+    if (mode === "snapshot") db.exec("BEGIN");
     const meta = readMetadata(db);
     const root = meta.get("repo_root");
     if (meta.get("schema_version") !== SUPPORTED_SCHEMA || root === undefined || realpathSync(root) !== realpathSync(repo)) {
       db.close();
       return null;
     }
-    return codeGraph(db, root);
+    return codeGraph(db, root, mode);
   } catch (error) {
     closeIfOpen(db);
     if (isEnvironmentFailure(error)) return null;
@@ -50,15 +54,18 @@ function readMetadata(db: DatabaseSync): Map<string, string> {
   return new Map(rows.map((row) => [row.key, row.value]));
 }
 
-function codeGraph(db: DatabaseSync, repo: string): CodeGraph {
+function codeGraph(db: DatabaseSync, repo: string, mode: ReadMode): CodeGraph {
   // Unary + keeps SQLite from scanning every File via the low-selectivity kind index.
   const fileNode = db.prepare("select file_hash from nodes where file_path = ? and +kind = 'File'");
   const enclosing = db.prepare(
     "select qualified_name, kind, line_start, line_end from nodes where file_path = ? and kind != 'File' and line_start <= ? and line_end >= ? order by line_end - line_start asc limit 1",
   );
 
+  type FileRow = { file_hash: string | null };
+  const files = new Map<string, FileRow | undefined>();
   const fileState = (path: string, fileHash: string): GraphFileState => {
-    const row = ask(fileNode, (statement) => statement.get(join(repo, path)) as { file_hash: string | null } | undefined, undefined);
+    const read = () => ask(fileNode, (statement) => statement.get(join(repo, path)) as FileRow | undefined, undefined);
+    const row = mode === "snapshot" ? remembered(files, path, read) : read();
     if (row === undefined) return "absent";
     return row.file_hash === fileHash ? "fresh" : "changed";
   };
