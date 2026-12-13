@@ -60,7 +60,7 @@ export function StatsPage() {
             </Link>
           ))}
         </nav>
-        <Outlet context={{ heading: headingRef } satisfies StatsOutletContext} />
+        <Outlet key={projectId} context={{ heading: headingRef } satisfies StatsOutletContext} />
       </div>
     </main>
   );

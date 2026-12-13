@@ -1,4 +1,5 @@
 import { queryOptions, useMutation, useQuery, useQueryClient, type QueryClient, type UseMutationResult, type UseQueryOptions } from "@tanstack/react-query";
+import { useLocation } from "react-router";
 import type { BatchRequest, BatchResponse, MemorySamplesResponse, ProjectsResponse, ProjectView, ScanProgress, SettingsResponse, TaskChangesRequest, TasksResponse } from "../../core/api/contract";
 import { MEMORY_SAMPLE_INTERVAL_MS } from "../../core/api/memory";
 import type { StatsReportKind, StatsReports } from "../../core/api/stats-routes";
@@ -32,7 +33,12 @@ export function useSetLanguage(): UseMutationResult<SettingsResponse, Error, Lan
 
 export function useProjects() {
   const { client } = useBacklogApi();
-  return useQuery<ProjectsResponse, Error, ProjectView[]>({ queryKey: PROJECTS_KEY, queryFn: ({ signal }) => client.projects({ signal }), select: selectProjects });
+  return useQuery<ProjectsResponse, Error, ProjectView[]>({
+    queryKey: PROJECTS_KEY,
+    staleTime: ({ state }) => Math.max(0, (state.data?.graphExpiresAt ?? 0) - state.dataUpdatedAt),
+    queryFn: ({ signal }) => client.projects({ signal }),
+    select: selectProjects,
+  });
 }
 
 export function useTasks() {
@@ -78,7 +84,8 @@ function useReportQuery<K extends StatsReportKind>(kind: K, projectId: string | 
   const { client } = useBacklogApi();
   const report = reportQuery(client, kind, projectId);
   const cached = useQueryClient().getQueryCache().find({ queryKey: report.queryKey });
-  const preloaded = cached?.meta?.preloaded === true;
+  const location = useLocation();
+  const preloaded = cached?.meta?.preloaded === location.key;
   return useQuery<StatsReports[K]>({ ...report, ...freshness, retryOnMount: !preloaded, refetchOnMount: !preloaded || cached.state.isInvalidated });
 }
 
