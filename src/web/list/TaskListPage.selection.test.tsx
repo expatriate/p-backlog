@@ -64,8 +64,10 @@ describe("выбор задач галочками", () => {
 
     await app.user.click(screen.getByRole("link", { name: /spa/ }));
 
-    await waitFor(() => expect(app.route()).toBe("/p/spa"));
-    expect(checkbox("Выбрать SPA-3").checked).toBe(false);
+    await waitFor(() => {
+      expect(app.route()).toBe("/p/spa");
+      expect(checkbox("Выбрать SPA-3").checked).toBe(false);
+    });
   });
 
   it("по-английски галочки подписаны по-английски", async () => {
