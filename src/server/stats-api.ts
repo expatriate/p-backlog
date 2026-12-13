@@ -87,7 +87,7 @@ export function createStatsApi({ boot, root, readLanguage, now, home, services: 
       const scope = await requestScopeOf(c, snapshot, { wholeBacklog, readLanguage });
       if (!scope.ok) return scope.response;
       const moment = now();
-      const sources = reportSources(scope, moment, { journalSources, git: codeSource.startRead() });
+      const sources = reportSources(scope, moment, { journalSources, git: codeSource.startRead("background") });
       const key = {
         slot: JSON.stringify([kind, scope.projectId ?? null]),
         state: JSON.stringify([formatLocalDay(moment), sourceKey === undefined ? null : await sourceKey(sources)]),

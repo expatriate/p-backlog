@@ -16,7 +16,7 @@ import {
   type SettingsResponse,
   type TasksResponse,
 } from "../core/api/contract";
-import { projectGraphHealth } from "../core/check/graph-health";
+import { projectGraphHealth, type GraphHealth } from "../core/check/graph-health";
 import { countBy } from "../core/collections";
 import { isClosed } from "../core/model/graph";
 import { warnPathErrors, type PathErrorHandler } from "../core/errors";
@@ -40,7 +40,9 @@ import { createStatsApi, type GraphHealthOf, type StatsServices } from "./stats-
 
 export type ApiOptions = { root: string; readLanguage: () => Promise<Language>; changes: ChangeFeed; now: () => Date; home: string; statsServices: StatsServices };
 
-type ApiDeps = Pick<ApiOptions, "root" | "readLanguage" | "now"> & { backlog: () => Promise<IndexedBacklog>; graphHealth: GraphHealthOf; changeHub: ChangeHub; onWriteError: PathErrorHandler };
+type CachedGraphHealth = (...args: Parameters<GraphHealthOf>) => Promise<{ health: GraphHealth; expiresAt: number }>;
+
+type ApiDeps = Pick<ApiOptions, "root" | "readLanguage" | "now"> & { backlog: () => Promise<IndexedBacklog>; graphHealth: CachedGraphHealth; changeHub: ChangeHub; onWriteError: PathErrorHandler };
 
 const GRAPH_STATE_TTL_MS = MINUTE_MS;
 
@@ -49,7 +51,17 @@ export function createApi({ root, readLanguage, changes, now, home, statsService
   const journalSources = createJournalSources(root);
   const snapshots = createSnapshotCache({ root, revisions, journalSources, warn: statsServices.warn });
   const graphHealth = rememberedGraphHealth(root, home, now);
-  const stats = createStatsApi({ boot: revisions.current().boot, root, readLanguage, now, home, services: statsServices, backlog: snapshots.read, graphHealth, journalSources });
+  const stats = createStatsApi({
+    boot: revisions.current().boot,
+    root,
+    readLanguage,
+    now,
+    home,
+    services: statsServices,
+    backlog: snapshots.read,
+    graphHealth: async (snapshot, project) => (await graphHealth(snapshot, project)).health,
+    journalSources,
+  });
   snapshots.onProjects((projects) => {
     journalSources.retain(projects.map((project) => project.id));
     stats.retain(projects);
@@ -72,16 +84,16 @@ export function createApi({ root, readLanguage, changes, now, home, statsService
   return api;
 }
 
-function rememberedGraphHealth(root: string, home: string, now: () => Date): GraphHealthOf {
+function rememberedGraphHealth(root: string, home: string, now: () => Date): CachedGraphHealth {
   const graphHealths = createTtlCache({ ttlMs: GRAPH_STATE_TTL_MS, now: () => now().getTime() });
   return ({ tasks }, project) => {
     const projectTasks = tasks.filter((task) => task.projectId === project.id);
     const state = JSON.stringify([project.repos, projectTasks.map((task) => task.version)]);
-    return graphHealths.get({ slot: project.id, state }, () => projectGraphHealth(project, projectTasks, home, root));
+    return graphHealths.get({ slot: project.id, state }, async () => ({ expiresAt: now().getTime() + GRAPH_STATE_TTL_MS, health: await projectGraphHealth(project, projectTasks, home, root) }));
   };
 }
 
-async function listProjects(c: Context, { backlog, graphHealth }: ApiDeps) {
+async function listProjects(c: Context, { backlog, graphHealth, now }: ApiDeps) {
   const loaded = await backlog();
   const { projects, tasks, errors, revision } = loaded;
   const openByProject = countBy(
@@ -90,13 +102,20 @@ async function listProjects(c: Context, { backlog, graphHealth }: ApiDeps) {
   );
   const taskErrors = errors.filter((error) => error.fileKind === "task");
   const totalByProject = countBy([...tasks, ...taskErrors], (entry) => entry.projectId);
-  const projectView = async (project: Project): Promise<ProjectView> => ({
-    ...project,
-    codeGraph: (await graphHealth(loaded, project)).state,
-    openTasks: openByProject.get(project.id) ?? 0,
-    taskCount: totalByProject.get(project.id) ?? 0,
-  });
-  return c.json<ProjectsResponse>({ projects: await Promise.all(projects.map(projectView)), revision });
+  const projectView = async (project: Project) => {
+    const { health, expiresAt } = await graphHealth(loaded, project);
+    const view: ProjectView = {
+      ...project,
+      codeGraph: health.state,
+      openTasks: openByProject.get(project.id) ?? 0,
+      taskCount: totalByProject.get(project.id) ?? 0,
+    };
+    return { view, expiresAt };
+  };
+  const views = await Promise.all(projects.map(projectView));
+  const moment = now().getTime();
+  const expiresAt = Math.min(moment + GRAPH_STATE_TTL_MS, ...views.map((project) => project.expiresAt));
+  return c.json<ProjectsResponse>({ projects: views.map((project) => project.view), revision, graphExpiresAt: expiresAt });
 }
 
 async function listTasks(c: Context, { backlog, readLanguage }: ApiDeps) {

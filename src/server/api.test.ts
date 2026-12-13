@@ -9,7 +9,7 @@ import { loadBacklog } from "../core/store/load";
 import { makeGitRepo, makeTempDir, projectFile, taskFile, writeFiles } from "../core/store/testing/temp-dirs";
 import { failOnPathError } from "../core/store/testing/path-errors";
 import type { Project, Task } from "../core/model/types";
-import { formatLocalIso } from "../core/model/dates";
+import { formatLocalIso, MINUTE_MS, SECOND_MS } from "../core/model/dates";
 import { makeGraphDb } from "../core/code-review-graph/testing/make-graph-db";
 import { makeTestApp, SAMPLE_FILES, TEST_NOW, type TestApp } from "./testing/test-app";
 
@@ -50,6 +50,20 @@ describe("нечитаемый журнал проекта", () => {
 });
 
 describe("GET /api/projects: граф кода", () => {
+  it("повторная загрузка проектов не продлевает срок старой проверки графа", async () => {
+    const home = await makeTempDir();
+    const repo = await makeGitRepo(home, "spa");
+    let time = TEST_NOW.getTime();
+    const backlog = await makeTestApp({ "spa/project.md": projectFile("SPA", [repo]) }, { now: () => new Date(time) });
+    const read = async () => (await (await backlog.request("/api/projects")).json()) as ProjectsResponse;
+    expect((await read()).projects[0]?.codeGraph).toBe("none");
+    await makeGraphDb(repo, []);
+    time += MINUTE_MS - SECOND_MS;
+    expect(await read()).toMatchObject({ projects: [{ codeGraph: "none" }], graphExpiresAt: time + SECOND_MS });
+    time += SECOND_MS + 1;
+    expect((await read()).projects[0]?.codeGraph).toBe("fresh");
+  });
+
   it("проект знает, в каком состоянии граф его репозитория", async () => {
     const home = await makeTempDir();
     const withGraph = await makeGitRepo(home, "projects/spa");

@@ -38,6 +38,36 @@ test("прямой переход к эффекту укладывается в 
   expect(sizes.reduce((total, size) => total + size, 0)).toBeLessThan(scriptBudgetBytes);
 });
 
+test("переход с Кода загружает Эффект проекта до получения модуля графиков", async ({ page }) => {
+  await page.route("**/api/events", (route) => route.fulfill({ status: 204 }));
+  await page.goto("/p/grain/stats/code");
+  const link = page.locator('main a[href="/p/grain/stats/effect"]');
+  await expect(link).toBeVisible();
+  const releaseModule: PromiseWithResolvers<void> = Promise.withResolvers();
+  const moduleBlocked: PromiseWithResolvers<void> = Promise.withResolvers();
+  await page.route("**/assets/EffectTab-*.js", async (route) => {
+    moduleBlocked.resolve();
+    await releaseModule.promise;
+    await route.continue();
+  });
+  const reportPath = "/api/stats/effect";
+  const requestedProjects: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === reportPath) requestedProjects.push(url.searchParams.get("project") ?? "");
+  });
+  const report = page.waitForResponse((response) => new URL(response.url()).pathname === reportPath, { timeout: 5000 });
+  try {
+    await link.click();
+    const [response] = await Promise.all([report, moduleBlocked.promise]);
+    expect(response.ok()).toBe(true);
+  } finally {
+    releaseModule.resolve();
+  }
+  await expect(page.getByRole("region", { name: "Эффективность" })).toBeVisible();
+  expect(requestedProjects).toEqual(["grain"]);
+});
+
 test("вторая вкладка получает отчёт проекта до завершения загрузки настроек", async ({ page, context }) => {
   await page.goto("/p/grain/stats/effect");
   await expect(page.getByRole("region", { name: "Эффективность" })).toBeVisible();

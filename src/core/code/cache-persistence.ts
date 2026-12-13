@@ -20,12 +20,14 @@ export function cachePersistence(memory: CodeMemory, store: CodeCacheStore | und
       if (stored && unchanged(memory, stored)) return writing;
       const snapshot = snapshotOf(memory);
       stored = snapshot;
-      writing = writing.then(() =>
-        store.write(snapshot).catch((error: unknown) => {
+      writing = writing.then(async () => {
+        try {
+          await store.write(snapshot);
+        } catch (error) {
           if (stored === snapshot) stored = null;
           onError("write", error);
-        }),
-      );
+        }
+      });
       return writing;
     },
   };

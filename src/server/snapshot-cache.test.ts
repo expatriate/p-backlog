@@ -1,6 +1,7 @@
 import { lstat, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { loadBacklog } from "../core/store/load";
 import { makeTempDir, projectFile, taskFile, writeFiles } from "../core/store/testing/temp-dirs";
 import { createJournalSources } from "./journal-sources";
 import { createRevisions } from "./revisions";
@@ -46,6 +47,47 @@ describe("снимок беклога в сервере", () => {
     await rm(first);
     snapshots.forget([first]);
     expect((await snapshots.read()).tasks).toMatchObject([{ id: "SPA-2", title: "Другая SPA-2" }]);
+  });
+
+  it("сверяет только файлы изменённых проектов и не теряет перенос во время чтения", async () => {
+    const root = await makeTempDir();
+    const first = join(root, "spa", "SPA-1.md");
+    const moved = join(root, "web", "SPA-1.md");
+    const otherTask = join(root, "app", "APP-1.md");
+    const otherProject = join(root, "app", "project.md");
+    const snapshots = createSnapshotCache({ root, revisions: createRevisions(), journalSources: createJournalSources(root), warn: async () => undefined });
+    await writeFiles(root, {
+      "spa/project.md": projectFile("SPA"),
+      "spa/SPA-1.md": taskFile("SPA-1"),
+      "web/project.md": projectFile("WEB"),
+      "app/project.md": projectFile("APP"),
+      "app/APP-1.md": taskFile("APP-1"),
+    });
+    await snapshots.read();
+
+    const checks = vi.mocked(lstat).mockClear();
+    const reads = vi.mocked(readFile).mockClear();
+    await writeFiles(root, { "spa/SPA-1.md": taskFile("SPA-1", { priority: "high" }) });
+    snapshots.forget([first]);
+    const updated = await snapshots.read();
+    expect(checks.mock.calls.some(([path]) => path === otherTask)).toBe(false);
+    expect(reads.mock.calls.some(([path]) => path === otherProject)).toBe(false);
+    expect(updated).toMatchObject(await loadBacklog(root));
+
+    await rename(first, moved);
+    snapshots.forget([first]);
+    const pending = snapshots.read();
+    snapshots.forget([moved]);
+    const current = snapshots.read();
+    await pending;
+    expect(await current).toMatchObject(await loadBacklog(root));
+
+    await writeFiles(root, { "app/APP-1.md": taskFile("APP-1", { title: "Другая APP-1" }) });
+    snapshots.forget([join(root, "unknown")]);
+    expect(await snapshots.read()).toMatchObject(await loadBacklog(root));
+    await rm(otherTask);
+    snapshots.forget([otherTask]);
+    expect(await snapshots.read()).toMatchObject(await loadBacklog(root));
   });
 
   it("событие файла обновляет задачу даже при совпадении размера и времени записи", async () => {

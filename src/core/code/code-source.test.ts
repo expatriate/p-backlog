@@ -211,14 +211,22 @@ describe("сбор данных git по проектам", () => {
     expect((await store.read()).repos[repo]?.lines).toEqual([{ path: "a.ts", lines: 2 }]);
   });
 
-  it("неудавшаяся запись кэша повторяется при следующем сборе, даже если новых данных нет", async () => {
+  it.each(["throw", "reject"])("неудавшаяся запись кэша (%s) повторяется при следующем сборе, даже если новых данных нет", async (failure) => {
     const repo = await makeGitRepo(await makeTempDir(), "spa");
     await writeFiles(repo, { "src/a.ts": "a\n" });
     gitCommitAll(repo, "init", "2026-09-10T10:00:00+03:00");
     const cacheRoot = await makeTempDir();
     const file = createCodeCacheFile(cacheRoot);
     let writes = 0;
-    const flaky: CodeCacheStore = { read: file.read, write: (snapshot) => (writes++ === 0 ? Promise.reject(new Error("диск занят")) : file.write(snapshot)) };
+    const flaky: CodeCacheStore = {
+      read: file.read,
+      write: (snapshot) => {
+        if (writes++ > 0) return file.write(snapshot);
+        const error = new Error("диск занят");
+        if (failure === "throw") throw error;
+        return Promise.reject(error);
+      },
+    };
     const projects = [projectOf("spa", [repo])];
     const source = createCodeSource({ home: "/h", store: flaky });
 

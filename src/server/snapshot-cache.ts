@@ -1,4 +1,4 @@
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { BacklogChange, Revision } from "../core/api/contract";
 import { errorText } from "../core/errors";
 import { tasksClosedInWeb } from "../core/journal/closed-in-web";
@@ -6,7 +6,7 @@ import type { ProjectJournal } from "../core/journal/events";
 import type { Project } from "../core/model/types";
 import type { BacklogIndex } from "../core/model/graph";
 import { JOURNAL_FILE } from "../core/store/journal";
-import { indexOfLoaded, loadBacklog, type LoadedBacklog, type TaskFileCache } from "../core/store/load";
+import { indexOfLoaded, isTaskFileName, loadBacklog, type LoadedBacklog, type BacklogCache } from "../core/store/load";
 import type { ChangeFeed } from "./change-feed";
 import type { JournalSources } from "./journal-sources";
 import type { LocalizedWarn } from "./messages";
@@ -22,7 +22,7 @@ type SnapshotCacheOptions = { root: string; revisions: Revisions; journalSources
 
 export function createSnapshotCache({ root, revisions, journalSources, warn }: SnapshotCacheOptions): SnapshotCache {
   let snapshot: Promise<IndexedBacklog> | null = null;
-  let previous: TaskFileCache["next"] = new Map();
+  let previous: BacklogCache["next"] = new Map();
   let loadsStarted = 0;
   const projectsListeners: ProjectsListener[] = [];
   const announceProjects = (projects: readonly Project[]) => {
@@ -39,7 +39,7 @@ export function createSnapshotCache({ root, revisions, journalSources, warn }: S
       if (snapshot !== null) return snapshot;
       loadsStarted += 1;
       const load = loadsStarted;
-      const cache: TaskFileCache = { previous, next: new Map() };
+      const cache: BacklogCache = { previous, next: new Map() };
       const loading = loadSnapshot({ root, revisions, journalSources, warn }, cache).then((loaded) => {
         if (load === loadsStarted) {
           if (snapshot === loading) previous = cache.next;
@@ -55,8 +55,16 @@ export function createSnapshotCache({ root, revisions, journalSources, warn }: S
     },
     forget: (paths) => {
       snapshot = null;
-      if (!paths?.length || paths.includes(root)) previous.clear();
-      else for (const path of paths) previous.delete(path);
+      if (!paths?.length) return previous.clear();
+      for (const path of paths) {
+        const dir = dirname(path);
+        const name = basename(path);
+        const projectId = basename(dir);
+        const cached = previous.get(projectId);
+        if (!cached || dirname(dir) !== root || (!isTaskFileName(name) && name !== JOURNAL_FILE)) return previous.clear();
+        cached.files.delete(path);
+        previous.set(projectId, { files: cached.files });
+      }
     },
     onProjects: (listener) => {
       projectsListeners.push(listener);
@@ -114,7 +122,7 @@ export function createChangeHub({ revisions, snapshots, derived, changes }: Chan
   };
 }
 
-async function loadSnapshot({ root, revisions, journalSources, warn }: SnapshotCacheOptions, cache: TaskFileCache): Promise<IndexedBacklog> {
+async function loadSnapshot({ root, revisions, journalSources, warn }: SnapshotCacheOptions, cache: BacklogCache): Promise<IndexedBacklog> {
   const revision = revisions.current();
   const loaded = await loadBacklog(root, cache);
   const projectIds = loaded.projects.map((project) => project.id);

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.14.26
+
+- Statistics tabs start fetching the selected report while the interface loads. Quick returns reuse the project list while its graph checks are current.
+- Code and Effect share a background Git cache write when the main branch changes.
+- Editing a task skips file checks in unchanged projects.
+- After an idle period, code graph checks yield to other requests and reuse SQLite lookups.
+
 ## 0.14.25
 
 - A late live connection no longer downloads up-to-date tasks, projects or server memory history a second time.

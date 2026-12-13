@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -60,16 +61,26 @@ describe("graphHealth", () => {
     expect(await projectGraphHealth(project, tasks, root, root)).toEqual({ state: "fresh", pinned: 3, resolved: 1 });
   });
 
+  it("длинная проверка отдаёт управление другим запросам и считает разные задачи одного файла", async () => {
+    const repo = await repoWithGraph(["src/a.ts"]);
+    const total = 120;
+    const pinned = Array.from({ length: total }, (_, i) => makeTask({ id: `SPA-${i + 1}`, source: i < total - 2 ? "src/a.ts:2" : "src/b.ts:2" }));
+    const other = setImmediate("ready");
+    const health = graphHealth(repo, pinned);
+    expect(await Promise.race([health, other])).toBe("ready");
+    expect(await health).toEqual({ state: "fresh", pinned: total, resolved: 2 });
+  });
+
   it("граф, от которого ушла большая часть файлов с задачами, — устаревший, и символов он почти не находит", async () => {
     const repo = await repoWithGraph(["src/a.ts", "src/b.ts"]);
 
-    expect(graphHealth(repo, tasks)).toEqual({ state: "stale", pinned: 3, resolved: 1 });
+    expect(await graphHealth(repo, tasks)).toEqual({ state: "stale", pinned: 3, resolved: 1 });
   });
 
   it("одна свежая правка при актуальном графе не делает его устаревшим", async () => {
     const repo = await repoWithGraph(["src/a.ts"]);
 
-    expect(graphHealth(repo, tasks)).toEqual({ state: "fresh", pinned: 3, resolved: 2 });
+    expect(await graphHealth(repo, tasks)).toEqual({ state: "fresh", pinned: 3, resolved: 2 });
   });
 
   it("без графа и с графом чужой версии — отдельные состояния, задачи с source всё равно посчитаны", async () => {
@@ -77,8 +88,8 @@ describe("graphHealth", () => {
     const foreign = await makeTempDir();
     await makeGraphDb(foreign, [], { schemaVersion: 99 });
 
-    expect(graphHealth(withoutGraph, tasks)).toEqual({ state: "none", pinned: 3, resolved: 0 });
-    expect(graphHealth(foreign, tasks)).toEqual({ state: "unreadable", pinned: 3, resolved: 0 });
-    expect(graphHealth(undefined, tasks)).toEqual({ state: "none", pinned: 3, resolved: 0 });
+    expect(await graphHealth(withoutGraph, tasks)).toEqual({ state: "none", pinned: 3, resolved: 0 });
+    expect(await graphHealth(foreign, tasks)).toEqual({ state: "unreadable", pinned: 3, resolved: 0 });
+    expect(await graphHealth(undefined, tasks)).toEqual({ state: "none", pinned: 3, resolved: 0 });
   });
 });

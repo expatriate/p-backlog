@@ -5,7 +5,7 @@ import { compareIds, ID_PATTERN, parseId } from "../model/ids";
 import { parseProjectFile, claimedReposOf } from "../model/project-file";
 import { parseTaskFile } from "../model/task-file";
 import type { NotLoadedTasks, ParseError, ParseResult, Project, ProjectFileError, Task, UnparsedFile } from "../model/types";
-import { contentVersion, listDir, listDirFollowingLinks, lstatOrNull, readBytesOrNull, type ListedEntry } from "./fs-utils";
+import { contentVersion, listDir, listDirFollowingLinks, lstatOrNull, readBytesOrNull, statOrNull, type ListedEntry } from "./fs-utils";
 import { PROJECT_FILE } from "./paths";
 import { documentOf, parseDocumentOrNull } from "./read-document";
 
@@ -50,10 +50,32 @@ export async function projectDirNames(root: string): Promise<string[]> {
 }
 
 type SavedTask = { stamp: string; task: Task };
-export type TaskFileCache = { previous: ReadonlyMap<string, SavedTask>; next: Map<string, SavedTask> };
+type TaskFileCache = { previous: ReadonlyMap<string, SavedTask>; next: Map<string, SavedTask> };
 
-export async function loadBacklog(root: string, cache?: TaskFileCache): Promise<LoadedBacklog> {
-  const parts = await Promise.all((await projectEntries(root)).map((entry) => loadProjectEntry(root, entry, cache)));
+type SavedProject = { files: Map<string, SavedTask>; loaded?: LoadedBacklog; stamp?: string };
+export type BacklogCache = { previous: Map<string, SavedProject>; next: Map<string, SavedProject> };
+
+async function projectStamp(dir: string): Promise<string> {
+  const stats = await Promise.all([statOrNull(dir), statOrNull(join(dir, PROJECT_FILE))]);
+  return JSON.stringify(stats.map((stat) => stat && [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]));
+}
+
+export async function loadBacklog(root: string, cache?: BacklogCache): Promise<LoadedBacklog> {
+  const parts = await Promise.all(
+    (await projectEntries(root)).map(async (entry) => {
+      if (!cache || entry.kind !== "directory") return loadProjectEntry(root, entry);
+      const previous = cache.previous.get(entry.name);
+      const stamp = await projectStamp(join(root, entry.name));
+      if (previous?.loaded && previous.stamp === stamp) {
+        cache.next.set(entry.name, previous);
+        return previous.loaded;
+      }
+      const files: TaskFileCache = { previous: previous?.files ?? new Map(), next: new Map() };
+      const loaded = await loadProjectEntry(root, entry, files);
+      cache.next.set(entry.name, { loaded, stamp, files: files.next });
+      return loaded;
+    }),
+  );
   return {
     projects: parts.flatMap((part) => part.projects).sort((a, b) => a.id.localeCompare(b.id)),
     tasks: parts.flatMap((part) => part.tasks).sort((a, b) => compareIds(a.id, b.id)),
@@ -120,6 +142,6 @@ export async function taskIdsOnDisk(projectDir: string): Promise<Set<string>> {
   return new Set((await listDir(projectDir)).filter((entry) => isTaskFileName(entry.name)).map((entry) => taskIdOfFile(entry.name)));
 }
 
-function isTaskFileName(name: string): boolean {
+export function isTaskFileName(name: string): boolean {
   return name.endsWith(".md") && ID_PATTERN.test(name.slice(0, -".md".length));
 }

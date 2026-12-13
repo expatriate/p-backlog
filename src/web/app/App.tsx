@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
-import { Link, Navigate, RouterProvider, type RouteObject, type RouterProviderProps } from "react-router";
+import { Link, Navigate, RouterProvider, type Location, type RouteObject, type RouterProviderProps } from "react-router";
 import { listPath, ROUTE_PATTERNS, statsTabSegment } from "../../core/api/web-paths";
 import { useMessages } from "../i18n";
 import { AppLayout } from "../layout/AppLayout";
@@ -13,7 +13,7 @@ import styles from "./App.module.css";
 import { useBacklogApi } from "./backlog-api";
 import { LanguageLoader } from "./LanguageLoader";
 import { useLiveUpdates } from "./live-updates";
-import { reportQuery } from "./queries";
+import { reportQuery, STATS_STALE_MS } from "./queries";
 
 const loadTaskList = async () => ({ Component: (await import("../list/TaskListPage")).TaskListPage });
 
@@ -46,13 +46,26 @@ export const routes: RouteObject[] = [
 export function AppRouter({ router }: Pick<RouterProviderProps, "router">) {
   const { client } = useBacklogApi();
   const queryClient = useQueryClient();
-  const preload = useCallback(() => {
-    const stats = statsRouteAt(router.state.location.pathname);
-    if (!stats) return;
-    const report = reportQuery(client, stats.tab.key, stats.projectId);
-    if (!queryClient.getQueryState(report.queryKey)) void queryClient.prefetchQuery({ ...report, meta: { preloaded: true } });
-  }, [router, client, queryClient]);
+  const preload = useCallback(
+    (pending?: Location) => {
+      const location = pending ?? router.state.location;
+      const stats = statsRouteAt(location.pathname);
+      if (!stats) return;
+      const report = reportQuery(client, stats.tab.key, stats.projectId);
+      if (pending === undefined && queryClient.getQueryState(report.queryKey)) return;
+      const staleTime = stats.tab.key === "cost" ? 0 : STATS_STALE_MS;
+      void queryClient.prefetchQuery({ ...report, staleTime, meta: { preloaded: location.key } });
+    },
+    [router, client, queryClient],
+  );
   useLiveUpdates(preload);
+  useEffect(
+    () =>
+      router.subscribe(({ navigation, location }) => {
+        if (navigation.location && navigation.location.pathname !== location.pathname) preload(navigation.location);
+      }),
+    [router, preload],
+  );
   return (
     <LanguageLoader>
       <RouterProvider router={router} />

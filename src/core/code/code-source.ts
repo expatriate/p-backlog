@@ -18,7 +18,7 @@ import type { FixCommit, FixRequest, ProjectCode, ScannedCode } from "./types";
 export type CodeSourceOptions = { home: string; git?: GitRunner; store?: CodeCacheStore; onError?: (kind: CodeCacheErrorKind, error: unknown) => void };
 
 export type CodeSource = {
-  startRead: () => CodeRead;
+  startRead: (persistence?: "immediate" | "background") => CodeRead;
   drain: () => Promise<void>;
   retain: (backlogProjects: readonly Project[]) => void;
 };
@@ -37,59 +37,77 @@ export function createCodeSource({ home, git = runGit, store, onError = () => {}
   const memory = emptyCodeMemory();
   const cache = cachePersistence(memory, store, onError);
   const repoCode = repoReader(git, memory);
-  const pending = new Set<Promise<void>>();
   let retainedRepos: ReadonlySet<string> | null = null;
   const retainAndPersist = () => {
     if (retainedRepos !== null) retainRepos(memory, retainedRepos);
     return cache.persist();
   };
+  const { saveAfter, drain } = backgroundWrites(retainAndPersist, (error) => onError("read", error));
   const expanded = (projects: readonly Project[]) => [...new Set(projects.flatMap((project) => project.repos.map((repo) => expandHome(repo, home))))];
 
   const refReader = cachedRefReader(git);
   const requestRefs = batchedRefs(refReader.read);
-  const startRead = (): CodeRead => {
+  const startRead: CodeSource["startRead"] = (persistence = "immediate") => {
     const refs = new Map<string, Promise<RepoRefs>>();
     const refsOf = (repo: string) => remembered(refs, repo, () => requestRefs(repo));
     const statesOf = (projects: readonly Project[]) => Promise.all(expanded(projects).map(async (path) => [path, await refsOf(path)] as const));
+    const readFixes: CodeRead["fixCommits"] = async (projects, requests, now) => {
+      await cache.restore();
+      const reposOf = await fixReposOf(refsOf, projects, home);
+      const reposOfProject = (projectId: string) => reposOf.get(projectId) ?? [];
+      const results = await Promise.all(requests.flatMap(({ projectId, hashes }) => reposOfProject(projectId).map((fixRepo) => readRepoFixes(git, memory, fixRepo, hashes))));
+      const fixes = new Map(results.flat());
+      const lookups = fixLookups(requests, reposOfProject);
+      const found = new Map(lookups.flatMap(({ key, repoKeys }) => cachedFixEntries(fixes, key, repoKeys)));
+      forgetStaleFixes(memory, now, new Set(lookups.flatMap(({ repoKeys }) => repoKeys)));
+      return found;
+    };
     return {
       stateKey: async (projects) => JSON.stringify(await statesOf(projects)),
       collect: async (projects, now, kind) => {
         await cache.restore();
         const states = await statesOf(projects);
         const scans = new Map(states.map(([path, refs]) => [path, repoCode(path, refs, now, kind)]));
-        const persisted = Promise.all([...scans.values()].map(({ effect }) => effect)).then(retainAndPersist);
-        if (kind === "effect") await persisted;
-        else {
-          pending.add(persisted);
-          void persisted.catch((error: unknown) => onError("read", error)).finally(() => pending.delete(persisted));
-        }
+        const completed = Promise.all([...scans.values()].map(({ effect }) => effect));
+        if (kind === "effect") await completed.then(retainAndPersist);
+        else saveAfter(completed);
         const ready = new Map(await Promise.all([...scans].map(async ([path, scan]) => [path, await scan[kind]] as const)));
         return scannedCode(projects, ready, { home, now, kind });
       },
       fixCommits: async (projects, requests, now) => {
-        await cache.restore();
-        const reposOf = await fixReposOf(refsOf, projects, home);
-        const reposOfProject = (projectId: string) => reposOf.get(projectId) ?? [];
-        const results = await Promise.all(requests.flatMap(({ projectId, hashes }) => reposOfProject(projectId).map((fixRepo) => readRepoFixes(git, memory, fixRepo, hashes))));
-        const fixes = new Map(results.flat());
-        const lookups = fixLookups(requests, reposOfProject);
-        const found = new Map(lookups.flatMap(({ key, repoKeys }) => cachedFixEntries(fixes, key, repoKeys)));
-        forgetStaleFixes(memory, now, new Set(lookups.flatMap(({ repoKeys }) => repoKeys)));
-        await retainAndPersist();
-        return found;
+        const fixes = readFixes(projects, requests, now);
+        if (persistence === "background") saveAfter(fixes);
+        else await fixes.then(retainAndPersist);
+        return fixes;
       },
     };
   };
   return {
     startRead,
-    drain: async () => {
-      await Promise.allSettled(pending);
-    },
+    drain,
     retain: (backlogProjects) => {
       retainedRepos = new Set(expanded(backlogProjects));
       refReader.retain(retainedRepos);
     },
   };
+}
+
+function backgroundWrites(persist: () => Promise<void>, onReadError: (error: unknown) => void) {
+  const pending = new Set<Promise<void>>();
+  let flushing = Promise.resolve();
+  const saveAfter = (update: Promise<unknown>) => {
+    const saving = update.catch(onReadError).then(async () => {
+      await setImmediate();
+      pending.delete(saving);
+      if (pending.size === 0) flushing = persist();
+    });
+    pending.add(saving);
+  };
+  const drain = async () => {
+    while (pending.size > 0) await Promise.allSettled(pending);
+    await flushing;
+  };
+  return { saveAfter, drain };
 }
 
 function batchedRefs(read: (repo: string) => Promise<RepoRefs>) {
