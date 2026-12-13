@@ -3,7 +3,7 @@ import { relative, sep } from "node:path";
 import { errorText } from "../core/errors";
 import { coreMessages } from "../core/messages";
 import type { Revision } from "../core/api/contract";
-import { STATS_MEMORY_ROUTE, STATS_REPORT_ROUTES, STATS_REVISION_HEADER, type StatsReportKind, type StatsReports } from "../core/api/stats-routes";
+import { STATS_DAY_END_HEADER, STATS_MEMORY_ROUTE, STATS_REPORT_ROUTES, STATS_REVISION_HEADER, type StatsReportKind, type StatsReports } from "../core/api/stats-routes";
 import type { GraphHealth } from "../core/check/graph-health";
 import { createCodeCacheFile, type CodeCacheErrorKind } from "../core/code/code-cache";
 import { createCodeSource, type CodeRead, type CodeSource } from "../core/code/code-source";
@@ -94,6 +94,8 @@ export function createStatsApi({ boot, root, readLanguage, now, home, services: 
       };
       const tags = wholeBacklog ? [WHOLE_BACKLOG_TAG] : [scope.projectId === undefined ? ALL_PROJECTS_TAG : projectTag(scope.projectId)];
       const compute = async () => report(sources);
+      const midnight = new Date(moment.getFullYear(), moment.getMonth(), moment.getDate() + 1);
+      c.header(STATS_DAY_END_HEADER, String(midnight.getTime()));
       c.header(STATS_REVISION_HEADER, JSON.stringify(snapshot.revision));
       return c.json(await cachedUnlessForgotten(key, compute, tags));
     });

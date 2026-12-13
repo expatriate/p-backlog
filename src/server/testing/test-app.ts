@@ -17,7 +17,7 @@ import { failOnPathError } from "../../core/store/testing/path-errors";
 const TEST_HOST = "localhost:4317";
 export const TEST_NOW = new Date("2026-09-18T12:00:00Z");
 
-export type TestAppOptions = { staticDir?: string; transcriptsDir?: string; language?: Language; codeSource?: CodeSource };
+export type TestAppOptions = { now?: () => Date; staticDir?: string; transcriptsDir?: string; language?: Language; codeSource?: CodeSource };
 
 export type TestApp = {
   root: string;
@@ -39,7 +39,8 @@ export async function makeTestApp(files: Record<string, string>, options: TestAp
 
   const { changes, emitChange } = makeTestChangeFeed();
 
-  const usage = createUsageScanner({ root, claudeProjectsDir: options.transcriptsDir ?? (await makeTempDir()), warn: async () => undefined, now: () => TEST_NOW });
+  const now = options.now ?? (() => TEST_NOW);
+  const usage = createUsageScanner({ root, claudeProjectsDir: options.transcriptsDir ?? (await makeTempDir()), warn: async () => undefined, now });
   const memory = createMemorySampler();
 
   const codeSource = options.codeSource ?? createStatsCodeSource(root, root, async () => undefined);
@@ -54,7 +55,7 @@ export async function makeTestApp(files: Record<string, string>, options: TestAp
     home: root,
     statsServices: { usage, memory, codeSource, warn: async () => undefined },
     staticDir: options.staticDir,
-    now: () => TEST_NOW,
+    now,
   });
 
   const taskOnDisk = async (id: string): Promise<Task> => {
