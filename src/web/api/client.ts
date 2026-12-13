@@ -9,7 +9,7 @@ import type {
   TaskChangesRequest,
   TasksResponse,
 } from "../../core/api/contract";
-import { STATS_MEMORY_ROUTE, STATS_REPORT_ROUTES, STATS_REVISION_HEADER, type StatsReportKind, type StatsReports } from "../../core/api/stats-routes";
+import { STATS_DAY_END_HEADER, STATS_MEMORY_ROUTE, STATS_REPORT_ROUTES, STATS_REVISION_HEADER, type StatsReportKind, type StatsReports } from "../../core/api/stats-routes";
 import type { Language } from "../../core/i18n/language";
 import type { Project, Task } from "../../core/model/types";
 import { parseRevision } from "./revision";
@@ -70,6 +70,7 @@ export function apiErrorKind(error: unknown): ApiErrorKind | undefined {
 
 export function createApiClient(apiFetch: ApiFetch, { readMs, writeMs }: ResponseTimeouts = RESPONSE_TIMEOUTS): ApiClient {
   const request = async <T>(path: string, init: RequestOptions = {}): Promise<T> => {
+    const startedAt = Date.now();
     const timeoutMs = (init.method ?? "GET") === "GET" ? readMs : writeMs;
     const deadline = AbortSignal.timeout(timeoutMs);
     const signal = init.signal ? abortedByEither(init.signal, deadline) : deadline;
@@ -82,7 +83,9 @@ export function createApiClient(apiFetch: ApiFetch, { readMs, writeMs }: Respons
     });
     if (response.ok) {
       const revision = parseRevision(response.headers.get(STATS_REVISION_HEADER));
-      return revision === null ? (body as T) : { ...(body as T), revision };
+      if (!revision) return body as T;
+      const midnight = Number(response.headers.get(STATS_DAY_END_HEADER));
+      return { ...(body as T), revision, dayEndsAt: midnight > startedAt ? midnight : undefined };
     }
     const { errors = [], current } = body as Partial<ConflictResponse>;
     if (response.status === SERVICE_UNAVAILABLE_STATUS && errors.length === 0) throw unreachable();

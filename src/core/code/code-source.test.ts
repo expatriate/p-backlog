@@ -608,7 +608,7 @@ describe("сбор данных git по проектам", () => {
     expect(await source.startRead().collect(projects, NOW, "effect")).toEqual(await createCodeSource({ home: "/h" }).startRead().collect(projects, NOW, "effect"));
   });
 
-  it("на следующий день коммиты, вышедшие из окна, отбрасываются без git", async () => {
+  it("при смене даты отчёт исключает старые коммиты без повторного чтения истории и изменения снимка", async () => {
     const repo = await makeGitRepo(await makeTempDir(), "spa");
     await writeFiles(repo, { "src/a.ts": "a\n" });
     gitCommitAll(repo, "на краю окна", "2026-06-21T10:00:00+03:00");
@@ -616,15 +616,19 @@ describe("сбор данных git по проектам", () => {
     gitCommitAll(repo, "свежий", "2026-09-10T10:00:00+03:00");
     const onlyRefs: GitRunner = (dir, args, input) => (args[0] === "cat-file" ? runGit(dir, args, input) : Promise.resolve(null));
     let git: GitRunner = runGit;
-    const source = createCodeSource({ home: "/h", git: (dir, args, input) => git(dir, args, input) });
+    const home = await makeTempDir();
+    const source = createCodeSource({ home, store: createCodeCacheFile(home), git: (dir, args, input) => git(dir, args, input) });
     const projects = [projectOf("spa", [repo])];
     await source.startRead().collect(projects, NOW, "effect");
+    const readSnapshot = () => readFile(join(home, CODE_CACHE_FILE), "utf8");
+    const snapshot = await readSnapshot();
     git = onlyRefs;
     const later = new Date(NOW.getTime() + 2 * DAY_MS);
 
     const fresh = await createCodeSource({ home: "/h" }).startRead().collect(projects, later, "effect");
 
     expect(await source.startRead().collect(projects, later, "effect")).toEqual(fresh);
+    expect(await readSnapshot()).toBe(snapshot);
     expect(fresh.projects[0]?.repos[0]?.commits).toEqual([["src/b.ts"]]);
   });
 

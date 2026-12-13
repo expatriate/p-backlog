@@ -17,15 +17,12 @@ type ScanRequest = { refs: RepoRefs; now: Date; previous: RepoScan | undefined; 
 export function scanRepo(git: GitRunner, repo: string, { refs: { head, main, shallow = "" }, now, previous: cached, activityOnly, runningActivity }: ScanRequest) {
   if (head === null) return { code: Promise.resolve(null), activity: Promise.resolve(null), effect: Promise.resolve(null) };
   const previous = cached?.shallow === shallow ? cached : undefined;
-  const since = churnWindowStart(now);
   if (previous && (activityOnly || previous.head === head) && previous.main === main) {
-    const sinceMs = since.getTime();
-    const commits = inWindow(previous.commits, sinceMs);
-    const units = inWindow(previous.units, sinceMs);
-    const effect = Promise.resolve(commits === previous.commits && units === previous.units ? previous : { ...previous, commits, units });
-    const code = activityOnly ? null : { head, shallow, main: null, commits, lines: previous.lines, units: [] };
+    const effect = Promise.resolve(previous);
+    const code = activityOnly ? null : { ...previous, main: null, units: [] };
     return { code: Promise.resolve(code), activity: effect, effect };
   }
+  const since = churnWindowStart(now);
   const readActivity = async (): Promise<RepoScan | null> => {
     const units = main === null ? [] : await extendHistory((range) => readUnits(git, repo, since, { ...range, shallow }), main, historyOf(previous?.main, previous?.units));
     return units === null ? null : { head, shallow, main, commits: [], lines: [], units: windowOf(units, since) };

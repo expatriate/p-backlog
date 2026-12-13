@@ -217,7 +217,7 @@ describe("страница статистики", () => {
     const connect: PromiseWithResolvers<void> = Promise.withResolvers();
     let reports = 0;
     let projects = 0;
-    await renderApp(FILES, "/p/spa/stats/code", routes, {
+    const app = await renderApp(FILES, "/p/spa/stats/code", routes, {
       beforeRender: interceptApi(async (path, _init, passOn) => {
         if (path === "/api/events") await connect.promise;
         if (path === "/api/stats/code?project=spa") reports++;
@@ -226,10 +226,10 @@ describe("страница статистики", () => {
       }),
     });
     await screen.findByText("Долг не лежит в коде, который меняли за 90 дней");
-    const before = projects;
     freezeDate(new Date(Date.now() + age).toISOString());
     connect.resolve();
-    await waitFor(() => expect(projects).toBeGreaterThan(before));
+    await act(() => app.eventsReady);
+    expect(projects).toBe(1);
     expect(reports).toBe(expected);
   });
 
@@ -684,6 +684,23 @@ describe("вкладка «Стоимость»", () => {
 
     expect(await screen.findByRole("figure", { name: new RegExp(`Сейчас \\S+${NBSP}МиБ, максимум за 1${NBSP}час \\S+${NBSP}МиБ`) })).toBeDefined();
     expect(screen.getByText("Данные о расходе есть с 18 сент.")).toBeDefined();
+  });
+
+  it("подключение и правки задач не перезапрашивают историю памяти того же процесса", async () => {
+    const connect: PromiseWithResolvers<void> = Promise.withResolvers();
+    let requests = 0;
+    const app = await renderApp(FILES, "/stats/cost", routes, {
+      beforeRender: interceptApi(async (path, _init, passOn) => {
+        if (path === "/api/events") await connect.promise;
+        if (path === "/api/stats/memory") requests++;
+        return passOn();
+      }),
+    });
+    await screen.findByRole("region", { name: "Память сервера" });
+    connect.resolve();
+    await act(() => app.eventsReady);
+    await act(() => app.emitChange());
+    expect(requests).toBe(1);
   });
 
   it("сбой запроса памяти виден в панели, «Повторить» загружает график", async () => {

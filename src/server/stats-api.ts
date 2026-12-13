@@ -3,7 +3,7 @@ import { relative, sep } from "node:path";
 import { errorText } from "../core/errors";
 import { coreMessages } from "../core/messages";
 import type { Revision } from "../core/api/contract";
-import { STATS_MEMORY_ROUTE, STATS_REPORT_ROUTES, STATS_REVISION_HEADER, type StatsReportKind, type StatsReports } from "../core/api/stats-routes";
+import { STATS_DAY_END_HEADER, STATS_MEMORY_ROUTE, STATS_REPORT_ROUTES, STATS_REVISION_HEADER, type StatsReportKind, type StatsReports } from "../core/api/stats-routes";
 import type { GraphHealth } from "../core/check/graph-health";
 import { createCodeCacheFile, type CodeCacheErrorKind } from "../core/code/code-cache";
 import { createCodeSource, type CodeRead, type CodeSource } from "../core/code/code-source";
@@ -31,6 +31,7 @@ import type { UsageScanner } from "./usage-scanner";
 export type StatsServices = { usage: UsageScanner; memory: MemorySampler; warn: LocalizedWarn; codeSource: CodeSource };
 
 type StatsApiOptions = {
+  boot: string;
   root: string;
   readLanguage: () => Promise<Language>;
   now: () => Date;
@@ -45,7 +46,7 @@ type BacklogSnapshot = Pick<LoadedBacklog, "projects" | "tasks" | "errors">;
 
 export type GraphHealthOf = (snapshot: BacklogSnapshot, project: Project) => Promise<GraphHealth>;
 
-type StatsApi = { routes: Hono; forgetAll: () => void; forgetChanged: (paths: readonly string[]) => void; retain: (projects: readonly Project[]) => void };
+type StatsApi = { routes: Hono; forgetAll: () => void; forgetChanged: (paths: readonly string[]) => readonly string[] | undefined; retain: (projects: readonly Project[]) => void };
 
 type RequestScope = { ok: true; projectId: string | undefined; projects: Project[]; tasks: Task[]; unparsedTasks: UnparsedTask[]; snapshot: BacklogSnapshot };
 
@@ -74,7 +75,7 @@ export function createStatsCodeSource(root: string, home: string, warn: Localize
   return createCodeSource({ home, store: createCodeCacheFile(root), onError: onCodeSourceError });
 }
 
-export function createStatsApi({ root, readLanguage, now, home, services: { usage, memory, codeSource }, backlog, graphHealth, journalSources }: StatsApiOptions): StatsApi {
+export function createStatsApi({ boot, root, readLanguage, now, home, services: { usage, memory, codeSource }, backlog, graphHealth, journalSources }: StatsApiOptions): StatsApi {
   const routes = new Hono();
   const reports = createForgettingReportCache(root, now);
   const costSource = createCostSource(root, home);
@@ -93,6 +94,8 @@ export function createStatsApi({ root, readLanguage, now, home, services: { usag
       };
       const tags = wholeBacklog ? [WHOLE_BACKLOG_TAG] : [scope.projectId === undefined ? ALL_PROJECTS_TAG : projectTag(scope.projectId)];
       const compute = async () => report(sources);
+      const midnight = new Date(moment.getFullYear(), moment.getMonth(), moment.getDate() + 1);
+      c.header(STATS_DAY_END_HEADER, String(midnight.getTime()));
       c.header(STATS_REVISION_HEADER, JSON.stringify(snapshot.revision));
       return c.json(await cachedUnlessForgotten(key, compute, tags));
     });
@@ -125,7 +128,7 @@ export function createStatsApi({ root, readLanguage, now, home, services: { usag
   serveScoped("quality", statsOfQuality, graphState);
   serveScoped("signals", async ({ context }) => ({ signals: statsSignals(await context()) }));
   serveScoped("cost", statsOfCost, { ...usageState, wholeBacklog: true });
-  routes.get(STATS_MEMORY_ROUTE, (c) => c.json({ samples: memory.samples() }));
+  routes.get(STATS_MEMORY_ROUTE, (c) => c.json({ boot, samples: memory.samples() }));
 
   const retain = (projects: readonly Project[]) => {
     reports.knowProjects(projects.map((project) => project.id));
@@ -151,10 +154,14 @@ function createForgettingReportCache(root: string, now: () => Date) {
   };
 
   const forgetChanged = (paths: readonly string[]) => {
-    const changedProjectIds = paths.map(projectIdOfPath);
-    if (!changedProjectIds.every((projectId) => projectId !== undefined)) return forgetAll();
+    const changedProjectIds = [...new Set(paths.map(projectIdOfPath))];
+    if (!changedProjectIds.length || !changedProjectIds.every((projectId) => projectId !== undefined)) {
+      forgetAll();
+      return undefined;
+    }
     forgetCount += 1;
     reports.forgetTagged([ALL_PROJECTS_TAG, WHOLE_BACKLOG_TAG, ...changedProjectIds.map(projectTag)]);
+    return changedProjectIds;
   };
 
   const startRead = () => {

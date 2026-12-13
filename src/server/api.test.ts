@@ -2,7 +2,7 @@ import { getEventListeners } from "node:events";
 import { mkdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import type { BatchResponse, ConflictResponse, ProjectsResponse, Revision, ErrorResponse, StatsReport, TasksResponse } from "../core/api/contract";
+import type { BacklogChange, BatchResponse, ConflictResponse, ProjectsResponse, ErrorResponse, StatsReport, TasksResponse } from "../core/api/contract";
 import { FileBusyError } from "../core/store/file-lock";
 import { appendJournal, readJournal } from "../core/store/journal";
 import { loadBacklog } from "../core/store/load";
@@ -458,14 +458,22 @@ describe("ревизия данных в ответах и событиях", ()
     if (!reader) throw new Error("нет потока событий");
     onTestFinished(() => reader.cancel());
     await reader.read();
-    return async (paths: readonly string[]): Promise<Revision> => {
+    return async (paths: readonly string[]): Promise<BacklogChange> => {
       await backlog.emitChange(paths);
       const { value = "" } = await reader.read();
-      return JSON.parse(value.match(/^data: (.*)$/m)?.[1] ?? "null") as Revision;
+      return JSON.parse(value.match(/^data: (.*)$/m)?.[1] ?? "null") as BacklogChange;
     };
   }
   const tasksRevision = async (backlog: TestApp) => ((await (await backlog.request("/api/tasks")).json()) as TasksResponse).revision;
   const path = (backlog: TestApp, name: string) => join(backlog.root, "spa", name);
+
+  it("лента передаёт только известные проекты без локальных путей, а при неизвестной области обновляет всё", async () => {
+    const backlog = await makeTestApp(SAMPLE_FILES);
+    const change = await openChanges(backlog);
+    const { boot, seq } = await tasksRevision(backlog);
+    expect(await change([path(backlog, "SPA-1.md"), path(backlog, "journal.jsonl"), join(backlog.root, "torg-io", "project.md")])).toEqual({ boot, seq: seq + 1, projectIds: ["spa", "torg-io"] });
+    expect(await change([path(backlog, "SPA-1.md"), join(backlog.root, "unknown", "file.md")])).toEqual({ boot, seq: seq + 2 });
+  });
 
   it("своя запись не сдвигает ревизию события: список после неё уже актуален", async () => {
     const backlog = await makeTestApp(SAMPLE_FILES);
@@ -476,7 +484,7 @@ describe("ревизия данных в ответах и событиях", ()
     const afterWrite = await tasksRevision(backlog);
 
     expect(afterWrite.seq).toBeGreaterThan(before.seq);
-    expect(await change([path(backlog, "SPA-1.md"), path(backlog, "journal.jsonl")])).toEqual(afterWrite);
+    expect(await change([path(backlog, "SPA-1.md"), path(backlog, "journal.jsonl")])).toEqual({ ...afterWrite, projectIds: ["spa"] });
   });
 
   it("эпик, переоткрытый своей записью задачи, — тоже своя запись: ревизия события не сдвигается", async () => {
@@ -488,7 +496,7 @@ describe("ревизия данных в ответах и событиях", ()
     const { tasks, revision: afterWrite } = (await (await backlog.request("/api/tasks")).json()) as TasksResponse;
 
     expect(tasks.find((task) => task.id === "SPA-7")?.status).toBe("backlog");
-    expect(await change([path(backlog, "SPA-8.md"), path(backlog, "SPA-7.md"), path(backlog, "journal.jsonl")])).toEqual(afterWrite);
+    expect(await change([path(backlog, "SPA-8.md"), path(backlog, "SPA-7.md"), path(backlog, "journal.jsonl")])).toEqual({ ...afterWrite, projectIds: ["spa"] });
   });
 
   it("чужое изменение — в том числе поверх своей записи — сдвигает ревизию, и список её догоняет", async () => {
@@ -501,7 +509,7 @@ describe("ревизия данных в ответах и событиях", ()
     const foreign = await change([path(backlog, "SPA-1.md")]);
 
     expect(foreign.seq).toBeGreaterThan(afterWrite.seq);
-    expect(await tasksRevision(backlog)).toEqual(foreign);
+    expect(foreign).toMatchObject(await tasksRevision(backlog));
     expect(await change([])).toMatchObject({ seq: foreign.seq + 1 });
   });
 
@@ -519,7 +527,7 @@ describe("ревизия данных в ответах и событиях", ()
     await appendJournal(join(backlog.root, "spa"), [{ at: formatLocalIso(closedAt), task: "SPA-1", via: "cli", kind: "status", from: "backlog", to: "done", resolution: "fixed" }], failOnPathError);
     const afterJournal = await change([path(backlog, "journal.jsonl")]);
 
-    expect(await tasksResponse()).toMatchObject({ closedInWeb: [], revision: afterJournal });
+    expect(await tasksResponse()).toMatchObject({ closedInWeb: [], revision: { boot: afterJournal.boot, seq: afterJournal.seq } });
   });
 });
 
