@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient, type UseMutationResult, type UseQueryOptions } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient, type QueryClient, type UseMutationResult, type UseQueryOptions } from "@tanstack/react-query";
 import type { BatchRequest, BatchResponse, MemorySamplesResponse, ProjectsResponse, ProjectView, ScanProgress, SettingsResponse, TaskChangesRequest, TasksResponse } from "../../core/api/contract";
 import { MEMORY_SAMPLE_INTERVAL_MS } from "../../core/api/memory";
 import type { StatsReportKind, StatsReports } from "../../core/api/stats-routes";
@@ -70,9 +70,16 @@ function scanInProgress(scan: ScanProgress | undefined): boolean {
   return !scan.listed || scan.bytesLeft > 0;
 }
 
+export function reportQuery<K extends StatsReportKind>(client: ApiClient, kind: K, projectId: string | undefined) {
+  return queryOptions({ queryKey: statsReportKey(kind, projectId), queryFn: ({ signal }) => client.statsReport(kind, projectId, { signal }) });
+}
+
 function useReportQuery<K extends StatsReportKind>(kind: K, projectId: string | undefined, freshness: Partial<UseQueryOptions<StatsReports[K]>>) {
   const { client } = useBacklogApi();
-  return useQuery<StatsReports[K]>({ queryKey: statsReportKey(kind, projectId), queryFn: ({ signal }) => client.statsReport(kind, projectId, { signal }), ...freshness });
+  const report = reportQuery(client, kind, projectId);
+  const cached = useQueryClient().getQueryCache().find({ queryKey: report.queryKey });
+  const preloaded = cached?.meta?.preloaded === true;
+  return useQuery<StatsReports[K]>({ ...report, ...freshness, retryOnMount: !preloaded, refetchOnMount: !preloaded || cached.state.isInvalidated });
 }
 
 export type SetProjectActiveVariables = { id: string; active: boolean };

@@ -10,6 +10,7 @@ import { freezeDate } from "../testing/freeze-date";
 import { interceptApi, renderApp, type RenderedApp } from "../testing/render-app";
 import { StatsPage } from "./StatsPage";
 import { NBSP } from "../../core/i18n/plural";
+import type { Language } from "../../core/i18n/language";
 import type { StatsReport } from "../../core/api/contract";
 import { MEMORY_SAMPLE_INTERVAL_MS } from "../../core/api/memory";
 
@@ -155,6 +156,86 @@ describe("страница статистики", () => {
     await renderApp({ ...FILES, "spa/journal.jsonl": `${line}\n` }, "/stats");
 
     expect(await screen.findByText(/Строк журнала с неизвестным значением: 1\./)).toBeDefined();
+  });
+
+  async function renderEffectWithDelayedSettings(projectId: string, language: Language) {
+    const settings: PromiseWithResolvers<void> = Promise.withResolvers();
+    const reports: string[] = [];
+    await renderApp(FILES, `/p/${projectId}/stats/effect`, routes, {
+      language,
+      beforeRender: interceptApi(async (path, _init, passOn) => {
+        if (path === "/api/settings") await settings.promise;
+        if (path.startsWith("/api/stats") && !path.startsWith("/api/stats/signals")) reports.push(path);
+        return passOn();
+      }),
+    });
+    try {
+      await waitFor(() => expect(reports).toEqual([`/api/stats/effect?project=${projectId}`]));
+    } finally {
+      settings.resolve();
+    }
+    return reports;
+  }
+
+  it("до ответа настроек загружает только выбранный отчёт проекта и показывает его на выбранном языке без повторного запроса", async () => {
+    const reports = await renderEffectWithDelayedSettings("spa", "en");
+    await screen.findByRole("region", { name: "Effectiveness" });
+    expect(reports).toHaveLength(1);
+  });
+
+  it("недоступный проект не запрашивается повторно при показе ошибки ранней загрузки", async () => {
+    const reports = await renderEffectWithDelayedSettings("missing", "ru");
+    await screen.findByText("Проект не найден.");
+    expect(reports).toHaveLength(1);
+  });
+
+  it("если проект создали после раннего 404, при загрузке настроек появляется его отчёт", async () => {
+    const settings: PromiseWithResolvers<void> = Promise.withResolvers();
+    const missing: PromiseWithResolvers<void> = Promise.withResolvers();
+    const app = await renderApp(FILES, "/p/new/stats/effect", routes, {
+      beforeRender: interceptApi(async (path, _init, passOn) => {
+        if (path === "/api/settings") await settings.promise;
+        const response = await passOn();
+        if (path === "/api/stats/effect?project=new" && response.status === 404) missing.resolve();
+        return response;
+      }),
+    });
+    try {
+      await missing.promise;
+      await writeFiles(app.root, { "new/project.md": projectFile("NEW"), "new/NEW-1.md": taskFile("NEW-1") });
+      await app.emitChange([join(app.root, "new", "project.md")]);
+    } finally {
+      settings.resolve();
+    }
+    await screen.findByRole("region", { name: "Эффективность" });
+  });
+
+  it("после переподключения во время загрузки отчёта догоняет пропущенную правку", async () => {
+    const reconnect = new TransformStream<Uint8Array>();
+    const writer = reconnect.writable.getWriter();
+    const firstReport: PromiseWithResolvers<void> = Promise.withResolvers();
+    const release: PromiseWithResolvers<void> = Promise.withResolvers();
+    const app = await renderApp(FILES, "/stats", routes, {
+      beforeRender: interceptApi(async (path, _init, passOn) => {
+        if (path === "/api/events") return new Response(reconnect.readable);
+        const response = await passOn();
+        if (path === "/api/stats") {
+          firstReport.resolve();
+          await release.promise;
+        }
+        return response;
+      }),
+    });
+    try {
+      await firstReport.promise;
+      await writeFiles(app.root, { "spa/SPA-4.md": taskFile("SPA-4", { created: "2026-09-18T10:00:00+03:00" }) });
+      await app.emitChange();
+      await writer.write(new TextEncoder().encode("event: open\ndata: \n\n"));
+      await writer.close();
+    } finally {
+      release.resolve();
+    }
+    await screen.findByText("создано 4, закрыто 1");
   });
 
   it("завершает первую загрузку отчёта и показывает изменения, пришедшие во время неё", async () => {

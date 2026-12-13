@@ -6,7 +6,7 @@ import type { ProjectJournal } from "../core/journal/events";
 import type { Project } from "../core/model/types";
 import type { BacklogIndex } from "../core/model/graph";
 import { JOURNAL_FILE } from "../core/store/journal";
-import { indexOfLoaded, loadBacklog, type LoadedBacklog } from "../core/store/load";
+import { indexOfLoaded, loadBacklog, type LoadedBacklog, type TaskFileCache } from "../core/store/load";
 import type { ChangeFeed } from "./change-feed";
 import type { JournalSources } from "./journal-sources";
 import type { LocalizedWarn } from "./messages";
@@ -16,13 +16,13 @@ export type IndexedBacklog = LoadedBacklog & { index: BacklogIndex; closedInWeb:
 
 type ProjectsListener = (projects: readonly Project[]) => void;
 
-export type SnapshotCache = { read: () => Promise<IndexedBacklog>; forget: () => void; onProjects: (listener: ProjectsListener) => void };
+export type SnapshotCache = { read: () => Promise<IndexedBacklog>; forget: (paths?: readonly string[]) => void; onProjects: (listener: ProjectsListener) => void };
 
 type SnapshotCacheOptions = { root: string; revisions: Revisions; journalSources: JournalSources; warn: LocalizedWarn };
 
 export function createSnapshotCache({ root, revisions, journalSources, warn }: SnapshotCacheOptions): SnapshotCache {
   let snapshot: Promise<IndexedBacklog> | null = null;
-  let previousTasks: LoadedBacklog["tasks"] = [];
+  let previous: TaskFileCache["next"] = new Map();
   let loadsStarted = 0;
   const projectsListeners: ProjectsListener[] = [];
   const announceProjects = (projects: readonly Project[]) => {
@@ -39,9 +39,10 @@ export function createSnapshotCache({ root, revisions, journalSources, warn }: S
       if (snapshot !== null) return snapshot;
       loadsStarted += 1;
       const load = loadsStarted;
-      const loading = loadSnapshot({ root, revisions, journalSources, warn }, previousTasks).then((loaded) => {
+      const cache: TaskFileCache = { previous, next: new Map() };
+      const loading = loadSnapshot({ root, revisions, journalSources, warn }, cache).then((loaded) => {
         if (load === loadsStarted) {
-          previousTasks = loaded.tasks;
+          if (snapshot === loading) previous = cache.next;
           announceProjects(loaded.projects);
         }
         return loaded;
@@ -52,8 +53,10 @@ export function createSnapshotCache({ root, revisions, journalSources, warn }: S
       });
       return loading;
     },
-    forget: () => {
+    forget: (paths) => {
       snapshot = null;
+      if (!paths?.length || paths.includes(root)) previous.clear();
+      else for (const path of paths) previous.delete(path);
     },
     onProjects: (listener) => {
       projectsListeners.push(listener);
@@ -80,7 +83,7 @@ export function createChangeHub({ revisions, snapshots, derived, changes }: Chan
     derived.forgetAll();
   };
   const forgetChanged = (paths: readonly string[]) => {
-    snapshots.forget();
+    snapshots.forget(paths);
     derived.forgetChanged(paths);
   };
   changes.subscribe(async (paths) => {
@@ -111,9 +114,9 @@ export function createChangeHub({ revisions, snapshots, derived, changes }: Chan
   };
 }
 
-async function loadSnapshot({ root, revisions, journalSources, warn }: SnapshotCacheOptions, previousTasks: LoadedBacklog["tasks"]): Promise<IndexedBacklog> {
+async function loadSnapshot({ root, revisions, journalSources, warn }: SnapshotCacheOptions, cache: TaskFileCache): Promise<IndexedBacklog> {
   const revision = revisions.current();
-  const loaded = await loadBacklog(root, previousTasks);
+  const loaded = await loadBacklog(root, cache);
   const projectIds = loaded.projects.map((project) => project.id);
   const readableJournal = (projectId: string): Promise<ProjectJournal> =>
     journalSources.journal(projectId).catch(async (error: unknown) => {

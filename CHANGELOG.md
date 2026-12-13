@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.14.23
+
+- After a task edit, the server refreshes statistics without rereading the contents of unchanged task files.
+- Direct links to statistics start loading the selected report earlier and skip downloading the task list until you open it.
+
 ## 0.14.22
 
 - Effect excludes artificial changes at shallow Git history boundaries and refreshes the chart when more history becomes available.
