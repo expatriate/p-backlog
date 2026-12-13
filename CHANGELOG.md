@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.14.25
+
+- A late live connection no longer downloads up-to-date tasks, projects or server memory history a second time.
+- Statistics and alerts refresh at midnight in the server’s time zone and catch up when you return after sleep.
+- Editing another project no longer reloads the current project’s overview and alerts. Reports that depend on the whole backlog still refresh.
+- Code and Effect open faster after a date change by reusing the Git snapshot when branches stay unchanged.
+
 ## 0.14.24
 
 - Opening a statistics page no longer loads the same report twice when the live connection starts late. Edits made before it connects still appear automatically.
