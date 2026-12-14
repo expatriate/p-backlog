@@ -8,6 +8,7 @@ import type { Project } from "../model/types";
 import { gitCheckout, gitCommitAll, gitMergeNoFastForward, gitMergeSquash, gitShortHead, makeGitRepo, makeTempDir, writeFiles } from "../store/testing/temp-dirs";
 import { CODE_CACHE_FILE, createCodeCacheFile, type CodeCacheStore } from "./code-cache";
 import { createCodeSource, type CodeSource } from "./code-source";
+import type { FixRequest } from "./types";
 import { projectFixKey, repoFixKey } from "./fix-key";
 import { runGit, type GitRunner } from "../git/run";
 import { countingGit } from "../git/testing/counting-git";
@@ -15,6 +16,20 @@ import { countingGit } from "../git/testing/counting-git";
 const NOW = new Date("2026-09-18T12:00:00+03:00");
 const projectOf = (id: string, repos: string[]): Project => ({ id, name: `Проект ${id}`, prefix: "SPA", repos, active: true, extra: {}, body: "", path: `/backlog/${id}/project.md` });
 const fullHead = async (repo: string): Promise<string> => (await runGit(repo, ["rev-parse", "HEAD"]))?.trim() ?? "";
+const onlyRefs: GitRunner = (dir, args, input) => (args[0] === "cat-file" ? runGit(dir, args, input) : Promise.resolve(null));
+
+async function readReports(source: CodeSource, projects: Project[], now = NOW) {
+  const read = source.startRead();
+  const [code, activity] = await Promise.all([read.collect(projects, now, "code"), read.collect(projects, now, "activity")]);
+  await source.drain();
+  return { code, activity };
+}
+
+async function savedFixes(source: CodeSource, projects: Project[], requests: FixRequest[]) {
+  const fixes = await source.startRead().fixCommits(projects, requests, NOW);
+  await source.drain();
+  return fixes;
+}
 
 function heldNumstat() {
   let first = true;
@@ -62,12 +77,12 @@ describe("сбор данных git по проектам", () => {
     const source: CodeSource = createCodeSource({ home: "/home/backlog-test" });
 
     const projects = [projectOf("spa", [repo, "/nope/repo"])];
-    const code = await source.startRead().collect(projects, NOW, "effect");
+    const { code, activity } = await readReports(source, projects);
     const fixCommits = await source.startRead().fixCommits(projects, [{ projectId: "spa", hashes: [head, "deadbee"] }], NOW);
 
-    expect(code.projects).toEqual([
-      { projectId: "spa", name: "Проект spa", repos: [{ commits: [["src/a.ts"]], lines: [{ path: "src/a.ts", lines: 1 }], units: [{ date: "2026-09-10T10:00:00+03:00", lines: 1 }] }] },
-    ]);
+    expect(code.projects).toEqual([{ projectId: "spa", name: "Проект spa", repos: [{ commits: [["src/a.ts"]], lines: [{ path: "src/a.ts", lines: 1 }], units: [] }] }]);
+    expect(activity.projects[0]?.repos).toEqual([{ commits: [], lines: [], units: [{ date: "2026-09-10T10:00:00+03:00", lines: 1 }] }]);
+    expect(activity.unavailableRepos).toEqual(["/nope/repo"]);
     expect(code.unavailableRepos).toEqual(["/nope/repo"]);
     expect(fixCommits.get(projectFixKey("spa", head))?.byAgent).toBe(false);
     expect(fixCommits.has(projectFixKey("spa", "deadbee"))).toBe(false);
@@ -80,18 +95,17 @@ describe("сбор данных git по проектам", () => {
     gitCommitAll(repo, "init", "2026-09-10T10:00:00+03:00");
     const source: CodeSource = createCodeSource({ home });
 
-    const code = await source.startRead().collect([projectOf("spa", ["~/spa"])], NOW, "effect");
+    const { code, activity } = await readReports(source, [projectOf("spa", ["~/spa"])]);
 
-    expect(code.projects).toEqual([
-      { projectId: "spa", name: "Проект spa", repos: [{ commits: [["src/a.ts"]], lines: [{ path: "src/a.ts", lines: 1 }], units: [{ date: "2026-09-10T10:00:00+03:00", lines: 1 }] }] },
-    ]);
+    expect(code.projects[0]?.repos[0]?.lines).toEqual([{ path: "src/a.ts", lines: 1 }]);
+    expect(activity.projects[0]?.repos[0]?.units).toEqual([{ date: "2026-09-10T10:00:00+03:00", lines: 1 }]);
     expect(code.unavailableRepos).toEqual([]);
   });
 
   it("недоступный путь остаётся в списке таким, как записан в project.md", async () => {
     const source: CodeSource = createCodeSource({ home: "/home/backlog-test" });
 
-    const code = await source.startRead().collect([projectOf("spa", ["~/nope"])], NOW, "effect");
+    const code = await source.startRead().collect([projectOf("spa", ["~/nope"])], NOW, "code");
 
     expect(code.unavailableRepos).toEqual(["~/nope"]);
   });
@@ -100,26 +114,25 @@ describe("сбор данных git по проектам", () => {
     const repo = await makeGitRepo(await makeTempDir(), "spa");
     await writeFiles(repo, { "src/a.ts": "a\n" });
     gitCommitAll(repo, "init", "2026-09-10T10:00:00+03:00");
-    const onlyRefs: GitRunner = (dir, args, input) => (args[0] === "cat-file" ? runGit(dir, args, input) : Promise.resolve(null));
     let git: GitRunner = runGit;
     const source = createCodeSource({ home: "/home/backlog-test", git: (dir, args, input) => git(dir, args, input) });
     const projects = [projectOf("spa", [repo])];
 
-    const first = await source.startRead().collect(projects, NOW, "effect");
+    const first = await readReports(source, projects);
     git = onlyRefs;
 
-    expect((await source.startRead().collect(projects, NOW, "effect")).projects).toEqual(first.projects);
+    expect(await readReports(source, projects)).toEqual(first);
 
     await writeFiles(repo, { "src/a.ts": "a\nb\n" });
     gitCommitAll(repo, "second", "2026-09-12T10:00:00+03:00");
 
-    expect((await source.startRead().collect(projects, NOW, "effect")).unavailableRepos).toEqual([repo]);
+    expect((await readReports(source, projects)).code.unavailableRepos).toEqual([repo]);
   });
 
   it("один и тот же недоступный путь у двух проектов — одна запись", async () => {
     const source: CodeSource = createCodeSource({ home: "/home/backlog-test" });
 
-    const code = await source.startRead().collect([projectOf("a", ["/nope/repo"]), projectOf("b", ["/nope/repo"])], NOW, "effect");
+    const code = await source.startRead().collect([projectOf("a", ["/nope/repo"]), projectOf("b", ["/nope/repo"])], NOW, "code");
 
     expect(code.unavailableRepos).toEqual(["/nope/repo"]);
   });
@@ -132,21 +145,18 @@ describe("сбор данных git по проектам", () => {
     const cacheRoot = await makeTempDir();
     const projects = [projectOf("spa", [repo])];
     const requests = [{ projectId: "spa", hashes: [head, "deadbee"] }];
-    const gathered = async (source: CodeSource) => ({ code: await source.startRead().collect(projects, NOW, "effect"), fixCommits: await source.startRead().fixCommits(projects, requests, NOW) });
+    const gathered = async (source: CodeSource) => ({ reports: await readReports(source, projects), fixCommits: await savedFixes(source, projects, requests) });
     const first = await gathered(createCodeSource({ home: "/h", store: createCodeCacheFile(cacheRoot) }));
 
-    const onlyRefs: GitRunner = (dir, args, input) => (args[0] === "cat-file" ? runGit(dir, args, input) : Promise.resolve(null));
     const restarted = await gathered(createCodeSource({ home: "/h", git: onlyRefs, store: createCodeCacheFile(cacheRoot) }));
 
-    expect(restarted.code.projects).toEqual(first.code.projects);
+    expect(restarted.reports).toEqual(first.reports);
     expect(restarted.fixCommits.get(projectFixKey("spa", head))).toEqual(first.fixCommits.get(projectFixKey("spa", head)));
     expect(JSON.parse(await readFile(join(cacheRoot, CODE_CACHE_FILE), "utf8")).fixes).not.toHaveProperty([repoFixKey(repo, "deadbee")]);
 
     await writeFile(join(cacheRoot, CODE_CACHE_FILE), "{битый", "utf8");
-    const fromGit = await createCodeSource({ home: "/h", store: createCodeCacheFile(cacheRoot) })
-      .startRead()
-      .collect(projects, NOW, "effect");
-    expect(fromGit).toEqual(first.code);
+    const fromGit = await readReports(createCodeSource({ home: "/h", store: createCodeCacheFile(cacheRoot) }), projects);
+    expect(fromGit).toEqual(first.reports);
   });
 
   it("репозиторий, убранный из всех проектов, уходит из файла кэша вместе с его исправлениями, а сбор по одному проекту не трогает репозитории других", async () => {
@@ -165,14 +175,14 @@ describe("сбор данных git по проектам", () => {
     const source = createCodeSource({ home: "/h", store: createCodeCacheFile(cacheRoot) });
     const all = [projectOf("a", [a]), projectOf("b", [b]), projectOf("c", [c])];
     source.retain(all);
-    await source.startRead().collect(all, NOW, "effect");
-    await source.startRead().fixCommits(all, [{ projectId: "b", hashes: [bHead] }], NOW);
+    await source.startRead().collect(all, NOW, "code");
+    await savedFixes(source, all, [{ projectId: "b", hashes: [bHead] }]);
     expect(Object.keys((await cached()).fixes)).toContain(removedFix);
 
     const withoutB = [projectOf("a", [a]), projectOf("c", [c])];
     source.retain(withoutB);
-    await source.startRead().collect(withoutB.slice(0, 1), NOW, "effect");
-
+    await source.startRead().collect(withoutB.slice(0, 1), NOW, "code");
+    await source.drain();
     const retained = await cached();
     expect(Object.keys(retained.repos).sort()).toEqual([a, c].sort());
     expect(Object.keys(retained.fixes)).not.toContain(removedFix);
@@ -186,7 +196,7 @@ describe("сбор данных git по проектам", () => {
     const store = createCodeCacheFile(home);
     await writeFiles(repo, { "a.ts": "a\n" });
     gitCommitAll(repo, "init", "2026-09-10T10:00:00+03:00");
-    await createCodeSource({ home, store }).startRead().collect(projects, NOW, "effect");
+    await readReports(createCodeSource({ home, store }), projects);
     const snapshot = await store.read();
     const scan = snapshot.repos[repo];
     if (!scan) throw new Error("нет снимка репозитория");
@@ -201,13 +211,14 @@ describe("сбор данных git по проектам", () => {
     const source = createCodeSource({ home, store: { read: async () => snapshot, write: store.write } });
     const later = new Date(NOW.getTime() + 6 * MINUTE_MS);
     const read = source.startRead();
-    const [code] = await Promise.all([read.collect(projects, later, "effect"), read.fixCommits(projects, [], later)]);
-    expect(code.projects[0]?.repos[0]?.units.map(({ lines }) => lines)).toEqual([1]);
+    const [activity] = await Promise.all([read.collect(projects, later, "activity"), read.fixCommits(projects, [], later)]);
+    await source.drain();
+    expect(activity.projects[0]?.repos[0]?.units.map(({ lines }) => lines)).toEqual([1]);
     expect(fileReads).toBe(0);
 
     await writeFiles(repo, { "a.ts": "a\nb\n" });
     gitCommitAll(repo, "next", "2026-09-11T10:00:00+03:00");
-    await source.startRead().collect(projects, later, "effect");
+    await readReports(source, projects, later);
     expect((await store.read()).repos[repo]?.lines).toEqual([{ path: "a.ts", lines: 2 }]);
   });
 
@@ -230,15 +241,10 @@ describe("сбор данных git по проектам", () => {
     const projects = [projectOf("spa", [repo])];
     const source = createCodeSource({ home: "/h", store: flaky });
 
-    const first = await source.startRead().collect(projects, NOW, "effect");
-    await source.startRead().collect(projects, NOW, "effect");
+    const first = await readReports(source, projects);
+    await readReports(source, projects);
 
-    const onlyRefs: GitRunner = (dir, args, input) => (args[0] === "cat-file" ? runGit(dir, args, input) : Promise.resolve(null));
-    expect(
-      await createCodeSource({ home: "/h", git: onlyRefs, store: createCodeCacheFile(cacheRoot) })
-        .startRead()
-        .collect(projects, NOW, "effect"),
-    ).toEqual(first);
+    expect(await readReports(createCodeSource({ home: "/h", git: onlyRefs, store: file }), projects)).toEqual(first);
   });
 
   it.each(["1", "100"])("коммит после fetch виден без сдвига веток и записи FETCH_HEAD (fetch.unpackLimit=%s)", async (limit) => {
@@ -402,14 +408,14 @@ describe("сбор данных git по проектам", () => {
     const hash = gitShortHead(repo);
     gitCheckout(repo, "master");
     const requests = [{ projectId: "spa", hashes: [hash] }];
-    const first = await createCodeSource({ home, store }).startRead().fixCommits(projects, requests, NOW);
+    const first = await savedFixes(createCodeSource({ home, store }), projects, requests);
     expect(first.get(projectFixKey("spa", hash))?.landedAt).toBeUndefined();
 
     gitMergeSquash(repo, "fix");
     const merged = "2026-09-12T10:00:00+03:00";
     gitCommitAll(repo, "fix: b (#1)", merged);
     const withoutDiff: GitRunner = (dir, args, input) => (args.includes("--numstat") ? Promise.resolve(null) : runGit(dir, args, input));
-    const restarted = await createCodeSource({ home, store, git: withoutDiff }).startRead().fixCommits(projects, requests, NOW);
+    const restarted = await savedFixes(createCodeSource({ home, store, git: withoutDiff }), projects, requests);
     expect(restarted.get(projectFixKey("spa", hash))).toMatchObject({ lines: 3, testLines: 2, landedAt: merged });
   });
 
@@ -431,19 +437,22 @@ describe("сбор данных git по проектам", () => {
     const stale = { head, main: head, commits: [], lines: [], units: [{ date: NOW.toISOString(), lines: 9000 }] };
     await writeFile(join(home, CODE_CACHE_FILE), JSON.stringify({ version: 3, repos: { [repo]: stale }, changes: {}, fixes: {}, checkedAt: {} }));
     const source = createCodeSource({ home, store });
-    const read = async (client: CodeSource) => (await client.startRead().collect(projects, NOW, "effect")).projects[0]?.repos[0];
+    const read = async (client: CodeSource) => {
+      const { code, activity } = await readReports(client, projects);
+      return { code: code.projects[0]?.repos[0], units: activity.projects[0]?.repos[0]?.units };
+    };
     const key = await source.startRead().stateKey(projects);
     const shallow = await read(source);
-    expect(shallow?.units.map(({ lines }) => lines)).toEqual([2]);
-    expect(shallow?.commits).toEqual([["b.ts"]]);
-    expect(shallow?.lines.map(({ lines }) => lines)).toEqual([4, 2]);
+    expect(shallow.units?.map(({ lines }) => lines)).toEqual([2]);
+    expect(shallow.code?.commits).toEqual([["b.ts"]]);
+    expect(shallow.code?.lines.map(({ lines }) => lines)).toEqual([4, 2]);
     expect(await read(createCodeSource({ home, store }))).toEqual(shallow);
 
     execFileSync("git", ["-C", repo, "fetch", "--quiet", "--unshallow"]);
     expect(await source.startRead().stateKey(projects)).not.toBe(key);
     const full = await read(source);
-    expect(full?.units.map(({ lines }) => lines)).toEqual([2, 1, 3]);
-    expect(full?.commits).toEqual([["b.ts"], ["a.ts"], ["a.ts"]]);
+    expect(full.units?.map(({ lines }) => lines)).toEqual([2, 1, 3]);
+    expect(full.code?.commits).toEqual([["b.ts"], ["a.ts"], ["a.ts"]]);
     expect(full).toEqual(await read(createCodeSource({ home })));
   });
 
@@ -467,7 +476,7 @@ describe("сбор данных git по проектам", () => {
     const repo = join(home, "spa");
     execFileSync("git", ["clone", "--quiet", "--depth=2", "--no-single-branch", pathToFileURL(origin).href, repo]);
     const source = createCodeSource({ home });
-    const read = async (client: CodeSource) => (await client.startRead().fixCommits([projectOf("spa", [repo])], [{ projectId: "spa", hashes: [hash] }], NOW)).get(projectFixKey("spa", hash));
+    const read = async (client: CodeSource) => (await savedFixes(client, [projectOf("spa", [repo])], [{ projectId: "spa", hashes: [hash] }])).get(projectFixKey("spa", hash));
 
     const partial = await read(source);
     expect(partial?.lines).toBe(2);
@@ -494,9 +503,7 @@ describe("сбор данных git по проектам", () => {
     const hash = gitShortHead(repo);
     const store = createCodeCacheFile(home);
     const read = async () => {
-      const commits = await createCodeSource({ home, store })
-        .startRead()
-        .fixCommits([projectOf("spa", [repo])], [{ projectId: "spa", hashes: [hash] }], NOW);
+      const commits = await savedFixes(createCodeSource({ home, store }), [projectOf("spa", [repo])], [{ projectId: "spa", hashes: [hash] }]);
       return commits.get(projectFixKey("spa", hash));
     };
     expect(await read()).toBeUndefined();
@@ -519,7 +526,7 @@ describe("сбор данных git по проектам", () => {
     gitCheckout(repo, "master");
     gitMergeNoFastForward(repo, "fix", "2026-09-12T10:00:00+03:00");
     const requests = [{ projectId: "spa", hashes: [first, second] }];
-    const expected = await createCodeSource({ home, store }).startRead().fixCommits(projects, requests, NOW);
+    const expected = await savedFixes(createCodeSource({ home, store }), projects, requests);
     const snapshot = await store.read();
     const initial = snapshot.changes[repoFixKey(repo, first)];
     if (!initial) throw new Error("нет строк первого исправления");
@@ -531,7 +538,7 @@ describe("сбор данных git по проектам", () => {
       if (args.includes("--numstat")) diffHashes.push(...(input ?? "").trim().split("\n"));
       return runGit(dir, args, input);
     };
-    const restored = await createCodeSource({ home, store, git }).startRead().fixCommits(projects, requests, NOW);
+    const restored = await savedFixes(createCodeSource({ home, store, git }), projects, requests);
     expect(restored).toEqual(expected);
     expect(restored.get(projectFixKey("spa", second))).toMatchObject({ lines: 2, testLines: 2, landedAt: "2026-09-12T10:00:00+03:00" });
     expect(diffHashes).toEqual([expect.stringMatching(`^${second}`)]);
@@ -584,7 +591,7 @@ describe("сбор данных git по проектам", () => {
     };
     const source = createCodeSource({ home: "/h", git: recording });
     const projects = [projectOf("spa", [repo])];
-    await source.startRead().collect(projects, NOW, "effect");
+    await readReports(source, projects);
     await writeFiles(repo, { "src/b.ts": "b\n" });
     gitCommitAll(repo, "second", "2026-09-12T10:00:00+03:00");
     await writeFiles(repo, { "src/a.ts": "a\nc\n" });
@@ -592,9 +599,9 @@ describe("сбор данных git по проектам", () => {
     const range = `${old}..${await fullHead(repo)}`;
     calls.length = 0;
 
-    const updated = await source.startRead().collect(projects, NOW, "effect");
+    const updated = await readReports(source, projects);
 
-    expect(updated).toEqual(await createCodeSource({ home: "/h" }).startRead().collect(projects, NOW, "effect"));
+    expect(updated).toEqual(await readReports(createCodeSource({ home: "/h" }), projects));
     const logs = calls.filter((args) => args[0] === "log");
     expect(logs.length).toBeGreaterThan(0);
     expect(logs.filter((args) => !args.includes(range))).toEqual([]);
@@ -608,12 +615,12 @@ describe("сбор данных git по проектам", () => {
     gitCommitAll(repo, "second", "2026-09-12T10:00:00+03:00");
     const source = createCodeSource({ home: "/h" });
     const projects = [projectOf("spa", [repo])];
-    await source.startRead().collect(projects, NOW, "effect");
+    await readReports(source, projects);
     await rm(join(repo, "src/b.ts"));
     await writeFiles(repo, { "src/c.ts": "c\n" });
     gitAmendAll(repo, "2026-09-13T10:00:00+03:00");
 
-    expect(await source.startRead().collect(projects, NOW, "effect")).toEqual(await createCodeSource({ home: "/h" }).startRead().collect(projects, NOW, "effect"));
+    expect(await readReports(source, projects)).toEqual(await readReports(createCodeSource({ home: "/h" }), projects));
   });
 
   it("при смене даты отчёт исключает старые коммиты без повторного чтения истории и изменения снимка", async () => {
@@ -622,22 +629,21 @@ describe("сбор данных git по проектам", () => {
     gitCommitAll(repo, "на краю окна", "2026-06-21T10:00:00+03:00");
     await writeFiles(repo, { "src/b.ts": "b\n" });
     gitCommitAll(repo, "свежий", "2026-09-10T10:00:00+03:00");
-    const onlyRefs: GitRunner = (dir, args, input) => (args[0] === "cat-file" ? runGit(dir, args, input) : Promise.resolve(null));
     let git: GitRunner = runGit;
     const home = await makeTempDir();
     const source = createCodeSource({ home, store: createCodeCacheFile(home), git: (dir, args, input) => git(dir, args, input) });
     const projects = [projectOf("spa", [repo])];
-    await source.startRead().collect(projects, NOW, "effect");
+    await readReports(source, projects);
     const readSnapshot = () => readFile(join(home, CODE_CACHE_FILE), "utf8");
     const snapshot = await readSnapshot();
     git = onlyRefs;
     const later = new Date(NOW.getTime() + 2 * DAY_MS);
 
-    const fresh = await createCodeSource({ home: "/h" }).startRead().collect(projects, later, "effect");
+    const fresh = await readReports(createCodeSource({ home: "/h" }), projects, later);
 
-    expect(await source.startRead().collect(projects, later, "effect")).toEqual(fresh);
+    expect(await readReports(source, projects, later)).toEqual(fresh);
     expect(await readSnapshot()).toBe(snapshot);
-    expect(fresh.projects[0]?.repos[0]?.commits).toEqual([["src/b.ts"]]);
+    expect(fresh.code.projects[0]?.repos[0]?.commits).toEqual([["src/b.ts"]]);
   });
 
   it("после перезапуска не попавшее в основную ветку исправление не перепроверяется, пока она не сдвинулась", async () => {
@@ -652,9 +658,7 @@ describe("сбор данных git по проектам", () => {
     const cacheRoot = await makeTempDir();
     const projects = [projectOf("spa", [repo])];
     const request = [{ projectId: "spa", hashes: [hash] }];
-    await createCodeSource({ home: "/h", store: createCodeCacheFile(cacheRoot) })
-      .startRead()
-      .fixCommits(projects, request, NOW);
+    await savedFixes(createCodeSource({ home: "/h", store: createCodeCacheFile(cacheRoot) }), projects, request);
     let landingChecks = 0;
     const countingLanding: GitRunner = (dir, args, input) => {
       if (args.includes("--first-parent")) landingChecks++;
@@ -669,7 +673,7 @@ describe("сбор данных git по проектам", () => {
 
     await writeFiles(repo, { "src/c.ts": "c\n" });
     gitCommitAll(repo, "main moves", "2026-09-12T10:00:00+03:00");
-    await restarted.startRead().fixCommits(projects, request, NOW);
+    await savedFixes(restarted, projects, request);
 
     expect(landingChecks).toBeGreaterThan(0);
   });
@@ -685,11 +689,9 @@ describe("сбор данных git по проектам", () => {
     const errors: unknown[] = [];
     const projects = [projectOf("spa", [repo])];
 
-    const code = await createCodeSource({ home: "/h", store: createCodeCacheFile(cacheRoot), onError: (_kind, error) => errors.push(error) })
-      .startRead()
-      .collect(projects, NOW, "effect");
+    const reports = await readReports(createCodeSource({ home: "/h", store: createCodeCacheFile(cacheRoot), onError: (_kind, error) => errors.push(error) }), projects);
 
-    expect(code).toEqual(await createCodeSource({ home: "/h" }).startRead().collect(projects, NOW, "effect"));
+    expect(reports).toEqual(await readReports(createCodeSource({ home: "/h" }), projects));
     expect(errors).toEqual([]);
   });
 
@@ -708,7 +710,7 @@ describe("сбор данных git по проектам", () => {
     gitMergeNoFastForward(repo, "side", "2026-09-13T10:00:00+03:00");
     const source = createCodeSource({ home: "/h" });
     const projects = [projectOf("spa", [repo])];
-    await source.startRead().collect(projects, NOW, "effect");
+    await readReports(source, projects);
     gitCheckout(repo, "side");
     gitCheckout(repo, "next", { create: true });
     await writeFiles(repo, { "src/z.ts": "z\n" });
@@ -716,7 +718,7 @@ describe("сбор данных git по проектам", () => {
     gitCheckout(repo, "master");
     gitMergeNoFastForward(repo, "next", "2026-09-15T10:00:00+03:00");
 
-    expect(await source.startRead().collect(projects, NOW, "effect")).toEqual(await createCodeSource({ home: "/h" }).startRead().collect(projects, NOW, "effect"));
+    expect(await readReports(source, projects)).toEqual(await readReports(createCodeSource({ home: "/h" }), projects));
   });
 
   it("основная ветка переставлена на слияние, где прежняя — второй родитель: единицы изменений как при полном сканировании", async () => {
@@ -729,7 +731,7 @@ describe("сбор данных git по проектам", () => {
     gitCheckout(repo, "master");
     const source = createCodeSource({ home: "/h" });
     const projects = [projectOf("spa", [repo])];
-    await source.startRead().collect(projects, NOW, "effect");
+    await readReports(source, projects);
     gitCheckout(repo, "feature", { create: true });
     await writeFiles(repo, { "src/c.ts": "c\n" });
     gitCommitAll(repo, "feature: c", "2026-09-12T10:00:00+03:00");
@@ -737,7 +739,7 @@ describe("сбор данных git по проектам", () => {
     execFileSync("git", ["-C", repo, "branch", "-f", "main", "feature"]);
     gitCheckout(repo, "master");
 
-    expect(await source.startRead().collect(projects, NOW, "effect")).toEqual(await createCodeSource({ home: "/h" }).startRead().collect(projects, NOW, "effect"));
+    expect(await readReports(source, projects)).toEqual(await readReports(createCodeSource({ home: "/h" }), projects));
   });
 
   it("«Код» использует уже начатый расчёт «Эффекта» для того же коммита", async () => {
@@ -746,7 +748,7 @@ describe("сбор данных git по проектам", () => {
     await writeFiles(repo, { "a.ts": "a\n" });
     gitCommitAll(repo, "init", "2026-09-10T10:00:00+03:00");
     const store = createCodeCacheFile(await makeTempDir());
-    await createCodeSource({ home: "/h", store }).startRead().collect(projects, NOW, "effect");
+    await readReports(createCodeSource({ home: "/h", store }), projects);
     await writeFiles(repo, { "a.ts": "a\nb\nc\n" });
     gitCommitAll(repo, "next", "2026-09-11T10:00:00+03:00");
 
@@ -792,7 +794,7 @@ describe("сбор данных git по проектам", () => {
     const store = createCodeCacheFile(await makeTempDir());
     const source = createCodeSource({ home: "/h", git, store });
     const activity = async () => (await source.startRead().collect(projects, NOW, "activity")).projects[0]?.repos[0]?.units.map(({ lines }) => lines);
-    await source.startRead().collect(projects, NOW, "effect");
+    await readReports(source, projects);
     gitCheckout(repo, "feature", { create: true });
     await writeFiles(repo, { "a.ts": "a\nb\nc\n" });
     gitCommitAll(repo, "feature", "2026-09-11T10:00:00+03:00");
@@ -813,9 +815,9 @@ describe("сбор данных git по проектам", () => {
       await source.drain();
     }
     const restarted = createCodeSource({ home: "/h", store });
-    const updated = (await restarted.startRead().collect(projects, NOW, "effect")).projects[0]?.repos[0];
-    expect(updated?.units.map(({ lines }) => lines)).toEqual([1]);
-    expect(updated?.lines).toEqual([{ path: "a.ts", lines: 3 }]);
+    const { code, activity: changes } = await readReports(restarted, projects);
+    expect(changes.projects[0]?.repos[0]?.units.map(({ lines }) => lines)).toEqual([1]);
+    expect(code.projects[0]?.repos[0]?.lines).toEqual([{ path: "a.ts", lines: 3 }]);
   });
 
   it("«Код» доступен до подсчёта строк, а «Эффект» получает полный результат того же снимка Git", async () => {
@@ -831,11 +833,11 @@ describe("сбор данных git по проектам", () => {
     await writeFiles(repo, { "src/a.ts": "a\nb\n" });
     gitCommitAll(repo, "second", "2026-09-11T10:00:00+03:00");
 
-    const effect = read.collect(projects, NOW, "effect");
+    const effect = read.collect(projects, NOW, "activity");
     try {
       const code = await read.collect(projects, NOW, "code");
       expect(code.projects[0]?.repos[0]?.lines).toEqual([{ path: "src/a.ts", lines: 1 }]);
-      const updated = await source.startRead().collect(projects, NOW, "effect");
+      const updated = await source.startRead().collect(projects, NOW, "activity");
       expect(updated.projects[0]?.repos[0]?.units.map(({ lines }) => lines)).toEqual([1, 1]);
     } finally {
       release();
@@ -862,9 +864,8 @@ describe("сбор данных git по проектам", () => {
       release();
       await source.drain();
     }
-    const onlyRefs: GitRunner = (dir, args, input) => (args[0] === "cat-file" ? runGit(dir, args, input) : Promise.resolve(null));
     const restarted = createCodeSource({ home: "/h", store, git: onlyRefs });
-    const effect = await restarted.startRead().collect(projects, NOW, "effect");
+    const effect = await restarted.startRead().collect(projects, NOW, "activity");
     expect(effect.projects[0]?.repos[0]?.units.map(({ lines }) => lines)).toEqual([1]);
   });
 

@@ -5,7 +5,7 @@ import { gitCheckout, gitCommitAll, gitMergeNoFastForward, gitMergeSquash, gitSh
 import { CHURN_DAYS } from "./code-window";
 import { readRefs } from "./git-code";
 import { readFixCommits } from "./git-fixes";
-import { repoCodeOf, scanRepo } from "./repo-scan";
+import { repoCodeOf, scanRepo, type CodeReportKind } from "./repo-scan";
 import { runGit, type GitRunner } from "../git/run";
 import { countingGit } from "../git/testing/counting-git";
 import { DAY_MS } from "../model/dates";
@@ -21,10 +21,11 @@ async function sampleRepo(): Promise<string> {
   return repo;
 }
 
-const readCode = async (git: GitRunner, repo: string, since: Date) => {
+const readCode = async (repo: string, since: Date, { git = runGit, kind = "code" }: { git?: GitRunner; kind?: CodeReportKind } = {}) => {
   const now = new Date(since.getTime() + CHURN_DAYS * DAY_MS);
-  const scan = await scanRepo(git, repo, { refs: await readRefs(git, repo), now, previous: undefined }).effect;
-  return scan === null ? null : repoCodeOf(scan, now);
+  const scans = scanRepo(git, repo, { refs: await readRefs(git, repo), now, previous: undefined });
+  const [scan] = await Promise.all([scans[kind], scans.snapshot]);
+  return scan === null ? null : repoCodeOf(scan, now, kind);
 };
 
 const FIX_DATE = "2026-09-11T10:00:00+03:00";
@@ -180,7 +181,7 @@ describe("чтение git для вкладки «Код»", () => {
   it("коммиты с файлами за период и строки без lock-файлов", async () => {
     const repo = await sampleRepo();
 
-    const code = await readCode(runGit, repo, new Date("2026-09-05T00:00:00+03:00"));
+    const code = await readCode(repo, new Date("2026-09-05T00:00:00+03:00"));
 
     expect(code?.commits).toEqual([["src/a.ts", "src/b.ts"]]);
     expect(code?.lines).toEqual([
@@ -204,7 +205,7 @@ describe("чтение git для вкладки «Код»", () => {
     await writeFiles(repo, { "pkg/src/a.ts": "a\n", "other/b.ts": "b\n" });
     gitCommitAll(repo, "init", "2026-09-10T10:00:00+03:00");
 
-    const code = await readCode(runGit, join(repo, "pkg"), new Date("2026-09-05T00:00:00+03:00"));
+    const code = await readCode(join(repo, "pkg"), new Date("2026-09-05T00:00:00+03:00"));
 
     expect(code?.commits).toEqual([["src/a.ts"]]);
     expect(code?.lines.every(({ path }) => path.startsWith("src/"))).toBe(true);
@@ -215,7 +216,7 @@ describe("чтение git для вкладки «Код»", () => {
     await writeFiles(repo, { 'src/we"ird.ts': "x\n" });
     gitCommitAll(repo, "init", "2026-09-10T10:00:00+03:00");
 
-    const code = await readCode(runGit, repo, new Date("2026-09-05T00:00:00+03:00"));
+    const code = await readCode(repo, new Date("2026-09-05T00:00:00+03:00"));
 
     expect(code?.commits).toEqual([['src/we"ird.ts']]);
     expect(code?.lines).toEqual([{ path: 'src/we"ird.ts', lines: 1 }]);
@@ -225,7 +226,7 @@ describe("чтение git для вкладки «Код»", () => {
     const dir = await makeTempDir();
 
     expect(await readRefs(runGit, dir)).toEqual({ head: null, main: null });
-    expect(await readCode(runGit, dir, new Date("2026-09-05T00:00:00+03:00"))).toBeNull();
+    expect(await readCode(dir, new Date("2026-09-05T00:00:00+03:00"))).toBeNull();
   });
 
   it("коммиты основной ветки с размером: слияние целиком, без lock-файлов, документации и бинарных", async () => {
@@ -241,7 +242,7 @@ describe("чтение git для вкладки «Код»", () => {
     gitCheckout(repo, main);
     gitMergeNoFastForward(repo, "feature", "2026-09-12T10:00:00+03:00");
 
-    const code = await readCode(runGit, repo, new Date("2026-09-05T00:00:00+03:00"));
+    const code = await readCode(repo, new Date("2026-09-05T00:00:00+03:00"), { kind: "activity" });
 
     expect(code?.units).toEqual([{ date: "2026-09-12T10:00:00+03:00", lines: 4 }]);
   });
@@ -279,18 +280,27 @@ describe("чтение git для вкладки «Код»", () => {
     expect(commit?.lines).toBe(0);
   });
 
+  it("сбой подсчёта строк активности не скрывает историю файлов в отчёте по коду", async () => {
+    const repo = await sampleRepo();
+    const git: GitRunner = (dir, args, input) => (args.includes("--numstat") ? Promise.resolve(null) : runGit(dir, args, input));
+    const since = new Date("2026-09-05T00:00:00+03:00");
+
+    expect((await readCode(repo, since, { git }))?.commits).toEqual([["src/a.ts", "src/b.ts"]]);
+    expect(await readCode(repo, since, { git, kind: "activity" })).toBeNull();
+  });
+
   it("репозиторий без строк текста доступен: git grep без совпадений — это ноль строк, а не ошибка", async () => {
     const repo = await makeGitRepo(await makeTempDir(), "spa");
     await writeFiles(repo, { "src/empty.ts": "" });
     gitCommitAll(repo, "init", "2026-09-10T10:00:00+03:00");
 
-    const code = await readCode(runGit, repo, new Date("2026-09-01T00:00:00Z"));
+    const code = await readCode(repo, new Date("2026-09-01T00:00:00Z"));
 
     expect(code).not.toBeNull();
     expect(code?.lines).toEqual([]);
 
     const grepFails: GitRunner = (dir, args, input) => (args[0] === "grep" ? Promise.resolve(null) : runGit(dir, args, input));
-    expect(await readCode(grepFails, repo, new Date("2026-09-01T00:00:00Z"))).toBeNull();
+    expect(await readCode(repo, new Date("2026-09-01T00:00:00Z"), { git: grepFails })).toBeNull();
   });
 
   it("основная ветка: origin/HEAD, иначе main, иначе master, иначе HEAD", async () => {
