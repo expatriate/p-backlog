@@ -198,6 +198,6 @@ function restoredTransitions(final: Task | TaskSnapshot | undefined, ordered: re
     const at = final.closed === undefined ? (last?.at ?? createdAt) : Date.parse(final.closed);
     return [{ at, to: final.status, resolution: final.resolution, via: UNKNOWN }];
   }
-  if (!lastClosed || last === undefined) return [];
+  if (!lastClosed) return [];
   return [{ at: last.at + 1, from: last.to, to: final.status, via: UNKNOWN }];
 }

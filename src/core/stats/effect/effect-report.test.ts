@@ -124,10 +124,10 @@ describe("эффект беклога", () => {
   });
 
   it("в проекте оценка ожидающих опирается на исправления всего беклога", () => {
-    const tiFixes = [10, 20, 30, 40, 50].map((lines, index) =>
+    const commits: [ProjectFixKey, FixCommit][] = [10, 20, 30, 40, 50].map((lines, index) => [projectFixKey("ti", `cccccc${index + 1}`), { date: iso(8, 10), byAgent: true, lines, testLines: 0 }]);
+    const tiFixes = commits.map((_, index) =>
       makeTask({ id: `TI-${index + 1}`, projectId: "ti", created: iso(8, index + 1), status: "done", closed: iso(8, 10), resolution: "fixed", reason: `Исправлено в cccccc${index + 1}` }),
     );
-    const commits: [ProjectFixKey, FixCommit][] = [10, 20, 30, 40, 50].map((lines, index) => [projectFixKey("ti", `cccccc${index + 1}`), { date: iso(8, 10), byAgent: true, lines, testLines: 0 }]);
     const openInSpa = makeTask({ id: "SPA-7", created: iso(8, 15) });
 
     const report = effectOf({ ...incidental([...tiFixes, openInSpa]), now: NOW, projectId: "spa" }, code(commits));

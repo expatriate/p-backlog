@@ -1,6 +1,6 @@
 import { formatLocalIso } from "../model/dates";
-import { dayWindows, STATS_DAYS } from "./days";
-import { period, type Period } from "./period";
+import { STATS_DAYS } from "./days";
+import { dayStart, period, type Period } from "./period";
 import type { GrainPeriods, ReportPeriod } from "./types";
 import { statsPeriod } from "./weeks";
 
@@ -13,7 +13,7 @@ export function lastDays(now: Date, count: number): ReportPeriod {
 }
 
 export function lastDaysPeriod(now: Date, count: number): Period {
-  return period(dayWindows(now, count)[0]?.from ?? now.getTime(), now.getTime());
+  return period(count > 0 ? dayStart(now, count - 1) : now.getTime(), now.getTime());
 }
 
 export function grainPeriods(now: Date): GrainPeriods {

@@ -129,7 +129,7 @@ async function loadTaskFile(path: string, project: Project, cache?: TaskFileCach
       ? { ok: true as const, value: previous.task }
       : await parseDocumentOrNull(path, (text) => parseTaskFile(text, { projectId: project.id, path, version: contentVersion(text) }));
   if (!parsed?.ok) return parsed;
-  if (stamp) cache?.next.set(path, { stamp, task: parsed.value });
+  if (stamp) cache.next.set(path, { stamp, task: parsed.value });
   const stem = taskIdOfFile(path);
   if (parsed.value.id !== stem) return { ok: false, problems: [{ code: "id-mismatch", id: parsed.value.id, file: stem }] };
   if (parseId(stem)?.prefix !== project.prefix) {
