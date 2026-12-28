@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { delimiter, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../src/core/store/testing/temp-dirs";
 
@@ -22,13 +22,23 @@ async function fakeBacklogDir(): Promise<string> {
 }
 
 describe("хук плагина", () => {
-  it("передаёт событие в backlog hook stop --agent claude и возвращает его ответ", async () => {
+  it.each(["claude", "codex"])("передаёт событие в backlog hook stop --agent %s и возвращает его ответ", async (agent) => {
     const event = JSON.stringify({ cwd: "/repo", session_id: "s" });
 
-    const result = spawnSync(process.execPath, [stopHook], { input: event, encoding: "utf8", env: envWithPath(await fakeBacklogDir()) });
+    const plugin = join(import.meta.dirname, "../plugins/p-backlog-ru");
+    const { hooks } = JSON.parse(await readFile(join(plugin, "hooks/hooks.json"), "utf8"));
+    const command = hooks.Stop[0].hooks[0].command;
+    const env = envWithPath([await fakeBacklogDir(), dirname(process.execPath)].join(delimiter));
+    env.CLAUDE_PLUGIN_ROOT = plugin;
+    if (agent === "codex") env.PLUGIN_ROOT = plugin;
+    else delete env.PLUGIN_ROOT;
+    const result = spawnSync(
+      command.replace("${CLAUDE_PLUGIN_ROOT}", () => plugin),
+      { input: event, encoding: "utf8", env, shell: true },
+    );
 
     expect(result.status).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({ args: ["hook", "stop", "--agent", "claude"], stdin: event });
+    expect(JSON.parse(result.stdout)).toEqual({ args: ["hook", "stop", "--agent", agent], stdin: event });
   });
 
   it("без backlog в PATH молча выходит с кодом 0", async () => {

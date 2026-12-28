@@ -112,7 +112,7 @@ skill links and Stop hooks that `setup` installed earlier (for all agents, or fo
 
 ## Orca
 
-The npm package includes a panel for Orca 1.4.299 or newer on macOS. Load it from a terminal after installing p-backlog.
+The npm package includes a panel for Orca 1.4.299 or newer on macOS and Windows. Load it from a terminal after installing p-backlog.
 
 ```bash
 orca plugin dev load "$(npm root -g)/p-backlog/plugins/orca"
@@ -120,7 +120,8 @@ orca plugin dev load "$(npm root -g)/p-backlog/plugins/orca"
 
 Review the requested access and run the approval command printed by Orca. Open a local Git workspace and select
 **Беклог** in the right sidebar. Search by ID or title, check priorities and blockers, or start Codex in a new
-worktree with instructions to run `backlog take`. **Открыть карточку** opens the task in the local web app on port 4317.
+worktree with instructions to run `backlog take`. **Открыть карточку** opens the task in the local web app.
+Set the backlog directory and local web port (default 4317) in the plugin settings.
 
 [Setup and troubleshooting in Russian](plugins/orca/README.md)
 

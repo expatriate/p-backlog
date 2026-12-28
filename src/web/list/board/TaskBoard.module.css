@@ -8,6 +8,7 @@
 }
 
 .notice {
+  transition-property: none;
   position: var(--main-overlay-position);
   inset-inline: 0;
   bottom: 0;

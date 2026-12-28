@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.14.28
+
+- Configure the backlog directory and local web port in Orca. Approve access to the panel’s own settings when upgrading.
+- The Orca panel can now run the npm-installed CLI on Windows.
+- Codex now starts the Stop script from the plugin manifest, including when its path contains spaces.
+- Dragging a card scrolls the board horizontally only near the edge. On narrow screens the board reserves space as soon as the undo notice appears.
+
 ## 0.14.27
 
 - Orca Tasks reuses unchanged task files for search and details and shares concurrent reads of the same backlog.

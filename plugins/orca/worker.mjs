@@ -1,12 +1,32 @@
 import { execFile } from "node:child_process";
-import { readdirSync, realpathSync, watch } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, realpathSync, watch } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join, resolve, sep } from "node:path";
+import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
 const taskIdPattern = /^[A-Z][A-Z0-9]{0,9}-[1-9]\d*$/;
-const path = [process.env.PATH, "/opt/homebrew/bin", "/usr/local/bin"].filter(Boolean).join(delimiter);
+
+function listCommand() {
+  const args = ["list", "--json"];
+  const path = process.env.PATH ?? "";
+  if (process.platform !== "win32") {
+    return { file: "backlog", args, path: [path, "/opt/homebrew/bin", "/usr/local/bin"].filter(Boolean).join(delimiter) };
+  }
+
+  const directories = path.split(delimiter).map((dir) => dir.replace(/^"(.*)"$/, "$1")).filter(isAbsolute);
+  function findInPath(...parts) {
+    for (const dir of directories) {
+      const candidate = join(dir, ...parts);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  const file = findInPath("node.exe");
+  const cli = findInPath("node_modules", "p-backlog", "dist", "cli.js");
+  if (!file || !cli) throw new Error("Проверьте, что Node.js и каталог глобальных команд npm добавлены в PATH.");
+  return { file, args: [cli, ...args], path };
+}
 
 const refreshDelayMs = 180;
 let watchedRoot;
@@ -19,9 +39,14 @@ export function deactivate() {
   watchedRoot = undefined;
 }
 
-function watchBacklog(orca, cwd) {
-  const configured = process.env.BACKLOG_DIR || "~/backlog";
-  const root = resolve(cwd, configured.replace(/^~(?:[\\/]|$)/, () => homedir() + sep));
+function backlogRoot(cwd, directory) {
+  const configured = directory || process.env.BACKLOG_DIR || "~/backlog";
+  const expanded = configured.replace(/^~(?:[\\/]|$)/, () => homedir() + sep);
+  if (directory && !isAbsolute(expanded)) throw new Error("Укажите в настройках абсолютный путь к беклогу или путь от ~/.");
+  return resolve(cwd, expanded);
+}
+
+function watchBacklog(orca, root) {
   if (watchedRoot === root) return;
   deactivate();
 
@@ -64,18 +89,19 @@ function watchBacklog(orca, cwd) {
   }
 }
 
-async function openTasks(workspace, signal) {
+async function openTasks({ workspace, root }, signal) {
+  const { file, args, path } = listCommand();
   try {
-    const { stdout } = await exec("backlog", ["list", "--json"], {
+    const { stdout } = await exec(file, args, {
       cwd: workspace.path,
-      env: { ...process.env, PATH: path },
+      env: { ...process.env, PATH: path, BACKLOG_DIR: root },
       signal,
       timeout: 8000,
       maxBuffer: 8 * 1024 * 1024,
     });
     return JSON.parse(stdout);
   } catch (error) {
-    if (error.code === "ENOENT") throw new Error("Команда backlog недоступна на этом Mac.", { cause: error });
+    if (error.code === "ENOENT") throw new Error("Команда backlog недоступна в окружении Orca.", { cause: error });
     if (error.code === 2) throw new Error("У этого репозитория пока нет проекта в p-backlog.", { cause: error });
     throw new Error(error.stderr?.trim() || "Не удалось получить задачи из p-backlog.", { cause: error });
   }
@@ -121,20 +147,25 @@ export default function activate(orca) {
     if (!workspace?.projectId || workspace.kind !== "worktree") throw new Error("Откройте Git-репозиторий в Orca.");
     if (workspace.hostId && workspace.hostId !== "local") throw new Error("Панель читает беклог в локальных worktree.");
     const worktrees = localWorktrees(workspaces, workspace.projectId);
-    const key = `worktrees:${workspace.projectId}`;
+    const root = backlogRoot(workspace.path, await orca.settings.get("backlogDir"));
+    const custom = root !== join(homedir(), "backlog");
+    const scope = custom ? ":" + createHash("sha256").update(root).digest("hex").slice(0, 16) : "";
+    const key = `worktrees:${workspace.projectId}${scope}`;
     const saved = await orca.storage.get(key);
-    const { links, worktreeIds } = workspaceLinks(worktrees, saved, truncated);
+    const { links, worktreeIds } = workspaceLinks(worktrees, saved, truncated || custom);
     const save = () => orca.storage.set(key, Object.fromEntries(links));
     if (!truncated && JSON.stringify(saved ?? {}) !== JSON.stringify(Object.fromEntries(links))) await save();
-    return { workspace, worktreeIds, links, save, truncated };
+    return { workspace, worktreeIds, links, save, truncated, root, custom, scope };
   }
 
   orca.panels.handle("backlog.list", async (_, { signal }) => {
-    const { workspace, links } = await serialized(currentWorkspace);
-    watchBacklog(orca, workspace.path);
-    const tasks = await openTasks(workspace, signal);
+    const state = await serialized(currentWorkspace);
+    const { workspace, links, root } = state;
+    watchBacklog(orca, root);
+    const tasks = await openTasks(state, signal);
     return {
       workspaceId: workspace.id,
+      scope: state.scope,
       project: workspace.project || workspace.name,
       tasks: tasks.map(({ id, title, type, priority, status, projectId, blocked, openBlockers }) => ({
         id,
@@ -150,15 +181,16 @@ export default function activate(orca) {
     };
   });
 
-  async function createWorkspace(task, { workspace, worktreeIds }) {
-    const name = `${task.id} · ${task.title.slice(0, 72)}`;
+  async function createWorkspace(task, { workspace, worktreeIds, root, custom }) {
+    const directory = custom ? `Для всех команд backlog задай переменную окружения BACKLOG_DIR со значением ${JSON.stringify(root)}. ` : "";
+    const name = `${custom ? "p-backlog " : ""}${task.id} · ${task.title.slice(0, 72)}`;
     try {
       const { workspaceId } = await host("workspace.create", {
         projectId: workspace.projectId,
         hostId: "local",
         name,
         agent: "codex",
-        prompt: `Возьми задачу ${task.id} через backlog take ${task.id}, прочитай её описание и инструкции репозитория. Если команда откажет, сообщи причину и остановись.`,
+        prompt: `${directory}Возьми задачу ${task.id} через backlog take ${task.id}, прочитай её описание и инструкции репозитория. Если команда откажет, сообщи причину и остановись.`,
         open: true,
       });
       return { workspaceId };
@@ -177,6 +209,7 @@ export default function activate(orca) {
     signal.throwIfAborted();
     if (typeof input?.id !== "string" || !taskIdPattern.test(input.id)) throw new Error("Некорректный ID задачи.");
     const state = await currentWorkspace();
+    if ((input.scope ?? "") !== state.scope) throw new Error("Каталог беклога изменился. Обновите список.");
     const { workspace, links } = state;
     if (input.workspaceId !== workspace.id) throw new Error("Рабочая область сменилась. Выберите задачу снова.");
     const link = links.get(input.id);
@@ -186,11 +219,13 @@ export default function activate(orca) {
       return "opened";
     }
     if (state.truncated) throw new Error("Список рабочих областей неполный. Проверьте worktree в Orca.");
-    const tasks = await openTasks(workspace, signal);
+    const tasks = await openTasks(state, signal);
     const task = tasks.find(({ id }) => id === input.id);
     if (!task || task.type === "epic" || task.blocked || task.status === "blocked") throw new Error("Задача сейчас недоступна для запуска. Обновите список.");
     const current = await host("workspace.readContext", {});
     if (current?.workspaceId !== workspace.id) throw new Error("Рабочая область сменилась. Выберите задачу снова.");
+    if (backlogRoot(workspace.path, await orca.settings.get("backlogDir")) !== state.root) throw new Error("Каталог беклога изменился. Обновите список.");
+    signal.throwIfAborted();
     const created = await createWorkspace(task, state);
     links.set(task.id, created);
     await state.save();

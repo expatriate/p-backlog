@@ -1,4 +1,4 @@
-import { Badge, Button, Card, EmptyState, IconButton, Input, Link, List, ListItem, Row, Spinner, Stack, Text, atom, on, plugin, read, set } from "orca";
+import { Badge, Button, Card, EmptyState, IconButton, Input, Link, List, ListItem, Row, Spinner, Stack, Text, atom, on, plugin, read, set, settings } from "orca";
 import type { PanelContext } from "orca";
 
 type Task = {
@@ -13,19 +13,20 @@ type Task = {
   link: { workspaceId: string; launchFailed?: boolean } | null;
 };
 
-type Snapshot = { workspaceId: string; project: string; tasks: Task[] };
+type Snapshot = { workspaceId: string; scope: string; project: string; tasks: Task[] };
 
 declare module "orca" {
   interface PluginRequests {
     "backlog.list": { input: null; output: Snapshot };
-    "backlog.start": { input: { workspaceId: string; id: string; openId: string | null }; output: "created" | "opened" | "partial" };
+    "backlog.start": { input: { workspaceId: string; scope: string; id: string; openId: string | null }; output: "created" | "opened" | "partial" };
   }
 }
 
 const priorities = { critical: "критичный", high: "высокий", medium: "средний", low: "низкий" };
 const statuses = { backlog: "в беклоге", "in-progress": "в работе", blocked: "заблокирована" };
 const pageSize = 12;
-const backlogUrl = "http://localhost:4317";
+const backlogUrl = atom("");
+const portError = atom(false);
 const data = atom<Snapshot | null>(null);
 const error = atom("");
 const query = atom("");
@@ -34,7 +35,7 @@ const limit = atom(pageSize);
 const launching = atom(false);
 const launchMessage = atom("");
 let requestNumber = 0;
-let workspaceId: string | undefined;
+let addressRequest = 0;
 
 async function refresh() {
   const request = ++requestNumber;
@@ -49,9 +50,32 @@ async function refresh() {
   }
 }
 
+async function loadWebAddress() {
+  const request = ++addressRequest;
+  set(backlogUrl, "");
+  try {
+    const port = await settings.get("port");
+    if (request !== addressRequest) return;
+    set(backlogUrl, `http://localhost:${typeof port === "number" ? port : 4317}`);
+    set(portError, false);
+  } catch {
+    if (request === addressRequest) set(portError, true);
+  }
+}
+
 export function setup(context: PanelContext) {
+  let workspaceId: string | undefined;
+  void loadWebAddress();
   context.subscriptions.push(
     plugin.on("backlog.changed", refresh),
+    settings.onDidChange(({ key }) => {
+      if (key === "port") void loadWebAddress();
+      if (key !== "backlogDir") return;
+      set(data, null);
+      set(selected, "");
+      set(launchMessage, "");
+      void refresh();
+    }),
     on("workspace.changed", ({ context: workspace }) => {
       if (workspace?.workspaceId === workspaceId && requestNumber > 0) return;
       workspaceId = workspace?.workspaceId;
@@ -70,7 +94,7 @@ async function start(snapshot: Snapshot, task: Task) {
   set(launching, true);
   set(launchMessage, "");
   try {
-    const action = await plugin.request("backlog.start", { workspaceId: snapshot.workspaceId, id: task.id, openId: task.link?.workspaceId ?? null });
+    const action = await plugin.request("backlog.start", { workspaceId: snapshot.workspaceId, scope: snapshot.scope, id: task.id, openId: task.link?.workspaceId ?? null });
     if (action === "created") set(launchMessage, `Codex запущен для ${task.id}.`);
     if (action === "partial") set(launchMessage, `Worktree для ${task.id} создан. Запустите Codex вручную.`);
     await refresh();
@@ -86,7 +110,8 @@ function TaskDetails({ task, snapshot }: { task: Task; snapshot: Snapshot }) {
   const isEpic = task.type === "epic";
   const isBlocked = task.blocked || task.status === "blocked";
   const canStart = !isEpic && !isBlocked;
-  const url = `${backlogUrl}/p/${encodeURIComponent(task.projectId)}/t/${encodeURIComponent(task.id)}`;
+  const baseUrl = read(backlogUrl);
+  const url = `${baseUrl}/p/${encodeURIComponent(task.projectId)}/t/${encodeURIComponent(task.id)}`;
   return (
     <Card title={task.id}>
       <Stack gap="sm">
@@ -102,7 +127,7 @@ function TaskDetails({ task, snapshot }: { task: Task; snapshot: Snapshot }) {
           {task.link ? (
             <Button icon="folder" size="sm" disabled={working} onPress={() => start(snapshot, task)}>Открыть worktree</Button>
           ) : canStart && <Button icon="play" size="sm" disabled={working} onPress={() => start(snapshot, task)}>{working ? "Запускаю…" : "Взять в работу"}</Button>}
-          <Link href={url}>Открыть карточку</Link>
+          {baseUrl && <Link href={url}>Открыть карточку</Link>}
         </Row>
       </Stack>
     </Card>
@@ -110,6 +135,7 @@ function TaskDetails({ task, snapshot }: { task: Task; snapshot: Snapshot }) {
 }
 
 export default function Panel() {
+  const baseUrl = read(backlogUrl);
   const snapshot = read(data);
   const failure = read(error);
   const search = read(query);
@@ -124,10 +150,11 @@ export default function Panel() {
       <Row align="center" justify="between" gap="sm">
         <Text weight="semibold">{snapshot?.project ?? "p-backlog"}</Text>
         <Row align="center" gap="sm">
-          <Link href={backlogUrl}>Веб-беклог</Link>
-          <IconButton label="Обновить задачи" icon="refresh" variant="ghost" onPress={refresh} />
+          {baseUrl && <Link href={baseUrl}>Веб-беклог</Link>}
+          <IconButton label="Обновить задачи" icon="refresh" variant="ghost" onPress={() => { void loadWebAddress(); return refresh(); }} />
         </Row>
       </Row>
+      {read(portError) && <Text tone="warning">Не удалось прочитать порт. Обновите задачи.</Text>}
       {message && <Text>{message}</Text>}
       {failure ? (
         <EmptyState title={failure} />
