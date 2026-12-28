@@ -148,13 +148,13 @@ describe.skipIf(isWindows)("Панель Orca из tarball", () => {
   });
 });
 
-async function installedTaskSource(root: string) {
+async function installedTaskSource(settings: { backlogDir: string; port?: number }) {
   const dir = join(packageDir, "dist", "orca-tasks");
   const manifest = JSON.parse(await readFile(join(dir, "orca-plugin.json"), "utf8"));
   const worker: typeof import("../../src/orca/worker") = await import(pathToFileURL(join(dir, manifest.main)).href);
   const sources = new Map<string, TaskSource>();
   worker.default({
-    settings: { get: async () => ({ backlogDir: root, port: 8765 }) },
+    settings: { get: async () => settings },
     tasks: { registerSource: (id, handlers) => sources.set(id, handlers) },
   });
   const source = sources.get(manifest.contributes.taskSources[0].id);
@@ -167,7 +167,7 @@ describe("Orca Tasks из tarball", () => {
 
   it("перечитывает зависимости при открытии карточки и оставляет изменение статуса агенту", async () => {
     const root = await makeTempDir();
-    const source = await installedTaskSource(root);
+    const source = await installedTaskSource({ backlogDir: root, port: 8765 });
     const task = taskFile("PB-1", { blockedBy: "[PB-2]", priority: "high" }, "Описание для поиска");
     await writeFiles(root, {
       "demo/project.md": projectFile("PB", [JSON.stringify(root)]),
@@ -201,20 +201,41 @@ describe("Orca Tasks из tarball", () => {
     await expect(source.get({ itemId: blocked.id }, context)).rejects.toThrow();
   });
 
+  it("подхватывает правку на месте, создание и удаление блокера другого проекта", async () => {
+    const root = await makeTempDir();
+    const source = await installedTaskSource({ backlogDir: root, port: 8765 });
+    const params = { query: "PB-1", filters: {} };
+    const task = taskFile("PB-1", { blockedBy: "[OT-1]" }, "first");
+    await writeFiles(root, { "demo/project.md": projectFile("PB", [JSON.stringify(root)]), "demo/PB-1.md": task, "other/project.md": projectFile("OT") });
+    const [item] = (await source.list(params, context)).items;
+    if (!item?.start) throw new Error("Missing start");
+    const detail = () => source.get({ itemId: item.id }, context);
+    expect((await detail()).bodyMarkdown).toContain("first");
+    await writeFile(join(root, "demo/PB-1.md"), task.replace("first", "later"));
+    expect((await detail()).bodyMarkdown).toContain("later");
+    await writeFiles(root, { "other/OT-1.md": taskFile("OT-1") });
+    const [page, blocked] = await Promise.all([source.list(params, context), detail()]);
+    expect(page.items[0]).not.toHaveProperty("start");
+    expect(blocked.item.startBlockedReason).toContain("OT-1");
+    await rm(join(root, "other/OT-1.md"));
+    expect((await detail()).item.start?.projectPath).toBe(root);
+  });
+
   it("старая ссылка не открывает одноимённую задачу из другого каталога", async () => {
     const first = await makeTempDir();
     const second = await makeTempDir();
     for (const root of [first, second]) await writeFiles(root, { "demo/project.md": projectFile("PB"), "demo/PB-1.md": taskFile("PB-1") });
-    const original = await installedTaskSource(first);
+    const settings = { backlogDir: first };
+    const original = await installedTaskSource(settings);
     const [linked] = (await original.list({ query: "", filters: {} }, context)).items;
     if (!linked) throw new Error("Missing task");
-    const changed = await installedTaskSource(second);
-    await expect(changed.get({ itemId: linked.id }, context)).rejects.toThrow();
+    settings.backlogDir = second;
+    await expect(original.get({ itemId: linked.id }, context)).rejects.toThrow();
   });
 
   it.each([{ priority: "low" }, { status: "done" }])("продолжает список после изменения последней задачи страницы %o", async (changes) => {
     const root = await makeTempDir();
-    const source = await installedTaskSource(root);
+    const source = await installedTaskSource({ backlogDir: root, port: 8765 });
     const ids = Array.from({ length: 105 }, (_, i) => `PB-${i + 1}`);
     await writeFiles(root, { "demo/project.md": projectFile("PB"), ...Object.fromEntries(ids.map((id) => [`demo/${id}.md`, taskFile(id)])) });
     const params = { query: "", filters: {} };

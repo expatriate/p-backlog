@@ -53,7 +53,7 @@ type SavedTask = { stamp: string; task: Task };
 type TaskFileCache = { previous: ReadonlyMap<string, SavedTask>; next: Map<string, SavedTask> };
 
 type SavedProject = { files: Map<string, SavedTask>; loaded?: LoadedBacklog; stamp?: string };
-export type BacklogCache = { previous: Map<string, SavedProject>; next: Map<string, SavedProject> };
+export type BacklogCache = { revalidateFiles?: boolean; previous: Map<string, SavedProject>; next: Map<string, SavedProject> };
 
 async function projectStamp(dir: string): Promise<string> {
   const stats = await Promise.all([statOrNull(dir), statOrNull(join(dir, PROJECT_FILE))]);
@@ -65,14 +65,14 @@ export async function loadBacklog(root: string, cache?: BacklogCache): Promise<L
     (await projectEntries(root)).map(async (entry) => {
       if (!cache || entry.kind !== "directory") return loadProjectEntry(root, entry);
       const previous = cache.previous.get(entry.name);
-      const stamp = await projectStamp(join(root, entry.name));
-      if (previous?.loaded && previous.stamp === stamp) {
+      const stamp = cache.revalidateFiles ? undefined : await projectStamp(join(root, entry.name));
+      if (stamp && previous?.loaded && previous.stamp === stamp) {
         cache.next.set(entry.name, previous);
         return previous.loaded;
       }
       const files: TaskFileCache = { previous: previous?.files ?? new Map(), next: new Map() };
       const loaded = await loadProjectEntry(root, entry, files);
-      cache.next.set(entry.name, { loaded, stamp, files: files.next });
+      cache.next.set(entry.name, stamp ? { loaded, stamp, files: files.next } : { files: files.next });
       return loaded;
     }),
   );

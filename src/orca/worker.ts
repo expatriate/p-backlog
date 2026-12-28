@@ -8,7 +8,7 @@ import { filterTasks, OPEN_STATUSES } from "../core/model/query";
 import { PRIORITIES, type Project, type Task } from "../core/model/types";
 import { browserOrigin, DEFAULT_PORT } from "../core/server-address";
 import { contentVersion } from "../core/store/fs-utils";
-import { indexOfLoaded, loadBacklog } from "../core/store/load";
+import { indexOfLoaded, loadBacklog, type BacklogCache } from "../core/store/load";
 import { expandHome } from "../core/store/paths";
 import { localeLanguage, readLanguageOrLocale } from "../core/store/settings";
 import { en } from "./messages.en";
@@ -43,28 +43,38 @@ function clip(text: string, limit: number) {
   return text.length > limit ? text.slice(0, limit - 1).replace(/\p{Surrogate}$/u, "") + "…" : text;
 }
 
-async function snapshot(settings: Settings, signal: AbortSignal) {
-  const home = homedir();
-  const root = expandHome(settings.backlogDir || "~/backlog", home);
-  if (!isAbsolute(root)) throw new Error(localeLanguage({}) === "ru" ? ru.invalidRoot : en.invalidRoot);
-  signal.throwIfAborted();
+async function snapshot(root: string, cache: BacklogCache) {
   const [loaded, language] = await Promise.all([
-    loadBacklog(root),
+    loadBacklog(root, cache),
     readLanguageOrLocale(root, {}, (error) => {
       throw error;
     }),
   ]);
-  signal.throwIfAborted();
   const messages = language === "ru" ? ru : en;
   const index = indexOfLoaded(loaded);
   if (index.byId.size !== loaded.tasks.length) throw new Error(messages.duplicate);
   const projects = new Map(activeProjects(loaded.projects).map((project) => [project.id, project]));
   const canFilterByProject = projects.size < LIMITS.filterOptions;
-  const origin = browserOrigin(settings.port ?? DEFAULT_PORT);
-  return { root, home, projects, canFilterByProject, tasks: loaded.tasks, index, messages, core: coreMessages(language), origin, incomplete: loaded.errors.length > 0 };
+  return { root, projects, canFilterByProject, tasks: loaded.tasks, index, messages, core: coreMessages(language), incomplete: loaded.errors.length > 0 };
 }
 
-type Snapshot = Awaited<ReturnType<typeof snapshot>>;
+type Snapshot = Awaited<ReturnType<typeof snapshot>> & { home: string; origin: string };
+
+function directoryReader(root: string) {
+  let previous: BacklogCache["previous"] = new Map();
+  let pending: ReturnType<typeof snapshot> | undefined;
+  async function refresh() {
+    const cache: BacklogCache = { previous, next: new Map(), revalidateFiles: true };
+    try {
+      const result = await snapshot(root, cache);
+      previous = cache.next;
+      return result;
+    } finally {
+      pending = undefined;
+    }
+  }
+  return { root, read: () => (pending ??= refresh()) };
+}
 
 function startFor(task: Task, project: Project, { messages, index, root, home }: Snapshot) {
   if (isClosed(task.status)) return { startBlockedReason: messages.closed };
@@ -151,7 +161,18 @@ function get(data: Snapshot, { itemId }: { itemId: string }) {
 }
 
 function taskSource(settings: SettingsApi) {
-  const read = async ({ signal }: RequestContext) => snapshot(await settings.get(), signal);
+  const home = homedir();
+  let directory: ReturnType<typeof directoryReader> | undefined;
+  async function read({ signal }: RequestContext) {
+    const { backlogDir, port } = await settings.get();
+    signal.throwIfAborted();
+    const root = expandHome(backlogDir || "~/backlog", home);
+    if (!isAbsolute(root)) throw new Error(localeLanguage({}) === "ru" ? ru.invalidRoot : en.invalidRoot);
+    if (directory?.root !== root) directory = directoryReader(root);
+    const data = await directory.read();
+    signal.throwIfAborted();
+    return { ...data, home, origin: browserOrigin(port ?? DEFAULT_PORT) };
+  }
   return {
     list: async (params: ListParams, context: RequestContext) => list(await read(context), params),
     get: async (params: { itemId: string }, context: RequestContext) => get(await read(context), params),

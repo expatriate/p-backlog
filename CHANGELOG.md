@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Orca Tasks reuses unchanged task files for search and details and shares concurrent reads of the same backlog.
+
 - The Orca panel refreshes when local tasks change and keeps your search and selection.
 
 - The Orca panel reopens an existing worktree after a rename or a failed agent launch. Approve the new workspace and storage permissions when upgrading the panel.
