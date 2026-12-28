@@ -23,13 +23,17 @@ async function openBoardWith(page: Page, path: string, titles: readonly string[]
   await page.goto(path);
 }
 
-async function dragTo(page: Page, card: Locator, target: Locator) {
+async function dragOver(page: Page, card: Locator, target: Locator) {
   const from = await card.boundingBox();
   const to = await target.boundingBox();
   if (from === null || to === null) throw new Error("карточка или колонка не видны");
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(to.x + to.width / 2, to.y + 60, { steps: 12 });
+}
+
+async function dragTo(page: Page, card: Locator, target: Locator) {
+  await dragOver(page, card, target);
   await page.mouse.up();
 }
 
@@ -155,6 +159,8 @@ test("перенос, сохранившийся после чужого отк�
 });
 
 test("два переноса подряд, первый медленно падает — его карточка возвращается с ошибкой, вторая остаётся на новом месте", async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 780 });
+  await page.clock.install();
   const failing: PromiseWithResolvers<void> = Promise.withResolvers();
   await routeTaskPatch(page, "BRD-1", async (route) => {
     await failing.promise;
@@ -163,7 +169,9 @@ test("два переноса подряд, первый медленно пад
   await openBoardWith(page, "/p/board?view=board", ["Медленная", "Быстрая"]);
 
   await dragTo(page, column(page, "в беклоге").getByRole("link", { name: "Медленная" }), column(page, "в работе"));
-  await dragTo(page, column(page, "в беклоге").getByRole("link", { name: "Быстрая" }), column(page, "заблокирована"));
+  await dragOver(page, column(page, "в беклоге").getByRole("link", { name: "Быстрая" }), column(page, "заблокирована"));
+  await page.clock.runFor(650);
+  await page.mouse.up();
   const blockedCard = column(page, "заблокирована").getByRole("link", { name: "Быстрая" });
   await expect(blockedCard).toBeVisible();
   failing.resolve();

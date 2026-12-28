@@ -15,7 +15,7 @@ import {
   type KeyboardCoordinateGetter,
   type UniqueIdentifier,
 } from "@dnd-kit/core";
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { Link } from "react-router";
 import { TASK_STATUSES, type Task, type TaskStatus } from "../../../core/model/types";
 import { useAllTasks } from "../../app/all-tasks";
@@ -38,6 +38,7 @@ import { boardColumns, shownStatusOf, type BoardColumn, type PendingMoves } from
 import { useBoardMove } from "./use-board-move";
 import styles from "./TaskBoard.module.css";
 
+const BOARD_EDGE_RATIO = 0.05;
 const MOUSE_ACTIVATION = { distance: 6 };
 const TOUCH_ACTIVATION = { delay: 250, tolerance: 6 };
 const KEYBOARD_CODES = { start: [KeyboardCode.Space], cancel: [KeyboardCode.Esc], end: [KeyboardCode.Space, KeyboardCode.Enter] };
@@ -45,6 +46,22 @@ const COLUMN_STEPS: Partial<Record<string, number>> = { [KeyboardCode.Left]: -1,
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
 type BoardMoves = ReturnType<typeof useBoardMove>;
+
+function useBoardAutoScroll() {
+  const columnsRef = useRef<HTMLDivElement>(null);
+  const pointerX = useRef(0);
+  return {
+    columnsRef,
+    onPointerMoveCapture: (event: PointerEvent) => {
+      pointerX.current = event.clientX;
+    },
+    canScroll: (element: Element) => {
+      if (element !== columnsRef.current) return true;
+      const { left, right, width } = element.getBoundingClientRect();
+      return Math.min(pointerX.current - left, right - pointerX.current) <= width * BOARD_EDGE_RATIO;
+    },
+  };
+}
 
 export function TaskBoard({ tasks, statuses, openedId }: { tasks: readonly Task[]; statuses: readonly TaskStatus[] | undefined; openedId: string | undefined }) {
   const { list } = useMessages();
@@ -55,6 +72,7 @@ export function TaskBoard({ tasks, statuses, openedId }: { tasks: readonly Task[
   const [dragged, setDragged] = useState<Task | null>(null);
   const board = useRef<HTMLElement>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
+  const { columnsRef, onPointerMoveCapture, canScroll } = useBoardAutoScroll();
   const clickAfterDrop = useClickAfterDrop();
   const reducedMotion = useMediaQuery(REDUCED_MOTION_QUERY);
   useEscapeStaysWithDrag(dragged !== null);
@@ -82,15 +100,16 @@ export function TaskBoard({ tasks, statuses, openedId }: { tasks: readonly Task[
   };
 
   return (
-    <section ref={board} className={styles.board} aria-label={list.board} onClickCapture={clickAfterDrop.onClickCapture}>
+    <section ref={board} className={styles.board} aria-label={list.board} onPointerMoveCapture={onPointerMoveCapture} onClickCapture={clickAfterDrop.onClickCapture}>
       <DndContext
         sensors={sensors}
+        autoScroll={{ canScroll }}
         accessibility={{ announcements, screenReaderInstructions: { draggable: list.dragInstructions } }}
         onDragStart={start}
         onDragEnd={(event) => void drop(event)}
         onDragCancel={() => setDragged(null)}
       >
-        <div className={styles.columns} data-quiet-scrollbar>
+        <div ref={columnsRef} className={styles.columns} data-quiet-scrollbar>
           {columns.map((column) => (
             <BoardColumnView key={column.status} column={column} openedId={openedId} />
           ))}
