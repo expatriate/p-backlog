@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { E2E_BACKLOG_DIR } from "./backlog-dir";
 import { untilServerSees, writeProjectFile, writeTaskFile } from "./served-project";
 
-const SEVEN_TABS_TIMEOUT_MS = 60_000;
+const SEVEN_TABS_TIMEOUT_MS = process.platform === "darwin" && process.arch === "x64" ? 120_000 : 60_000;
 
 const projectDir = join(E2E_BACKLOG_DIR, "spa");
 
