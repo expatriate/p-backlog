@@ -1,12 +1,31 @@
 import { execFile } from "node:child_process";
-import { readdirSync, realpathSync, watch } from "node:fs";
+import { existsSync, readdirSync, realpathSync, watch } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join, resolve, sep } from "node:path";
+import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
 const taskIdPattern = /^[A-Z][A-Z0-9]{0,9}-[1-9]\d*$/;
-const path = [process.env.PATH, "/opt/homebrew/bin", "/usr/local/bin"].filter(Boolean).join(delimiter);
+
+function listCommand() {
+  const args = ["list", "--json"];
+  const path = process.env.PATH ?? "";
+  if (process.platform !== "win32") {
+    return { file: "backlog", args, path: [path, "/opt/homebrew/bin", "/usr/local/bin"].filter(Boolean).join(delimiter) };
+  }
+
+  const directories = path.split(delimiter).map((dir) => dir.replace(/^"(.*)"$/, "$1")).filter(isAbsolute);
+  function findInPath(...parts) {
+    for (const dir of directories) {
+      const candidate = join(dir, ...parts);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  const file = findInPath("node.exe");
+  const cli = findInPath("node_modules", "p-backlog", "dist", "cli.js");
+  if (!file || !cli) throw new Error("Проверьте, что Node.js и каталог глобальных команд npm добавлены в PATH.");
+  return { file, args: [cli, ...args], path };
+}
 
 const refreshDelayMs = 180;
 let watchedRoot;
@@ -65,8 +84,9 @@ function watchBacklog(orca, cwd) {
 }
 
 async function openTasks(workspace, signal) {
+  const { file, args, path } = listCommand();
   try {
-    const { stdout } = await exec("backlog", ["list", "--json"], {
+    const { stdout } = await exec(file, args, {
       cwd: workspace.path,
       env: { ...process.env, PATH: path },
       signal,
@@ -75,7 +95,7 @@ async function openTasks(workspace, signal) {
     });
     return JSON.parse(stdout);
   } catch (error) {
-    if (error.code === "ENOENT") throw new Error("Команда backlog недоступна на этом Mac.", { cause: error });
+    if (error.code === "ENOENT") throw new Error("Команда backlog недоступна в окружении Orca.", { cause: error });
     if (error.code === 2) throw new Error("У этого репозитория пока нет проекта в p-backlog.", { cause: error });
     throw new Error(error.stderr?.trim() || "Не удалось получить задачи из p-backlog.", { cause: error });
   }

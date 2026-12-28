@@ -112,7 +112,7 @@ skill links and Stop hooks that `setup` installed earlier (for all agents, or fo
 
 ## Orca
 
-The npm package includes a panel for Orca 1.4.299 or newer on macOS. Load it from a terminal after installing p-backlog.
+The npm package includes a panel for Orca 1.4.299 or newer on macOS and Windows. Load it from a terminal after installing p-backlog.
 
 ```bash
 orca plugin dev load "$(npm root -g)/p-backlog/plugins/orca"

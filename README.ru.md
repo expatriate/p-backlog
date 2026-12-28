@@ -112,7 +112,7 @@ p-backlog ведёт локальный беклог в Markdown для Claude C
 
 ## Orca
 
-В npm-пакет входит панель для Orca 1.4.299 и новее на macOS. Загрузите её из терминала после установки p-backlog.
+В npm-пакет входит панель для Orca 1.4.299 и новее на macOS и Windows. Загрузите её из терминала после установки p-backlog.
 
 ```bash
 orca plugin dev load "$(npm root -g)/p-backlog/plugins/orca"

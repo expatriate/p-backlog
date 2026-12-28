@@ -104,7 +104,7 @@ async function panelHost(repo: string, failLaunch: boolean) {
   return { mount, workspaces, opened, events };
 }
 
-describe.skipIf(isWindows)("Панель Orca из tarball", () => {
+describe("Панель Orca из tarball", () => {
   async function panelProject() {
     const root = await makeTempDir();
     const repo = await makeGitRepo(root, "demo");
@@ -112,7 +112,7 @@ describe.skipIf(isWindows)("Панель Orca из tarball", () => {
     const env = isolatedEnv(root);
     env.BACKLOG_DIR = join("..", "tasks");
     vi.stubEnv("BACKLOG_DIR", env.BACKLOG_DIR);
-    vi.stubEnv("PATH", env.PATH);
+    vi.stubEnv("PATH", isWindows ? `"${prefix}";${process.env.PATH}` : env.PATH);
     onTestFinished(() => {
       vi.unstubAllEnvs();
     });
