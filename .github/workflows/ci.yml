@@ -70,7 +70,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-${{ matrix.browser }}
       - if: steps.playwright-browsers.outputs.cache-hit != 'true'
         run: npx playwright install ${{ matrix.browser }}
-      - run: bash scripts/ci-failure-tail.sh npx playwright test --project=${{ matrix.browser }} --no-deps
+      - run: bash scripts/ci-failure-tail.sh npx playwright test --project=${{ matrix.browser }} --no-deps ${{ runner.os == 'macOS' && runner.arch == 'X64' && '--workers=1' || '' }}
         shell: bash
       - if: failure()
         uses: actions/upload-artifact@v7
@@ -101,7 +101,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      - run: bash scripts/ci-failure-tail.sh npx vitest run
+      - run: bash scripts/ci-failure-tail.sh npx vitest run ${{ runner.os == 'macOS' && runner.arch == 'X64' && '--maxWorkers=2' || '' }}
         shell: bash
       - run: bash scripts/ci-failure-tail.sh npm run test:package
         shell: bash
