@@ -10,6 +10,7 @@ type Task = {
   projectId: string;
   blocked: boolean;
   blockerIds: string[];
+  link: { workspaceId: string; launchFailed?: boolean } | null;
 };
 
 type Snapshot = { workspaceId: string; project: string; tasks: Task[] };
@@ -17,7 +18,7 @@ type Snapshot = { workspaceId: string; project: string; tasks: Task[] };
 declare module "orca" {
   interface PluginRequests {
     "backlog.list": { input: null; output: Snapshot };
-    "backlog.start": { input: { workspaceId: string; id: string }; output: { workspaceId: string } };
+    "backlog.start": { input: { workspaceId: string; id: string; openId: string | null }; output: "created" | "opened" | "partial" };
   }
 }
 
@@ -68,8 +69,9 @@ async function start(snapshot: Snapshot, task: Task) {
   set(launching, true);
   set(launchMessage, "");
   try {
-    await plugin.request("backlog.start", { workspaceId: snapshot.workspaceId, id: task.id });
-    set(launchMessage, `Codex запущен для ${task.id}.`);
+    const action = await plugin.request("backlog.start", { workspaceId: snapshot.workspaceId, id: task.id, openId: task.link?.workspaceId ?? null });
+    if (action === "created") set(launchMessage, `Codex запущен для ${task.id}.`);
+    if (action === "partial") set(launchMessage, `Worktree для ${task.id} создан. Запустите Codex вручную.`);
     await refresh();
   } catch (cause) {
     set(launchMessage, cause instanceof Error ? cause.message : String(cause));
@@ -93,9 +95,12 @@ function TaskDetails({ task, snapshot }: { task: Task; snapshot: Snapshot }) {
           <Badge tone={task.priority === "high" || task.priority === "critical" ? "warning" : "neutral"}>{priorities[task.priority]}</Badge>
           {isEpic && <Badge>эпик</Badge>}
         </Row>
+        {task.link?.launchFailed && <Text tone="warning">Автозапуск Codex не удался. Откройте worktree и запустите Codex вручную.</Text>}
         {task.blockerIds.length > 0 && <Text tone="warning">Блокируют {task.blockerIds.join(", ")}</Text>}
         <Row gap="sm" wrap>
-          {canStart && <Button icon="play" size="sm" disabled={working} onPress={() => start(snapshot, task)}>{working ? "Запускаю…" : "Взять в работу"}</Button>}
+          {task.link ? (
+            <Button icon="folder" size="sm" disabled={working} onPress={() => start(snapshot, task)}>Открыть worktree</Button>
+          ) : canStart && <Button icon="play" size="sm" disabled={working} onPress={() => start(snapshot, task)}>{working ? "Запускаю…" : "Взять в работу"}</Button>}
           <Link href={url}>Открыть карточку</Link>
         </Row>
       </Stack>

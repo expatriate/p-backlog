@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import packageManifest from "../../package.json";
 import { claudeStopHookFor } from "../../src/cli/agents/claude-hooks";
 import { freePort } from "../../src/cli/testing/free-port";
@@ -62,6 +62,73 @@ function backlogRunner(env: NodeJS.ProcessEnv) {
       ? execFileSync(quoteForWindowsShell(backlogBin), args.map(quoteForWindowsShell), { ...options, env, encoding: "utf8", shell: true })
       : execFileSync(backlogBin, args, { ...options, env, encoding: "utf8" });
 }
+
+async function panelHost(repo: string, failLaunch: boolean) {
+  const { default: activate } = await import(pathToFileURL(join(packageDir, "plugins/orca/worker.mjs")).href);
+  const workspace = { id: "main", projectId: "demo", name: "main", kind: "worktree", path: repo };
+  const workspaces = [workspace];
+  const storage = new Map<string, unknown>();
+  const opened: string[] = [];
+
+  async function call(method: string, params: { name: string; workspaceId: string }) {
+    switch (method) {
+      case "workspace.readContext":
+        return { workspaceId: workspace.id };
+      case "workspace.list":
+        return { workspaces };
+      case "workspace.open":
+        opened.push(params.workspaceId);
+        return { opened: true };
+      case "workspace.create": {
+        const created = { ...workspace, name: failLaunch ? "custom" : params.name, id: `worktree-${workspaces.length}` };
+        workspaces.push(created);
+        if (failLaunch) throw new Error(`Agent unavailable; the workspace was created: ${created.id}`);
+        return { workspaceId: created.id };
+      }
+      default:
+        throw new Error(method);
+    }
+  }
+
+  function mount() {
+    const handlers = new Map<string, (input: unknown, context: { signal: AbortSignal }) => Promise<unknown>>();
+    activate({ host: { call }, storage, panels: { handle: handlers.set.bind(handlers) } });
+    return (method: string, openId: string | null = null) => {
+      const handler = handlers.get(method);
+      if (!handler) throw new Error(method);
+      return handler({ workspaceId: workspace.id, id: "PB-1", openId }, { signal: new AbortController().signal });
+    };
+  }
+  return { mount, workspaces, opened };
+}
+
+describe.skipIf(isWindows)("Панель Orca из tarball", () => {
+  it.each([false, true])("сохраняет связь после переименования и перезапуска, сбой запуска %s", async (fail) => {
+    const root = await makeTempDir();
+    const repo = await makeGitRepo(root, "demo");
+    await writeFiles(root, { "tasks/demo/project.md": projectFile("PB", [JSON.stringify(repo)]), "tasks/demo/PB-1.md": taskFile("PB-1") });
+    vi.stubEnv("BACKLOG_DIR", join(root, "tasks"));
+    vi.stubEnv("PATH", isolatedEnv(root).PATH);
+    try {
+      const host = await panelHost(repo, fail);
+      expect(await host.mount()("backlog.start")).toBe(fail ? "partial" : "created");
+      const created = host.workspaces[1];
+      if (!created) throw new Error("Missing worktree");
+      created.name = "renamed";
+      const request = host.mount();
+      expect(await request("backlog.list")).toMatchObject({ tasks: [{ id: "PB-1", link: { workspaceId: created.id, ...(fail ? { launchFailed: true } : {}) } }] });
+      await request("backlog.start");
+      expect(host.opened).toEqual([created.id]);
+      expect(host.workspaces).toHaveLength(2);
+      host.workspaces.pop();
+      await expect(request("backlog.start", created.id)).rejects.toThrow("Worktree");
+      expect(host.workspaces).toHaveLength(1);
+      expect(await request("backlog.list")).toMatchObject({ tasks: [{ id: "PB-1", link: null }] });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
 
 async function installedTaskSource(root: string) {
   const dir = join(packageDir, "dist", "orca-tasks");
