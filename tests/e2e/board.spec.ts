@@ -310,6 +310,7 @@ test("на узком экране уведомление о переносе с
   await expect(lowest).toBeInViewport({ ratio: 1 });
   await expect.poll(() => bottomUncovered(lowest)).toBe(true);
 
+  await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight }));
   await cards.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
   await expect.poll(() => bottomUncovered(lowest)).toBe(true);
   await expect.poll(() => bottomUncovered(backlog)).toBe(true);
