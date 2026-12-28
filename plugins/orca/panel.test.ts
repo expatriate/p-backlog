@@ -7,6 +7,7 @@ test("после позднего backlog take обновляет карточк
     requests: {
       "backlog.list": () => ({
         workspaceId: "main",
+        scope: "",
         project: "demo",
         tasks: [{ id: "PB-1", title: "Загрузка", type: "task", priority: "medium", status, projectId: "demo", blocked: false, blockerIds: [], link: null }],
       }),

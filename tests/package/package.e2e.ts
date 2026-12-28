@@ -92,13 +92,16 @@ async function panelHost(repo: string, failLaunch: boolean) {
     }
   }
 
-  function mount() {
+  function mount(getDirectory: () => string | undefined = () => undefined) {
     const handlers = new Map<string, (input: unknown, context: { signal: AbortSignal }) => Promise<unknown>>();
-    activate({ host: { call }, storage, panels: { handle: handlers.set.bind(handlers), post: (name: string) => events.push(name) } });
-    return (method: string, openId: string | null = null) => {
+    activate({ host: { call }, storage, settings: { get: getDirectory }, panels: { handle: handlers.set.bind(handlers), post: (name: string) => events.push(name) } });
+    let scope = "";
+    return async (method: string, openId: string | null = null) => {
       const handler = handlers.get(method);
       if (!handler) throw new Error(method);
-      return handler({ workspaceId: workspace.id, id: "PB-1", openId }, { signal: new AbortController().signal });
+      const result = await handler({ workspaceId: workspace.id, id: "PB-1", openId, scope }, { signal: new AbortController().signal });
+      if (method === "backlog.list") scope = (result as { scope: string }).scope;
+      return result;
     };
   }
   return { mount, workspaces, opened, events };
@@ -116,23 +119,42 @@ describe("Панель Orca из tarball", () => {
     onTestFinished(() => {
       vi.unstubAllEnvs();
     });
-    return { repo, run: backlogRunner(env) };
+    return { repo, root, run: backlogRunner(env) };
   }
 
-  it("подхватывает backlog take в открытом проекте", async () => {
-    const { repo, run } = await panelProject();
+  it("переключает каталог и подхватывает backlog take только из выбранного беклога", async () => {
+    const { repo, root, run } = await panelProject();
+    await writeFiles(root, { "backlog/demo/project.md": projectFile("PB", [JSON.stringify(repo)]), "backlog/demo/PB-2.md": taskFile("PB-2") });
+    vi.stubEnv("BACKLOG_DIR", undefined);
+    vi.stubEnv("HOME", root);
+    vi.stubEnv("USERPROFILE", root);
     const host = await panelHost(repo, false);
-    const request = host.mount();
+    expect(await host.mount()("backlog.list")).toMatchObject({ tasks: [{ id: "PB-2" }] });
+    const request = host.mount(() => "~/tasks");
     expect(await request("backlog.list")).toMatchObject({ tasks: [{ id: "PB-1", status: "backlog" }] });
     run(["take", "PB-1"], { cwd: repo });
     await expect.poll(() => host.events, { timeout: 5000 }).toContain("backlog.changed");
     expect(await request("backlog.list")).toMatchObject({ tasks: [{ id: "PB-1", status: "in-progress" }] });
   });
 
+  it("не создаёт worktree, если при проверке задачи сменился каталог", async () => {
+    const { repo, root } = await panelProject();
+    const host = await panelHost(repo, false);
+    const tasks = join(root, "tasks");
+    const directory = vi.fn(() => tasks);
+    const request = host.mount(directory);
+    await request("backlog.list");
+    directory.mockReturnValueOnce(tasks).mockReturnValue("~/other");
+    await expect(request("backlog.start")).rejects.toThrow("Каталог беклога изменился");
+    expect(host.workspaces).toHaveLength(1);
+  });
+
   it.each([false, true])("сохраняет связь после переименования и перезапуска, сбой запуска %s", async (fail) => {
     const { repo } = await panelProject();
     const host = await panelHost(repo, fail);
-    expect(await host.mount()("backlog.start")).toBe(fail ? "partial" : "created");
+    const first = host.mount();
+    await first("backlog.list");
+    expect(await first("backlog.start")).toBe(fail ? "partial" : "created");
     const created = host.workspaces[1];
     if (!created) throw new Error("Missing worktree");
     created.name = "renamed";

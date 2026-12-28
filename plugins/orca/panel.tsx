@@ -1,4 +1,4 @@
-import { Badge, Button, Card, EmptyState, IconButton, Input, Link, List, ListItem, Row, Spinner, Stack, Text, atom, on, plugin, read, set } from "orca";
+import { Badge, Button, Card, EmptyState, IconButton, Input, Link, List, ListItem, Row, Spinner, Stack, Text, atom, on, plugin, read, set, settings } from "orca";
 import type { PanelContext } from "orca";
 
 type Task = {
@@ -13,12 +13,12 @@ type Task = {
   link: { workspaceId: string; launchFailed?: boolean } | null;
 };
 
-type Snapshot = { workspaceId: string; project: string; tasks: Task[] };
+type Snapshot = { workspaceId: string; scope: string; project: string; tasks: Task[] };
 
 declare module "orca" {
   interface PluginRequests {
     "backlog.list": { input: null; output: Snapshot };
-    "backlog.start": { input: { workspaceId: string; id: string; openId: string | null }; output: "created" | "opened" | "partial" };
+    "backlog.start": { input: { workspaceId: string; scope: string; id: string; openId: string | null }; output: "created" | "opened" | "partial" };
   }
 }
 
@@ -52,6 +52,13 @@ async function refresh() {
 export function setup(context: PanelContext) {
   context.subscriptions.push(
     plugin.on("backlog.changed", refresh),
+    settings.onDidChange(({ key }) => {
+      if (key !== "backlogDir") return;
+      set(data, null);
+      set(selected, "");
+      set(launchMessage, "");
+      void refresh();
+    }),
     on("workspace.changed", ({ context: workspace }) => {
       if (workspace?.workspaceId === workspaceId && requestNumber > 0) return;
       workspaceId = workspace?.workspaceId;
@@ -70,7 +77,7 @@ async function start(snapshot: Snapshot, task: Task) {
   set(launching, true);
   set(launchMessage, "");
   try {
-    const action = await plugin.request("backlog.start", { workspaceId: snapshot.workspaceId, id: task.id, openId: task.link?.workspaceId ?? null });
+    const action = await plugin.request("backlog.start", { workspaceId: snapshot.workspaceId, scope: snapshot.scope, id: task.id, openId: task.link?.workspaceId ?? null });
     if (action === "created") set(launchMessage, `Codex запущен для ${task.id}.`);
     if (action === "partial") set(launchMessage, `Worktree для ${task.id} создан. Запустите Codex вручную.`);
     await refresh();
