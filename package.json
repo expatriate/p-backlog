@@ -38,6 +38,7 @@
   "files": [
     "dist/cli.js",
     "dist/web",
+    "dist/orca-tasks",
     "skill",
     "plugins/orca/README.md",
     "plugins/orca/orca-plugin.json",

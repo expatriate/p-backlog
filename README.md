@@ -124,6 +124,8 @@ worktree with instructions to run `backlog take`. **Открыть карточ�
 
 [Setup and troubleshooting in Russian](plugins/orca/README.md)
 
+A separate [Tasks source preview](plugins/orca/README.md#источник-для-tasks) requires an Orca build with [PR #26282](https://github.com/stablyai/orca/pull/26282).
+
 ## Where tasks live
 
 The backlog directory is `~/backlog`, or the path from the `BACKLOG_DIR` variable. Inside it, one

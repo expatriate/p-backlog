@@ -1,0 +1,19 @@
+{
+  "manifestVersion": 2,
+  "id": "p-backlog-tasks",
+  "name": "p-backlog Tasks (Preview)",
+  "version": "0.1.0",
+  "description": "Local p-backlog tasks for Orca builds with PR #26282.",
+  "license": "Apache-2.0",
+  "engines": { "orca": ">=1.4.246" },
+  "execution": "trusted-worker",
+  "main": "worker.mjs",
+  "capabilities": [{ "kind": "tasks:provide" }, { "kind": "settings:own" }],
+  "contributes": {
+    "taskSources": [{ "id": "backlog", "title": "p-backlog", "icon": "layers" }],
+    "settings": [
+      { "key": "backlogDir", "type": "string", "title": "Backlog directory", "default": "~/backlog", "maxLength": 4096 },
+      { "key": "port", "type": "integer", "title": "Local p-backlog web port", "default": 4317, "minimum": 1, "maximum": 65535 }
+    ]
+  }
+}

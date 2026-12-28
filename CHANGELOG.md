@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a separate p-backlog Tasks source preview for Orca builds with [PR #26282](https://github.com/stablyai/orca/pull/26282). The existing panel still works independently.
+
 ## 0.14.26
 
 - Statistics tabs start fetching the selected report while the interface loads. Quick returns reuse the project list while its graph checks are current.

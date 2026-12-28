@@ -2,11 +2,13 @@ import { execFileSync, execSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import packageManifest from "../../package.json";
 import { claudeStopHookFor } from "../../src/cli/agents/claude-hooks";
 import { freePort } from "../../src/cli/testing/free-port";
-import { gitCommitAll, makeGitRepo, makeTempDir, writeFiles } from "../../src/core/store/testing/temp-dirs";
+import { gitCommitAll, makeGitRepo, makeTempDir, projectFile, taskFile, writeFiles } from "../../src/core/store/testing/temp-dirs";
+import type { TaskSource } from "../../src/orca/worker";
 import { isolatedHomeEnv } from "../isolated-process";
 
 const repoRoot = join(import.meta.dirname, "../..");
@@ -60,6 +62,85 @@ function backlogRunner(env: NodeJS.ProcessEnv) {
       ? execFileSync(quoteForWindowsShell(backlogBin), args.map(quoteForWindowsShell), { ...options, env, encoding: "utf8", shell: true })
       : execFileSync(backlogBin, args, { ...options, env, encoding: "utf8" });
 }
+
+async function installedTaskSource(root: string) {
+  const dir = join(packageDir, "dist", "orca-tasks");
+  const manifest = JSON.parse(await readFile(join(dir, "orca-plugin.json"), "utf8"));
+  const worker: typeof import("../../src/orca/worker") = await import(pathToFileURL(join(dir, manifest.main)).href);
+  const sources = new Map<string, TaskSource>();
+  worker.default({
+    settings: { get: async () => ({ backlogDir: root, port: 8765 }) },
+    tasks: { registerSource: (id, handlers) => sources.set(id, handlers) },
+  });
+  const source = sources.get(manifest.contributes.taskSources[0].id);
+  if (!source) throw new Error("Missing task source");
+  return source;
+}
+
+describe("Orca Tasks из tarball", () => {
+  const context = { signal: new AbortController().signal };
+
+  it("перечитывает зависимости при открытии карточки и оставляет изменение статуса агенту", async () => {
+    const root = await makeTempDir();
+    const source = await installedTaskSource(root);
+    const task = taskFile("PB-1", { blockedBy: "[PB-2]", priority: "high" }, "Описание для поиска");
+    await writeFiles(root, {
+      "demo/project.md": projectFile("PB", [JSON.stringify(root)]),
+      "demo/PB-1.md": task,
+      "demo/PB-2.md": taskFile("PB-2"),
+      "demo/PB-3.md": taskFile("PB-3", { type: "epic" }),
+      "other/project.md": projectFile("OT", ["~/a", "~/b"]),
+      "other/OT-1.md": taskFile("OT-1", { priority: "high" }, "Описание для поиска"),
+      "hidden/project.md": projectFile("HD", [], { active: false }),
+      "hidden/HD-1.md": taskFile("HD-1"),
+    });
+    const initial = await source.list({ query: "PB-2", filters: {} }, context);
+    const blocker = initial.items.find((item) => item.title.startsWith("PB-2 "));
+    if (!blocker) throw new Error("Missing blocker");
+    const filtered = await source.list({ query: "поиска", filters: { project: "demo", priority: "high", status: "backlog" } }, context);
+    expect(filtered.items).toMatchObject([{ title: expect.stringContaining("PB-1"), startBlockedReason: expect.stringContaining("PB-2") }]);
+    const [blocked] = filtered.items;
+    if (!blocked) throw new Error("Missing blocked task");
+    expect(blocked).not.toHaveProperty("start");
+    await writeFiles(root, { "demo/PB-2.md": taskFile("PB-2", { status: "done" }) });
+    const detail = await source.get({ itemId: blocked.id }, context);
+    expect(detail.bodyMarkdown).toContain("Описание для поиска");
+    expect(detail.item).toMatchObject({ url: "http://localhost:8765/p/demo/t/PB-1", start: { projectPath: root, agentPrompt: expect.stringContaining("backlog take PB-1") } });
+    expect(detail.item.start?.agentPrompt).not.toContain("Описание для поиска");
+    expect(await readFile(join(root, "demo/PB-1.md"), "utf8")).toBe(task);
+    const page = await source.list({ query: "", filters: {} }, context);
+    expect(page.items.map(({ title }) => title.split(" ")[0]).sort()).toEqual(["OT-1", "PB-1", "PB-3"]);
+    expect(page.items.filter((item) => item.start).map(({ id }) => id)).toEqual([blocked.id]);
+    expect((await source.get({ itemId: blocker.id }, context)).item).not.toHaveProperty("start");
+    await writeFiles(root, { "demo/project.md": projectFile("PB", [], { active: false }) });
+    await expect(source.get({ itemId: blocked.id }, context)).rejects.toThrow();
+  });
+
+  it("старая ссылка не открывает одноимённую задачу из другого каталога", async () => {
+    const first = await makeTempDir();
+    const second = await makeTempDir();
+    for (const root of [first, second]) await writeFiles(root, { "demo/project.md": projectFile("PB"), "demo/PB-1.md": taskFile("PB-1") });
+    const original = await installedTaskSource(first);
+    const [linked] = (await original.list({ query: "", filters: {} }, context)).items;
+    if (!linked) throw new Error("Missing task");
+    const changed = await installedTaskSource(second);
+    await expect(changed.get({ itemId: linked.id }, context)).rejects.toThrow();
+  });
+
+  it.each([{ priority: "low" }, { status: "done" }])("продолжает список после изменения последней задачи страницы %o", async (changes) => {
+    const root = await makeTempDir();
+    const source = await installedTaskSource(root);
+    const ids = Array.from({ length: 105 }, (_, i) => `PB-${i + 1}`);
+    await writeFiles(root, { "demo/project.md": projectFile("PB"), ...Object.fromEntries(ids.map((id) => [`demo/${id}.md`, taskFile(id)])) });
+    const params = { query: "", filters: {} };
+    const first = await source.list(params, context);
+    if (!first.nextCursor) throw new Error("Missing next page");
+    await writeFiles(root, { "demo/PB-100.md": taskFile("PB-100", changes) });
+    const last = await source.list({ ...params, cursor: first.nextCursor }, context);
+    expect([...first.items, ...last.items].map(({ title }) => title.split(" ")[0])).toEqual(ids);
+    expect(last.nextCursor).toBeUndefined();
+  });
+});
 
 describe("путь нового пользователя из tarball", () => {
   it("установленный пакет содержит манифест Orca и файлы, которые он загружает", async () => {
