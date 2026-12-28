@@ -71,7 +71,6 @@ export const listEn: ListMessages = {
   blockedBadge: "blockers",
 
   epicPrefix: (label) => `Epic: ${label}`,
-  epicTitle: (id, title) => `${id} — ${title}`,
   epics: "Epics",
   anyEpic: "Any epic",
   noEpic: "No epic",

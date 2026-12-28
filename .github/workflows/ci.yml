@@ -47,7 +47,7 @@ jobs:
             browser: webkit
           - os: windows-latest
             browser: chromium
-    runs-on: ${{ matrix.os }}
+    runs-on: &matrix-runner ${{ matrix.os == 'macos-latest' && vars.P_BACKLOG_MACOS_INTEL == 'true' && 'macos-26-intel' || matrix.os }}
     timeout-minutes: 20
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
@@ -67,10 +67,10 @@ jobs:
         id: playwright-browsers
         with:
           path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
-          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-${{ matrix.browser }}
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-${{ matrix.browser }}
       - if: steps.playwright-browsers.outputs.cache-hit != 'true'
         run: npx playwright install ${{ matrix.browser }}
-      - run: bash scripts/ci-failure-tail.sh npx playwright test --project=${{ matrix.browser }} --no-deps
+      - run: bash scripts/ci-failure-tail.sh npx playwright test --project=${{ matrix.browser }} --no-deps ${{ runner.os == 'macOS' && runner.arch == 'X64' && '--workers=1' || '' }}
         shell: bash
       - if: failure()
         uses: actions/upload-artifact@v7
@@ -91,7 +91,7 @@ jobs:
             node: 24
           - os: ubuntu-latest
             node: 26
-    runs-on: ${{ matrix.os }}
+    runs-on: *matrix-runner
     timeout-minutes: 30
     steps:
       - run: git config --global core.autocrlf false
@@ -101,7 +101,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      - run: bash scripts/ci-failure-tail.sh npx vitest run
+      - run: bash scripts/ci-failure-tail.sh npx vitest run ${{ runner.os == 'macOS' && runner.arch == 'X64' && '--maxWorkers=2' || '' }}
         shell: bash
       - run: bash scripts/ci-failure-tail.sh npm run test:package
         shell: bash

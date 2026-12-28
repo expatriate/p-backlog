@@ -1,10 +1,68 @@
 import { execFile } from "node:child_process";
-import { delimiter } from "node:path";
+import { readdirSync, realpathSync, watch } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
 const taskIdPattern = /^[A-Z][A-Z0-9]{0,9}-[1-9]\d*$/;
 const path = [process.env.PATH, "/opt/homebrew/bin", "/usr/local/bin"].filter(Boolean).join(delimiter);
+
+const refreshDelayMs = 180;
+let watchedRoot;
+const watchers = [];
+let pendingRefresh;
+
+export function deactivate() {
+  clearTimeout(pendingRefresh);
+  for (const watcher of watchers.splice(0)) watcher.close();
+  watchedRoot = undefined;
+}
+
+function watchBacklog(orca, cwd) {
+  const configured = process.env.BACKLOG_DIR || "~/backlog";
+  const root = resolve(cwd, configured.replace(/^~(?:[\\/]|$)/, () => homedir() + sep));
+  if (watchedRoot === root) return;
+  deactivate();
+
+  function refresh() {
+    clearTimeout(pendingRefresh);
+    pendingRefresh = setTimeout(() => orca.panels.post("backlog.changed", null), refreshDelayMs);
+  }
+
+  function observe(directory, onChange) {
+    try {
+      const target = realpathSync(directory);
+      const watcher = watch(target, { persistent: false }, onChange);
+      watcher.on("error", (error) => {
+        watchedRoot = undefined;
+        orca.log(error.message);
+      });
+      watchers.push(watcher);
+    } catch (error) {
+      orca.log(error.message);
+    }
+  }
+
+  try {
+    const projects = readdirSync(root, { withFileTypes: true });
+    observe(root, (event, name) => {
+      if (event === "rename" && !name?.startsWith(".")) {
+        watchedRoot = undefined;
+        refresh();
+      }
+    });
+    for (const entry of projects) {
+      if (entry.name.startsWith(".") || !(entry.isDirectory() || entry.isSymbolicLink())) continue;
+      observe(join(root, entry.name), (_, file) => {
+        if (!file || file.endsWith(".md")) refresh();
+      });
+    }
+    watchedRoot = root;
+  } catch (error) {
+    orca.log(`Не удалось включить автообновление беклога: ${error.message}`);
+  }
+}
 
 async function openTasks(workspace, signal) {
   try {
@@ -23,22 +81,57 @@ async function openTasks(workspace, signal) {
   }
 }
 
+function localWorktrees(workspaces, projectId) {
+  return workspaces.filter((item) => item.projectId === projectId && item.kind === "worktree" && (!item.hostId || item.hostId === "local"));
+}
+
+function workspaceLinks(worktrees, saved, truncated) {
+  const worktreeIds = new Set(worktrees.map(({ id }) => id));
+  const links = new Map();
+  const linked = new Set();
+  for (const [id, link] of Object.entries(saved ?? {})) {
+    if (worktreeIds.has(link.workspaceId)) {
+      links.set(id, link);
+      linked.add(link.workspaceId);
+    }
+  }
+  if (truncated) return { links, worktreeIds };
+  for (const { id, name } of worktrees) {
+    const [taskId, title] = name.split(" · ", 2);
+    if (title && taskIdPattern.test(taskId) && !links.has(taskId) && !linked.has(id)) links.set(taskId, { workspaceId: id });
+  }
+  return { links, worktreeIds };
+}
+
 export default function activate(orca) {
-  const starting = new Set();
+  let pending = Promise.resolve();
+  function serialized(action) {
+    const result = pending.then(action);
+    pending = Promise.allSettled([result]);
+    return result;
+  }
+
   const host = (method, params) => orca.host.call(method, params);
 
   async function currentWorkspace() {
     const context = await host("workspace.readContext", {});
     if (!context?.workspaceId) throw new Error("Откройте репозиторий в Orca.");
-    const { workspaces } = await host("workspace.list", {});
+    const { workspaces, truncated } = await host("workspace.list", {});
     const workspace = workspaces.find(({ id }) => id === context.workspaceId);
     if (!workspace?.projectId || workspace.kind !== "worktree") throw new Error("Откройте Git-репозиторий в Orca.");
     if (workspace.hostId && workspace.hostId !== "local") throw new Error("Панель читает беклог в локальных worktree.");
-    return { workspace, workspaces };
+    const worktrees = localWorktrees(workspaces, workspace.projectId);
+    const key = `worktrees:${workspace.projectId}`;
+    const saved = await orca.storage.get(key);
+    const { links, worktreeIds } = workspaceLinks(worktrees, saved, truncated);
+    const save = () => orca.storage.set(key, Object.fromEntries(links));
+    if (!truncated && JSON.stringify(saved ?? {}) !== JSON.stringify(Object.fromEntries(links))) await save();
+    return { workspace, worktreeIds, links, save, truncated };
   }
 
   orca.panels.handle("backlog.list", async (_, { signal }) => {
-    const { workspace } = await currentWorkspace();
+    const { workspace, links } = await serialized(currentWorkspace);
+    watchBacklog(orca, workspace.path);
     const tasks = await openTasks(workspace, signal);
     return {
       workspaceId: workspace.id,
@@ -52,36 +145,57 @@ export default function activate(orca) {
         projectId,
         blocked,
         blockerIds: openBlockers.map(({ id }) => id),
+        link: links.get(id) ?? null,
       })),
     };
   });
 
-  orca.panels.handle("backlog.start", async (input, { signal }) => {
-    const { workspace, workspaces } = await currentWorkspace();
-    if (input?.workspaceId !== workspace.id) throw new Error("Рабочая область сменилась. Выберите задачу снова.");
-    if (typeof input.id !== "string" || !taskIdPattern.test(input.id)) throw new Error("Некорректный ID задачи.");
-    const key = `${workspace.projectId}:${input.id}`;
-    const alreadyOpened = workspaces.some(({ projectId, name }) => projectId === workspace.projectId && name.startsWith(`${input.id} · `));
-    if (starting.has(key) || alreadyOpened) throw new Error("Для этой задачи уже создаётся или открыт worktree в Orca.");
-    starting.add(key);
+  async function createWorkspace(task, { workspace, worktreeIds }) {
+    const name = `${task.id} · ${task.title.slice(0, 72)}`;
     try {
-      const tasks = await openTasks(workspace, signal);
-      const task = tasks.find(({ id }) => id === input.id);
-      if (!task || task.type === "epic" || task.blocked || task.status === "blocked") {
-        throw new Error("Задача сейчас недоступна для запуска. Обновите список.");
-      }
-      const current = await host("workspace.readContext", {});
-      if (current?.workspaceId !== workspace.id) throw new Error("Рабочая область сменилась. Выберите задачу снова.");
-      return await host("workspace.create", {
+      const { workspaceId } = await host("workspace.create", {
         projectId: workspace.projectId,
         hostId: "local",
-        name: `${task.id} · ${task.title.slice(0, 72)}`,
+        name,
         agent: "codex",
         prompt: `Возьми задачу ${task.id} через backlog take ${task.id}, прочитай её описание и инструкции репозитория. Если команда откажет, сообщи причину и остановись.`,
         open: true,
       });
-    } finally {
-      starting.delete(key);
+      return { workspaceId };
+    } catch (error) {
+      const { workspaces } = await host("workspace.list", {});
+      const added = localWorktrees(workspaces, workspace.projectId).filter((item) => !worktreeIds.has(item.id));
+      const reported = added.find(({ id }) => error.message?.endsWith(`the workspace was created: ${id}`));
+      const matching = added.filter((item) => item.name === name);
+      const created = reported ?? (matching.length === 1 ? matching[0] : undefined);
+      if (!created) throw error;
+      return { workspaceId: created.id, launchFailed: true };
     }
-  });
+  }
+
+  async function start(input, { signal }) {
+    signal.throwIfAborted();
+    if (typeof input?.id !== "string" || !taskIdPattern.test(input.id)) throw new Error("Некорректный ID задачи.");
+    const state = await currentWorkspace();
+    const { workspace, links } = state;
+    if (input.workspaceId !== workspace.id) throw new Error("Рабочая область сменилась. Выберите задачу снова.");
+    const link = links.get(input.id);
+    if (input.openId && input.openId !== link?.workspaceId) throw new Error("Worktree изменился. Обновите список.");
+    if (link) {
+      await host("workspace.open", { workspaceId: link.workspaceId });
+      return "opened";
+    }
+    if (state.truncated) throw new Error("Список рабочих областей неполный. Проверьте worktree в Orca.");
+    const tasks = await openTasks(workspace, signal);
+    const task = tasks.find(({ id }) => id === input.id);
+    if (!task || task.type === "epic" || task.blocked || task.status === "blocked") throw new Error("Задача сейчас недоступна для запуска. Обновите список.");
+    const current = await host("workspace.readContext", {});
+    if (current?.workspaceId !== workspace.id) throw new Error("Рабочая область сменилась. Выберите задачу снова.");
+    const created = await createWorkspace(task, state);
+    links.set(task.id, created);
+    await state.save();
+    return created.launchFailed ? "partial" : "created";
+  }
+
+  orca.panels.handle("backlog.start", (input, context) => serialized(() => start(input, context)));
 }

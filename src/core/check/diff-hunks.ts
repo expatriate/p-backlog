@@ -117,18 +117,16 @@ export function changedRanges(hunks: readonly Hunk[]): LineRange[] {
     let nextLine = hunk.newFirst;
     let run: ChangeRun | null = null;
     for (const { kind } of hunk.lines) {
-      if (run !== null && kind === "context") {
+      if (kind === "removed") {
+        run ??= { range: { from: nextLine - 1, to: nextLine }, added: false };
+        continue;
+      }
+      if (kind === "added") run = withAddedLine(run, nextLine);
+      else if (run !== null) {
         ranges.push(run.range);
         run = null;
       }
-      if (kind === "added") {
-        run = withAddedLine(run, nextLine);
-        nextLine++;
-      } else if (kind === "removed") {
-        run ??= { range: { from: nextLine - 1, to: nextLine }, added: false };
-      } else if (kind === "context") {
-        nextLine++;
-      }
+      nextLine++;
     }
     if (run !== null) ranges.push(run.range);
   }
@@ -145,14 +143,12 @@ export function modifiesLines(hunks: readonly Hunk[], lines: LineRange): boolean
   return hunks.some((hunk) => {
     let oldLine = hunk.oldFirst;
     for (const { kind } of hunk.lines) {
-      if (kind === "removed") {
-        if (oldLine >= lines.from && oldLine <= lines.to) return true;
-        oldLine++;
-      } else if (kind === "added") {
+      if (kind === "added") {
         if (oldLine > lines.from && oldLine <= lines.to) return true;
-      } else if (kind === "context") {
-        oldLine++;
+        continue;
       }
+      if (kind === "removed" && oldLine >= lines.from && oldLine <= lines.to) return true;
+      oldLine++;
     }
     return false;
   });
@@ -175,13 +171,11 @@ function lineInsideHunk(hunk: Hunk, oldLine: number): number {
   let oldAt = hunk.oldFirst;
   let newAt = hunk.newFirst;
   for (const { kind } of hunk.lines) {
-    if (kind === "added") {
-      newAt++;
-    } else if (kind === "removed" || kind === "context") {
+    if (kind !== "added") {
       if (oldAt === oldLine) return newAt;
       oldAt++;
-      if (kind === "context") newAt++;
     }
+    if (kind !== "removed") newAt++;
   }
   return newAt;
 }

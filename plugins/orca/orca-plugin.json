@@ -2,13 +2,13 @@
   "manifestVersion": 2,
   "id": "p-backlog",
   "name": "p-backlog",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Задачи текущего проекта из локального p-backlog и запуск Codex в отдельном worktree.",
   "license": "Apache-2.0",
   "engines": { "orca": ">=1.4.299" },
   "execution": "trusted-worker",
   "main": "worker.mjs",
-  "capabilities": [{ "kind": "workspace:read" }, { "kind": "workspace:create" }, { "kind": "agent:launch" }],
+  "capabilities": [{ "kind": "workspace:read" }, { "kind": "workspace:create" }, { "kind": "agent:launch" }, { "kind": "storage:own" }, { "kind": "workspace:write" }],
   "contributes": {
     "panels": [{ "id": "backlog", "title": "Беклог", "icon": "layers", "entry": "panel.tsx", "ui": "components" }]
   }

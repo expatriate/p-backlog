@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.14.27
+
+- Orca Tasks reuses unchanged task files for search and details and shares concurrent reads of the same backlog.
+- The Orca panel refreshes when local tasks change and keeps your search and selection.
+- The Orca panel reopens an existing worktree after a rename or a failed agent launch. Approve the new workspace and storage permissions when upgrading the panel.
+- Added a separate p-backlog Tasks source preview for Orca builds with [PR #26282](https://github.com/stablyai/orca/pull/26282). The existing panel still works independently.
+- Updated Hono and removed unused statistics and Git checks.
+
 ## 0.14.26
 
 - Statistics tabs start fetching the selected report while the interface loads. Quick returns reuse the project list while its graph checks are current.

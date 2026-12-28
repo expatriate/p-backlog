@@ -7,7 +7,7 @@ import { makeTask } from "../model/testing/make-task";
 import { JOURNAL_FILE } from "../store/journal";
 import { loadBacklog } from "../store/load";
 import { gitCommitAll, gitHead, gitRun, makeTempDir, projectFile, writeFiles } from "../store/testing/temp-dirs";
-import { graphHealth, projectGraphHealth } from "./graph-health";
+import { pinnedGraphHealth, projectGraphHealth } from "./graph-health";
 
 const CODE = ["export function one() {", "  return 1;", "}", ""].join("\n");
 const SYMBOLS = [{ name: "one", kind: "Function", from: 1, to: 3 }];
@@ -26,7 +26,7 @@ async function repoWithGraph(editedAfterBuild: readonly string[]): Promise<strin
   return repo;
 }
 
-describe("graphHealth", () => {
+describe("pinnedGraphHealth", () => {
   it.each([false, true])("считает символы второго репозитория и сохраняет их при недоступном первом графе (%s)", async (unreadable) => {
     const root = await makeTempDir();
     const first = await makeTempDir();
@@ -66,7 +66,7 @@ describe("graphHealth", () => {
     const total = 120;
     const pinned = Array.from({ length: total }, (_, i) => makeTask({ id: `SPA-${i + 1}`, source: i < total - 2 ? "src/a.ts:2" : "src/b.ts:2" }));
     const other = setImmediate("ready");
-    const health = graphHealth(repo, pinned);
+    const health = pinnedGraphHealth(repo, pinned);
     expect(await Promise.race([health, other])).toBe("ready");
     expect(await health).toEqual({ state: "fresh", pinned: total, resolved: 2 });
   });
@@ -74,13 +74,13 @@ describe("graphHealth", () => {
   it("граф, от которого ушла большая часть файлов с задачами, — устаревший, и символов он почти не находит", async () => {
     const repo = await repoWithGraph(["src/a.ts", "src/b.ts"]);
 
-    expect(await graphHealth(repo, tasks)).toEqual({ state: "stale", pinned: 3, resolved: 1 });
+    expect(await pinnedGraphHealth(repo, tasks)).toEqual({ state: "stale", pinned: 3, resolved: 1 });
   });
 
   it("одна свежая правка при актуальном графе не делает его устаревшим", async () => {
     const repo = await repoWithGraph(["src/a.ts"]);
 
-    expect(await graphHealth(repo, tasks)).toEqual({ state: "fresh", pinned: 3, resolved: 2 });
+    expect(await pinnedGraphHealth(repo, tasks)).toEqual({ state: "fresh", pinned: 3, resolved: 2 });
   });
 
   it("без графа и с графом чужой версии — отдельные состояния, задачи с source всё равно посчитаны", async () => {
@@ -88,8 +88,8 @@ describe("graphHealth", () => {
     const foreign = await makeTempDir();
     await makeGraphDb(foreign, [], { schemaVersion: 99 });
 
-    expect(await graphHealth(withoutGraph, tasks)).toEqual({ state: "none", pinned: 3, resolved: 0 });
-    expect(await graphHealth(foreign, tasks)).toEqual({ state: "unreadable", pinned: 3, resolved: 0 });
-    expect(await graphHealth(undefined, tasks)).toEqual({ state: "none", pinned: 3, resolved: 0 });
+    expect(await pinnedGraphHealth(withoutGraph, tasks)).toEqual({ state: "none", pinned: 3, resolved: 0 });
+    expect(await pinnedGraphHealth(foreign, tasks)).toEqual({ state: "unreadable", pinned: 3, resolved: 0 });
+    expect(await pinnedGraphHealth(undefined, tasks)).toEqual({ state: "none", pinned: 3, resolved: 0 });
   });
 });

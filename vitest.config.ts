@@ -13,7 +13,7 @@ const nodeBuiltinsStayExternal: Plugin = {
 
 const TEST_ENV = { TZ: "Europe/Moscow", ...ISOLATED_GIT_ENV };
 const SLOW_TEST_TIMEOUT = { testTimeout: 20_000 };
-const LONGER_TIMEOUT_ON_WINDOWS = process.platform === "win32" ? SLOW_TEST_TIMEOUT : {};
+const NODE_TEST_TIMEOUT = process.platform === "win32" || (process.platform === "darwin" && process.arch === "x64") ? SLOW_TEST_TIMEOUT : {};
 
 export default defineConfig({
   test: {
@@ -33,7 +33,7 @@ export default defineConfig({
           environment: "node",
           env: { ...TEST_ENV, ...PORT_GUARD_ENV },
           setupFiles: [PORT_GUARD_SETUP],
-          ...LONGER_TIMEOUT_ON_WINDOWS,
+          ...NODE_TEST_TIMEOUT,
         },
       },
       {

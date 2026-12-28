@@ -70,7 +70,6 @@ export const listRu = {
   blockedBadge: "блокеры",
 
   epicPrefix: (label: string): string => `Эпик: ${label}`,
-  epicTitle: (id: string, title: string): string => `${id} — ${title}`,
   epics: "Эпики",
   anyEpic: "Любой эпик",
   noEpic: "Без эпика",

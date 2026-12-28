@@ -3,6 +3,8 @@ import type { CommitUnit, FileLines, RepoCode } from "./types";
 import { churnWindowStart } from "./code-window";
 import { readCommitsSince, readLines, readUnits, type HistoryRange, type HistoryRead, type RepoRefs, type ScannedCommit } from "./git-code";
 
+export type CodeReportKind = "code" | "activity";
+
 export type RepoScan = {
   head: string;
   shallow: string | null;
@@ -15,12 +17,11 @@ export type RepoScan = {
 type ScanRequest = { refs: RepoRefs; now: Date; previous: RepoScan | undefined; activityOnly?: boolean; runningActivity?: Promise<RepoScan | null> | undefined };
 
 export function scanRepo(git: GitRunner, repo: string, { refs: { head, main, shallow = "" }, now, previous: cached, activityOnly, runningActivity }: ScanRequest) {
-  if (head === null) return { code: Promise.resolve(null), activity: Promise.resolve(null), effect: Promise.resolve(null) };
+  if (head === null) return { code: Promise.resolve(null), activity: Promise.resolve(null), snapshot: Promise.resolve(null) };
   const previous = cached?.shallow === shallow ? cached : undefined;
   if (previous && (activityOnly || previous.head === head) && previous.main === main) {
-    const effect = Promise.resolve(previous);
-    const code = activityOnly ? null : { ...previous, main: null, units: [] };
-    return { code: Promise.resolve(code), activity: effect, effect };
+    const snapshot = Promise.resolve(previous);
+    return { code: activityOnly ? Promise.resolve(null) : snapshot, activity: snapshot, snapshot };
   }
   const since = churnWindowStart(now);
   const readActivity = async (): Promise<RepoScan | null> => {
@@ -29,22 +30,21 @@ export function scanRepo(git: GitRunner, repo: string, { refs: { head, main, sha
   };
   const activity = runningActivity ?? readActivity();
   if (activityOnly) {
-    const effect = activity.then((changes) => (changes && previous ? { ...previous, main, units: changes.units } : null));
-    return { code: Promise.resolve(null), activity, effect };
+    const snapshot = activity.then((changes) => (changes && previous ? { ...previous, main, units: changes.units } : null));
+    return { code: Promise.resolve(null), activity, snapshot };
   }
   const code = Promise.all([
     extendHistory((range) => readCommitsSince(git, repo, since, { ...range, shallow }), head, historyOf(previous?.head, previous?.commits)),
     cached?.head === head && (previous || cached.lines.length > 0) ? cached.lines : readLines(git, repo, head),
   ]).then(([commits, lines]): RepoScan | null => (commits === null || lines === null ? null : { head, shallow, main: null, commits: windowOf(commits, since), lines, units: [] }));
-  const effect = Promise.all([code, activity]).then(([files, changes]): RepoScan | null => (files === null || changes === null ? null : { ...files, main, units: changes.units }));
-  return { code, activity, effect };
+  const snapshot = Promise.all([code, activity]).then(([files, changes]): RepoScan | null => (files === null || changes === null ? null : { ...files, main, units: changes.units }));
+  return { code, activity, snapshot };
 }
 
-export function repoCodeOf(scan: RepoScan, now: Date, activityOnly = false): RepoCode {
+export function repoCodeOf(scan: RepoScan, now: Date, kind: CodeReportKind): RepoCode {
   const since = churnWindowStart(now).getTime();
-  const units = inWindow(scan.units, since);
-  if (activityOnly) return { commits: [], lines: [], units };
-  return { commits: inWindow(scan.commits, since).map(({ paths }) => paths), lines: scan.lines, units };
+  if (kind === "activity") return { commits: [], lines: [], units: inWindow(scan.units, since) };
+  return { commits: inWindow(scan.commits, since).map(({ paths }) => paths), lines: scan.lines, units: [] };
 }
 
 function inWindow<T extends { date: string }>(entries: T[], since: number): T[] {

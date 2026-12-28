@@ -14,7 +14,7 @@ export type GraphHealth = { state: GraphState; pinned: number; resolved: number 
 
 export async function projectGraphHealth(project: Project, tasks: readonly Task[], home: string, root: string): Promise<GraphHealth> {
   const checkouts = await projectCheckouts(project, { home, onUnreadable: ignoreReadError, workingRoots: null });
-  const pinned = pinnedTasks(tasks.filter((task) => task.projectId === project.id));
+  const pinned = tasks.filter((task) => task.projectId === project.id && isReviewable(task) && sourceRange(task.source) !== null);
   if (project.repos.length <= 1 || checkouts.length === 0) return pinnedGraphHealth(checkouts[0]?.path, pinned);
 
   const marks = await readMarkCommits(root, project.id, ignoreReadError);
@@ -37,13 +37,9 @@ export async function projectGraphHealth(project: Project, tasks: readonly Task[
 
 function ignoreReadError(): void {}
 
-export function graphHealth(repo: string | undefined, tasks: readonly Task[]): Promise<GraphHealth> {
-  return pinnedGraphHealth(repo, pinnedTasks(tasks));
-}
-
 const TASKS_PER_TURN = 8;
 
-async function pinnedGraphHealth(repo: string | undefined, pinned: readonly Task[]): Promise<GraphHealth> {
+export async function pinnedGraphHealth(repo: string | undefined, pinned: readonly Task[]): Promise<GraphHealth> {
   const unusable = (state: GraphState): GraphHealth => ({ state, pinned: pinned.length, resolved: 0 });
   if (repo === undefined || !hasCodeGraph(repo)) return unusable("none");
   const graph = openCodeGraph(repo, "snapshot");
@@ -69,8 +65,4 @@ async function pinnedGraphHealth(repo: string | undefined, pinned: readonly Task
   } finally {
     graph.close();
   }
-}
-
-function pinnedTasks(tasks: readonly Task[]): Task[] {
-  return tasks.filter((task) => isReviewable(task) && sourceRange(task.source) !== null);
 }

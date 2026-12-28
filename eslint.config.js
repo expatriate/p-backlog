@@ -117,7 +117,11 @@ export default tseslint.config(
   {
     files: SOURCES,
     ignores: TESTS,
-    rules: { "@typescript-eslint/require-await": "error" },
+    rules: {
+      "@typescript-eslint/require-await": "error",
+      "@typescript-eslint/no-unnecessary-condition": "error",
+      "@typescript-eslint/no-unnecessary-type-arguments": "error",
+    },
   },
   {
     files: SOURCES,
