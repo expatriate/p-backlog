@@ -21,7 +21,7 @@ const PLUGINS = (Object.keys(PLUGIN_DESCRIPTIONS) as Language[]).map((language) 
 });
 const packageManifestSchema = z.object({ version: z.string(), license: z.string(), homepage: z.string() });
 const STOP_HOOK_SOURCE = "scripts/plugins/stop.mjs";
-const HOOKS = { hooks: { Stop: [{ hooks: [{ type: "command", command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/hooks/stop.mjs"] }] }] } };
+const HOOKS = { hooks: { Stop: [{ hooks: [{ type: "command", command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/stop.mjs"' }] }] } };
 
 export async function pluginFiles(repoRoot: string): Promise<Record<string, string | Buffer>> {
   const manifest = packageManifestSchema.parse(JSON.parse(await readFile(join(repoRoot, "package.json"), "utf8")));

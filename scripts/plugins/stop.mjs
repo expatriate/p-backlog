@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 
-const STOP_ARGS = ["hook", "stop", "--agent", "claude"];
+const agent = process.env.PLUGIN_ROOT && process.env.PLUGIN_ROOT === process.env.CLAUDE_PLUGIN_ROOT ? "codex" : "claude";
+const STOP_ARGS = ["hook", "stop", "--agent", agent];
 const ignoreClosedPipe = () => undefined;
 
 const backlog =
