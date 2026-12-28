@@ -155,18 +155,22 @@ test("перенос, сохранившийся после чужого отк�
 });
 
 test("два переноса подряд, первый медленно падает — его карточка возвращается с ошибкой, вторая остаётся на новом месте", async ({ page }) => {
+  const failing: PromiseWithResolvers<void> = Promise.withResolvers();
   await routeTaskPatch(page, "BRD-1", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    await failing.promise;
     await failWithDiskError(route);
   });
   await openBoardWith(page, "/p/board?view=board", ["Медленная", "Быстрая"]);
 
   await dragTo(page, column(page, "в беклоге").getByRole("link", { name: "Медленная" }), column(page, "в работе"));
   await dragTo(page, column(page, "в беклоге").getByRole("link", { name: "Быстрая" }), column(page, "заблокирована"));
+  const blockedCard = column(page, "заблокирована").getByRole("link", { name: "Быстрая" });
+  await expect(blockedCard).toBeVisible();
+  failing.resolve();
 
   await expect(page.getByRole("alert").filter({ hasText: "Не удалось перенести BRD-1" })).toBeVisible();
   await expect(column(page, "в беклоге").getByRole("link", { name: "Медленная" })).toBeVisible();
-  await expect(column(page, "заблокирована").getByRole("link", { name: "Быстрая" })).toBeVisible();
+  await expect(blockedCard).toBeVisible();
   await expect.poll(() => Promise.all([statusOnDisk("BRD-1"), statusOnDisk("BRD-2")])).toEqual(["backlog", "blocked"]);
 });
 
