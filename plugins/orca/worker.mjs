@@ -1,10 +1,68 @@
 import { execFile } from "node:child_process";
-import { delimiter } from "node:path";
+import { readdirSync, realpathSync, watch } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
 const taskIdPattern = /^[A-Z][A-Z0-9]{0,9}-[1-9]\d*$/;
 const path = [process.env.PATH, "/opt/homebrew/bin", "/usr/local/bin"].filter(Boolean).join(delimiter);
+
+const refreshDelayMs = 180;
+let watchedRoot;
+const watchers = [];
+let pendingRefresh;
+
+export function deactivate() {
+  clearTimeout(pendingRefresh);
+  for (const watcher of watchers.splice(0)) watcher.close();
+  watchedRoot = undefined;
+}
+
+function watchBacklog(orca, cwd) {
+  const configured = process.env.BACKLOG_DIR || "~/backlog";
+  const root = resolve(cwd, configured.replace(/^~(?:[\\/]|$)/, () => homedir() + sep));
+  if (watchedRoot === root) return;
+  deactivate();
+
+  function refresh() {
+    clearTimeout(pendingRefresh);
+    pendingRefresh = setTimeout(() => orca.panels.post("backlog.changed", null), refreshDelayMs);
+  }
+
+  function observe(directory, onChange) {
+    try {
+      const target = realpathSync(directory);
+      const watcher = watch(target, { persistent: false }, onChange);
+      watcher.on("error", (error) => {
+        watchedRoot = undefined;
+        orca.log(error.message);
+      });
+      watchers.push(watcher);
+    } catch (error) {
+      orca.log(error.message);
+    }
+  }
+
+  try {
+    const projects = readdirSync(root, { withFileTypes: true });
+    observe(root, (event, name) => {
+      if (event === "rename" && !name?.startsWith(".")) {
+        watchedRoot = undefined;
+        refresh();
+      }
+    });
+    for (const entry of projects) {
+      if (entry.name.startsWith(".") || !(entry.isDirectory() || entry.isSymbolicLink())) continue;
+      observe(join(root, entry.name), (_, file) => {
+        if (!file || file.endsWith(".md")) refresh();
+      });
+    }
+    watchedRoot = root;
+  } catch (error) {
+    orca.log(`Не удалось включить автообновление беклога: ${error.message}`);
+  }
+}
 
 async function openTasks(workspace, signal) {
   try {
@@ -73,6 +131,7 @@ export default function activate(orca) {
 
   orca.panels.handle("backlog.list", async (_, { signal }) => {
     const { workspace, links } = await serialized(currentWorkspace);
+    watchBacklog(orca, workspace.path);
     const tasks = await openTasks(workspace, signal);
     return {
       workspaceId: workspace.id,

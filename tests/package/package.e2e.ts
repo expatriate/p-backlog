@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import packageManifest from "../../package.json";
 import { claudeStopHookFor } from "../../src/cli/agents/claude-hooks";
 import { freePort } from "../../src/cli/testing/free-port";
@@ -64,7 +64,9 @@ function backlogRunner(env: NodeJS.ProcessEnv) {
 }
 
 async function panelHost(repo: string, failLaunch: boolean) {
-  const { default: activate } = await import(pathToFileURL(join(packageDir, "plugins/orca/worker.mjs")).href);
+  const { default: activate, deactivate } = await import(pathToFileURL(join(packageDir, "plugins/orca/worker.mjs")).href);
+  onTestFinished(deactivate);
+  const events: string[] = [];
   const workspace = { id: "main", projectId: "demo", name: "main", kind: "worktree", path: repo };
   const workspaces = [workspace];
   const storage = new Map<string, unknown>();
@@ -92,41 +94,57 @@ async function panelHost(repo: string, failLaunch: boolean) {
 
   function mount() {
     const handlers = new Map<string, (input: unknown, context: { signal: AbortSignal }) => Promise<unknown>>();
-    activate({ host: { call }, storage, panels: { handle: handlers.set.bind(handlers) } });
+    activate({ host: { call }, storage, panels: { handle: handlers.set.bind(handlers), post: (name: string) => events.push(name) } });
     return (method: string, openId: string | null = null) => {
       const handler = handlers.get(method);
       if (!handler) throw new Error(method);
       return handler({ workspaceId: workspace.id, id: "PB-1", openId }, { signal: new AbortController().signal });
     };
   }
-  return { mount, workspaces, opened };
+  return { mount, workspaces, opened, events };
 }
 
 describe.skipIf(isWindows)("Панель Orca из tarball", () => {
-  it.each([false, true])("сохраняет связь после переименования и перезапуска, сбой запуска %s", async (fail) => {
+  async function panelProject() {
     const root = await makeTempDir();
     const repo = await makeGitRepo(root, "demo");
     await writeFiles(root, { "tasks/demo/project.md": projectFile("PB", [JSON.stringify(repo)]), "tasks/demo/PB-1.md": taskFile("PB-1") });
-    vi.stubEnv("BACKLOG_DIR", join(root, "tasks"));
-    vi.stubEnv("PATH", isolatedEnv(root).PATH);
-    try {
-      const host = await panelHost(repo, fail);
-      expect(await host.mount()("backlog.start")).toBe(fail ? "partial" : "created");
-      const created = host.workspaces[1];
-      if (!created) throw new Error("Missing worktree");
-      created.name = "renamed";
-      const request = host.mount();
-      expect(await request("backlog.list")).toMatchObject({ tasks: [{ id: "PB-1", link: { workspaceId: created.id, ...(fail ? { launchFailed: true } : {}) } }] });
-      await request("backlog.start");
-      expect(host.opened).toEqual([created.id]);
-      expect(host.workspaces).toHaveLength(2);
-      host.workspaces.pop();
-      await expect(request("backlog.start", created.id)).rejects.toThrow("Worktree");
-      expect(host.workspaces).toHaveLength(1);
-      expect(await request("backlog.list")).toMatchObject({ tasks: [{ id: "PB-1", link: null }] });
-    } finally {
+    const env = isolatedEnv(root);
+    env.BACKLOG_DIR = join("..", "tasks");
+    vi.stubEnv("BACKLOG_DIR", env.BACKLOG_DIR);
+    vi.stubEnv("PATH", env.PATH);
+    onTestFinished(() => {
       vi.unstubAllEnvs();
-    }
+    });
+    return { repo, run: backlogRunner(env) };
+  }
+
+  it("подхватывает backlog take в открытом проекте", async () => {
+    const { repo, run } = await panelProject();
+    const host = await panelHost(repo, false);
+    const request = host.mount();
+    expect(await request("backlog.list")).toMatchObject({ tasks: [{ id: "PB-1", status: "backlog" }] });
+    run(["take", "PB-1"], { cwd: repo });
+    await expect.poll(() => host.events, { timeout: 5000 }).toContain("backlog.changed");
+    expect(await request("backlog.list")).toMatchObject({ tasks: [{ id: "PB-1", status: "in-progress" }] });
+  });
+
+  it.each([false, true])("сохраняет связь после переименования и перезапуска, сбой запуска %s", async (fail) => {
+    const { repo } = await panelProject();
+    const host = await panelHost(repo, fail);
+    expect(await host.mount()("backlog.start")).toBe(fail ? "partial" : "created");
+    const created = host.workspaces[1];
+    if (!created) throw new Error("Missing worktree");
+    created.name = "renamed";
+    const request = host.mount();
+    expect(await request("backlog.list")).toMatchObject({ tasks: [{ id: "PB-1", link: { workspaceId: created.id, ...(fail ? { launchFailed: true } : {}) } }] });
+    await request("backlog.start");
+    expect(host.opened).toEqual([created.id]);
+    expect(host.workspaces).toHaveLength(2);
+    host.workspaces.pop();
+    await expect(request("backlog.start", created.id)).rejects.toThrow("Worktree");
+    expect(host.workspaces).toHaveLength(1);
+    expect(await request("backlog.list")).toMatchObject({ tasks: [{ id: "PB-1", link: null }] });
   });
 });
 

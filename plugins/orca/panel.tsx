@@ -51,6 +51,7 @@ async function refresh() {
 
 export function setup(context: PanelContext) {
   context.subscriptions.push(
+    plugin.on("backlog.changed", refresh),
     on("workspace.changed", ({ context: workspace }) => {
       if (workspace?.workspaceId === workspaceId && requestNumber > 0) return;
       workspaceId = workspace?.workspaceId;
