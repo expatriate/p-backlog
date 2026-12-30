@@ -1,4 +1,4 @@
-import { errorCodeOrText } from "../../core/errors";
+import { errorCodeOrText, warnOnFailure } from "../../core/errors";
 import { attemptReportingFailure } from "../../core/store/fs-utils";
 import { AGENT_SPECS, AGENTS, agentVoice, detectAgents, type Agent, type AgentDetection, type AgentVoice } from "../agents/agent";
 import { installAgentHook, removeAgentHook } from "../agents/agent-hooks";
@@ -26,7 +26,11 @@ async function runSetup(args: string[], io: CliIo): Promise<ExitCode> {
   const installed = installedAgents(io);
   const agents = await targetAgents(options.agent, installed, io);
   const outcomes: boolean[] = [];
-  for (const agent of agents) outcomes.push(options["remove-manual"] ? await removeManualSetup(agent, { removing: agents, installed }, io) : await setUpAgent(agent, io));
+  for (const agent of agents) {
+    const work = options["remove-manual"] ? removeManualSetup(agent, { removing: agents, installed }, io) : setUpAgent(agent, io);
+    const result = await warnOnFailure(work, agentVoice(agent, io).warn, (reason) => io.cli.commandFailed("setup", reason));
+    outcomes.push(result ?? false);
+  }
   const serviceCode = options.service ? await installService(io) : EXIT.ok;
   return outcomes.every(Boolean) ? serviceCode : EXIT.failed;
 }
@@ -54,7 +58,7 @@ async function setUpAgent(agent: Agent, io: CliIo): Promise<boolean> {
     return true;
   }
   if (!(await installAgentSkill(agent, io, voice))) return false;
-  const hook = await installAgentHook(agent, io);
+  const hook = await installAgentHook(agent, { ...io, warn: voice.warn });
   const reported = reportHook(hook, AGENT_SPECS[agent].hookConfigPath(io), io, voice);
   const { label, hookApprovalCommand } = AGENT_SPECS[agent];
   if (hookApprovalCommand !== null && (hook === "added" || hook === "updated")) voice.print(io.cli.hookApproval(label, hookApprovalCommand));
@@ -111,7 +115,8 @@ async function removeManualSetup(agent: Agent, removal: ManualRemoval, io: CliIo
   const voice = agentVoice(agent, io);
   const skillSettled = await removeSkillLinkUnlessShared(agent, removal, io);
   const legacySettled = await removeLegacySkillLinks(agent, io, voice);
-  const hookRemoved = reportHookRemoval(await removeAgentHook(agent, io), AGENT_SPECS[agent].hookConfigPath(io), io, voice);
+  const hook = await removeAgentHook(agent, { ...io, warn: voice.warn });
+  const hookRemoved = reportHookRemoval(hook, AGENT_SPECS[agent].hookConfigPath(io), io, voice);
   return skillSettled && legacySettled && hookRemoved;
 }
 
