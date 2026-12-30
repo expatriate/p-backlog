@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { journalEventSchema, type JournalEvent, type ProjectJournal } from "../journal/events";
 import type { PathErrorHandler } from "../errors";
 import { SECOND_MS } from "../model/dates";
-import { FileBusyError, withWriteLock } from "./file-lock";
+import { withAvailableLocks, withWriteLock } from "./file-lock";
 import type { AfterPublish } from "./atomic-write";
 import { BLOCKED_RETRIES_TOTAL_MS } from "./fs-utils";
 import { appendJsonLines, readJsonLines, type JsonLines } from "./json-lines";
@@ -39,14 +39,9 @@ export async function appendDerivedJournalEvents(projectDir: string, derive: (pr
   }
 }
 
-async function appendWaitingForLock(path: string, events: readonly JournalEvent[], afterPublish: AfterPublish): Promise<void> {
-  try {
-    await withWriteLock(path, (underLock) => appendJsonLines(path, events, underLock), { ...afterPublish, waitLimitMs: JOURNAL_LOCK_WAIT_MS });
-  } catch (error) {
-    if (!(error instanceof FileBusyError)) throw error;
-    // A command must not hang on a stuck journal lock; the wait above outlasts a rewrite with all its Windows rename retries.
-    await appendJsonLines(path, events, afterPublish);
-  }
+function appendWaitingForLock(path: string, events: readonly JournalEvent[], afterPublish: AfterPublish): Promise<void> {
+  // Append even after the compaction deadline if Windows still refuses access to the lock.
+  return withAvailableLocks([path], () => appendJsonLines(path, events, afterPublish), { ...afterPublish, waitLimitMs: JOURNAL_LOCK_WAIT_MS });
 }
 
 export type JournalWriter = (projectDir: string, events: readonly JournalEvent[]) => Promise<void>;

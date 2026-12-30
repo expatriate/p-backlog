@@ -227,10 +227,7 @@ async function refreshIfHeld(lock: string, token: string): Promise<void> {
 
 async function release({ lock, token, stopRefreshing }: HeldLock): Promise<void> {
   await stopRefreshing();
-  await orWhenBlocked(
-    retryWhileBlockedOnWindows(async () => {
-      if ((await readTextOrNull(lock)) === token) await rm(lock, { force: true });
-    }),
-    undefined,
-  );
+  await retryWhileBlockedOnWindows(async () => {
+    if ((await readTextOrNull(lock)) === token) await rm(lock, { force: true });
+  });
 }
