@@ -1,3 +1,4 @@
+import "./testing/mock-lock-release";
 import { readFile, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -14,16 +15,11 @@ import { reserveIssuedUpTo } from "./projects";
 import { sweepClosed } from "./sweep";
 import { makeTempDir, projectFile, taskFile, writeFiles } from "./testing/temp-dirs";
 import { failOnPathError } from "./testing/path-errors";
-import { failingLockRelease } from "./testing/locks";
+import { lockPathOf, failingLockRelease } from "./testing/locks";
 
 const RU = coreMessages("ru");
 
 vi.mock("./file-lock", async (importOriginal) => (await import("./testing/lock-wait")).fileLockWithShortWait(await importOriginal<typeof import("./file-lock")>()));
-
-vi.mock("./fs-utils", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./fs-utils")>();
-  return { ...actual, readTextOrNull: vi.fn(actual.readTextOrNull) };
-});
 
 vi.mock("./projects", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./projects")>();
@@ -424,7 +420,7 @@ describe("sweepClosed", () => {
     expect(report.deleted).toEqual(["SPA-1"]);
     expect(await exists(join(root, "spa/SPA-1.md"))).toBe(false);
     expect((await readJournal(join(root, "spa"), "spa")).events).toContainEqual(expect.objectContaining({ kind: "deleted", task: "SPA-1" }));
-    expect(reported).toEqual([join(root, "spa/SPA-1.md")]);
+    expect(reported).toEqual([lockPathOf(join(root, "spa/SPA-1.md"))]);
   });
 
   it("номер не зарезервирован — проход не удаляет задачи этого проекта", async () => {

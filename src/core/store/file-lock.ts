@@ -41,14 +41,17 @@ type Holder = { token: string; changedAt: number };
 
 type HolderOutcome = Holder | Refusal | null;
 
-export function lockPathOf(path: string): string {
+function lockPathOf(path: string): string {
   return join(dirname(path), `.${basename(path)}.lock`);
 }
 
 export async function withWriteLock<T>(path: string, write: (afterPublish: AfterPublish) => Promise<T>, { onErrorAfterPublish, ...options }: AfterPublish & LockOptions): Promise<T> {
-  const held = await acquire(path, options);
-  if (held instanceof Refusal) throw held.error;
-  return releasingAfter([held], () => write({ onErrorAfterPublish }), onErrorAfterPublish);
+  return withLockScope(onErrorAfterPublish, async (register) => {
+    const acquired = await acquire(path, options);
+    if (acquired instanceof Refusal) throw acquired.error;
+    register(acquired);
+    return write({ onErrorAfterPublish });
+  });
 }
 
 export async function withAvailableLocks<T>(
@@ -56,36 +59,35 @@ export async function withAvailableLocks<T>(
   action: (locked: ReadonlySet<string>) => Promise<T>,
   { waitLimitMs = DEFAULT_WAIT_LIMIT_MS, onErrorAfterPublish }: AfterPublish & LockOptions,
 ): Promise<T> {
-  const held: HeldLock[] = [];
   const giveUpAt = Date.now() + waitLimitMs;
-  return releasingAfter(
-    held,
-    async () => {
-      for (const path of [...paths].sort()) {
-        try {
-          const acquired = await acquire(path, { waitLimitMs: giveUpAt - Date.now() });
-          if (!(acquired instanceof Refusal)) held.push(acquired);
-        } catch (error) {
-          if (!(error instanceof FileBusyError)) throw error;
-        }
+  return withLockScope(onErrorAfterPublish, async (register) => {
+    const locked = new Set<string>();
+    for (const path of [...new Set(paths)].sort()) {
+      try {
+        const acquired = await acquire(path, { waitLimitMs: giveUpAt - Date.now() });
+        if (acquired instanceof Refusal) continue;
+        register(acquired);
+        locked.add(acquired.path);
+      } catch (error) {
+        if (!(error instanceof FileBusyError)) throw error;
       }
-      return action(new Set(held.map(({ path }) => path)));
-    },
-    onErrorAfterPublish,
-  );
+    }
+    return action(locked);
+  });
 }
 
-async function releasingAfter<T>(held: readonly HeldLock[], action: () => Promise<T>, onErrorAfterPublish: PathErrorHandler): Promise<T> {
+async function withLockScope<T>(onReleaseError: PathErrorHandler, action: (register: (lock: HeldLock) => void) => Promise<T>): Promise<T> {
+  const held: HeldLock[] = [];
   let result: T;
   let firstReportFailure: { error: unknown } | undefined;
   try {
-    result = await action();
+    result = await action((lock) => held.push(lock));
   } finally {
-    const failures = await Promise.all(held.map((lock) => release(lock).catch((error: unknown) => ({ path: lock.path, error }))));
+    const failures = await Promise.all(held.map((acquired) => release(acquired).catch((error: unknown) => ({ path: acquired.lock, error }))));
     for (const failure of failures) {
       if (!failure) continue;
       try {
-        onErrorAfterPublish(failure.path, failure.error);
+        onReleaseError(failure.path, failure.error);
       } catch (error) {
         firstReportFailure ??= { error };
       }

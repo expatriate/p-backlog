@@ -17,6 +17,7 @@ export const cliEn: CliMessages = {
   invalidProbability: (value) => `Probability must be a whole number from 0 to 100, got "${value}"`,
   invalidProbabilityFilter: (value) => `--probability expects an inclusive range (20..80, ..80 or 20..) with bounds from 0 to 100, or none, got "${value}"`,
   commandFailed: (name, reason) => `Command ${name} failed: ${reason}`,
+  runWarning: (path, error) => `Problem while recording the run (${path}): ${error}`,
   runNotRecorded: (error) => `Could not record the run: ${error}`,
   sweepConflicts: (ids) => `Tasks changed while closed tasks were swept, the sweep will run again in a day: ${ids}`,
   sweepInvalid: (detail) => `The closed-task sweep could not update tasks, fix the files: ${detail}`,

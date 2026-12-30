@@ -8,7 +8,7 @@ import { FileBusyError, withAvailableLocks, withWriteLock } from "./file-lock";
 import { appendJournal, readJournal } from "./journal";
 import { failingEvery, failingOnce } from "./testing/fs-failures";
 import { SHORT_LOCK_WAIT } from "./testing/lock-wait";
-import { withLockFailingOnPathError } from "./testing/locks";
+import { lockPathOf, withLockFailingOnPathError } from "./testing/locks";
 import { asIfOnWindows } from "./testing/platform";
 import { makeTempDir } from "./testing/temp-dirs";
 import { failOnPathError } from "./testing/path-errors";
@@ -68,7 +68,7 @@ describe("блокировка файла", () => {
     const result = await asIfOnWindows(() => failingEvery(rm, endingWith(".SPA-1.md.lock"), write, { code: "EBUSY" }));
 
     expect(result).toBe("записано");
-    expect(errors).toMatchObject([{ target: path, error: { code: "EBUSY" } }]);
+    expect(errors).toMatchObject([{ target: lockPathOf(path), error: { code: "EBUSY" } }]);
   });
 
   it("на Windows событие попадает в журнал один раз, даже если доступ к блокировке так и не появился", async () => {
@@ -85,10 +85,10 @@ describe("блокировка файла", () => {
     const paths = ["T-1.md", "T-2.md"].map((name) => join(dir, name));
     const reported: string[] = [];
 
-    const result = await failingOnce(readFile, endingWith(".T-1.md.lock"), () => withAvailableLocks(paths, async () => "записано", { onErrorAfterPublish: (path) => reported.push(path) }));
+    const result = await failingOnce(rm, endingWith(".T-1.md.lock"), () => withAvailableLocks(paths, async () => "записано", { onErrorAfterPublish: (path) => reported.push(path) }));
 
     expect(result).toBe("записано");
-    expect(reported).toEqual([join(dir, "T-1.md")]);
+    expect(reported).toEqual([lockPathOf(join(dir, "T-1.md"))]);
     expect(await withLockFailingOnPathError(join(dir, "T-2.md"), async () => "свободен", SHORT_LOCK_WAIT)).toBe("свободен");
   });
 
@@ -99,10 +99,10 @@ describe("блокировка файла", () => {
       throw new Error("injected write");
     };
 
-    const outcome = failingOnce(readFile, endingWith(".SPA-1.md.lock"), () => withWriteLock(path, failingWrite, { onErrorAfterPublish: (target) => reported.push(target) }));
+    const outcome = failingOnce(rm, endingWith(".SPA-1.md.lock"), () => withWriteLock(path, failingWrite, { onErrorAfterPublish: (target) => reported.push(target) }));
 
     await expect(outcome).rejects.toThrow("injected write");
-    expect(reported).toEqual([path]);
+    expect(reported).toEqual([lockPathOf(path)]);
   });
 
   it.each(["успех", "ошибка"])("уведомляет обо всех сбоях снятия, когда сам обработчик падает, исход записи — %s", async (outcome) => {
@@ -119,10 +119,10 @@ describe("блокировка файла", () => {
       throw reportError;
     };
 
-    const result = failingEvery(readFile, endingWith(".lock"), () => withAvailableLocks(paths, write, { onErrorAfterPublish }));
+    const result = failingEvery(rm, endingWith(".lock"), () => withAvailableLocks(paths, write, { onErrorAfterPublish }));
 
     await expect(result).rejects.toBe(writeError ?? reportError);
-    expect(reported).toEqual(paths);
+    expect(reported).toEqual(paths.map(lockPathOf));
   });
 
   it("на Windows постоянный отказ в создании блокировки по истечении предела выдаётся как есть, а не как «занято»", async () => {

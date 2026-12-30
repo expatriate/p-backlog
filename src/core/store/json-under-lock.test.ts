@@ -1,17 +1,13 @@
+import "./testing/mock-lock-release";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { updateJsonUnderLock } from "./json-under-lock";
 import { SHORT_LOCK_WAIT } from "./testing/lock-wait";
-import { failingLockRelease, withLockFailingOnPathError } from "./testing/locks";
+import { lockPathOf, failingLockRelease, withLockFailingOnPathError } from "./testing/locks";
 import { makeTempDir } from "./testing/temp-dirs";
 import { failOnPathError } from "./testing/path-errors";
-
-vi.mock("./fs-utils", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./fs-utils")>();
-  return { ...actual, readTextOrNull: vi.fn(actual.readTextOrNull) };
-});
 
 const countsSchema = z.record(z.string(), z.number());
 
@@ -35,7 +31,7 @@ describe("updateJsonUnderLock", () => {
 
     expect(outcome).toBe("written");
     expect(JSON.parse(await readFile(path, "utf8"))).toEqual({ hooks: 2 });
-    expect(reported).toEqual([path]);
+    expect(reported).toEqual([lockPathOf(path)]);
   });
 
   it("занятый другим процессом файл не меняется, а вызывающий получает FileBusyError", async () => {

@@ -1,17 +1,18 @@
+import "./testing/mock-lock-release";
 import { mkdir, readdir, readFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { withFile } from "./fs-utils";
 import { deleteProject, reserveIssuedUpTo, setProjectActive } from "./projects";
 import { failingOnce } from "./testing/fs-failures";
-import { failingLockRelease } from "./testing/locks";
+import { lockPathOf, failingLockRelease } from "./testing/locks";
 import { makeTempDir, projectFile, taskFile, writeFiles } from "./testing/temp-dirs";
 import { loadBacklog } from "./load";
 import { failOnPathError } from "./testing/path-errors";
 
 vi.mock("./fs-utils", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./fs-utils")>();
-  return { ...actual, withFile: vi.fn(actual.withFile), readTextOrNull: vi.fn(actual.readTextOrNull) };
+  return { ...actual, withFile: vi.fn(actual.withFile) };
 });
 
 describe("проекты", () => {
@@ -40,7 +41,7 @@ describe("проекты", () => {
 
     expect(result).toMatchObject({ ok: true, changed: true });
     expect((await loadBacklog(root)).projects.map((project) => project.active)).toEqual([false]);
-    expect(reported).toEqual([join(root, "spa/project.md")]);
+    expect(reported).toEqual([lockPathOf(join(root, "spa/project.md"))]);
   });
 
   it.skipIf(process.platform === "win32")("сбой синхронизации каталога после правки project.md не превращает записанную правку в ошибку, сбой — в onError", async () => {

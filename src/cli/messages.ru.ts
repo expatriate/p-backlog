@@ -17,6 +17,7 @@ export const cliRu = {
   invalidProbability: (value: string): string => `Вероятность должна быть целым числом от 0 до 100, получено «${value}»`,
   invalidProbabilityFilter: (value: string): string => `Для --probability укажите диапазон включительно (20..80, ..80 или 20..) с границами от 0 до 100 или none. Получено «${value}»`,
   commandFailed: (name: string, reason: string): string => `Команда ${name} не выполнена: ${reason}`,
+  runWarning: (path: string, error: string) => `При записи запуска возникла ошибка (${path}): ${error}`,
   runNotRecorded: (error: string): string => `Не удалось записать запуск: ${error}`,
   sweepConflicts: (ids: string): string => `Задачи менялись во время уборки закрытых, она повторится через сутки: ${ids}`,
   sweepInvalid: (detail: string): string => `Уборка закрытых не смогла обновить задачи, исправьте файлы: ${detail}`,

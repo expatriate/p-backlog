@@ -4,11 +4,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import { createdEvent } from "../journal/events";
 import { makeTask } from "../model/testing/make-task";
-import { FileBusyError, lockPathOf } from "./file-lock";
+import { FileBusyError } from "./file-lock";
 import { readBytesOrNull, readTextOrNull } from "./fs-utils";
 import { appendDerivedJournalEvents, appendJournal, JOURNAL_FILE, JOURNAL_LOCK_WAIT_MS, readJournal, readJournals } from "./journal";
 import { compactJournal } from "./journal-compaction";
-import { withLockFailingOnPathError } from "./testing/locks";
+import { lockPathOf, withLockFailingOnPathError } from "./testing/locks";
 import { makeTempDir, writeFiles } from "./testing/temp-dirs";
 import { failOnPathError } from "./testing/path-errors";
 

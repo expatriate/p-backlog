@@ -1,3 +1,4 @@
+import "./testing/mock-lock-release";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -13,14 +14,9 @@ import { createTask } from "./create";
 import { sweepClosed } from "./sweep";
 import { makeTempDir, projectFile, taskFile, writeFiles } from "./testing/temp-dirs";
 import { failOnPathError } from "./testing/path-errors";
-import { failingLockRelease } from "./testing/locks";
+import { lockPathOf, failingLockRelease } from "./testing/locks";
 import { updateTask } from "./testing/update-task";
 import { updateTaskInIndex, type TaskChanges } from "./update";
-
-vi.mock("./fs-utils", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./fs-utils")>();
-  return { ...actual, readTextOrNull: vi.fn(actual.readTextOrNull) };
-});
 
 const NOW = new Date("2026-09-18T12:00:00Z");
 
@@ -93,7 +89,7 @@ describe("updateTask", () => {
 
     expect(result).toMatchObject({ ok: true, task: { priority: "high" } });
     expect((await readJournal(join(root, "spa"), "spa")).events).toContainEqual(expect.objectContaining({ task: "SPA-2", kind: "priority", to: "high" }));
-    expect(reported).toEqual([join(root, "spa/SPA-2.md")]);
+    expect(reported).toEqual([lockPathOf(join(root, "spa/SPA-2.md"))]);
   });
 
   it("меняет поля, сохраняет неизвестные и возвращает новую версию", async () => {

@@ -1,3 +1,4 @@
+import "./testing/mock-lock-release";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -7,11 +8,11 @@ import { readRuns } from "./testing/runs";
 import { makeTempDir, writeFiles } from "./testing/temp-dirs";
 import { failOnPathError } from "./testing/path-errors";
 import { failingOnce } from "./testing/fs-failures";
-import { failingLockRelease } from "./testing/locks";
+import { lockPathOf, failingLockRelease } from "./testing/locks";
 
 vi.mock("./fs-utils", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./fs-utils")>();
-  return { ...actual, withFile: vi.fn(actual.withFile), readTextOrNull: vi.fn(actual.readTextOrNull) };
+  return { ...actual, withFile: vi.fn(actual.withFile) };
 });
 
 const RUN: CliRun = { at: "2026-09-20T10:00:00+03:00", command: "list", cwd: "/tmp/repo", ms: 12, rssMb: 80.5, exitCode: 0 };
@@ -85,7 +86,7 @@ describe("журнал запусков CLI", () => {
     await failingLockRelease(join(root, RUNS_FILE), () => appendRun(root, RUN, (path) => reported.push(path)));
 
     expect(await readRuns(root)).toEqual([RUN]);
-    expect(reported).toEqual([join(root, RUNS_FILE)]);
+    expect(reported).toEqual([lockPathOf(join(root, RUNS_FILE))]);
   });
 
   it("сбой снятия блокировки после обрезки не выдаёт обрезанный журнал за необрезанный, сбой — в onError", async () => {
@@ -98,7 +99,7 @@ describe("журнал запусков CLI", () => {
 
     expect(removed).toBe(1);
     expect(await readRuns(root)).toEqual([RUN]);
-    expect(reported).toEqual([join(root, RUNS_FILE)]);
+    expect(reported).toEqual([lockPathOf(join(root, RUNS_FILE))]);
   });
 
   it("обрезка убирает запуски старше окна хранения, файл без старых строк не переписывает", async () => {
