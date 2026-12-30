@@ -19,7 +19,15 @@ export const transcriptStateSchema = z.object({
   lastMessageTokens: tokenCountsSchema.nullable().optional(),
   pending: z.record(z.string(), estimatedKindSchema),
   pendingEstimates: z.array(z.object({ kind: estimatedKindSchema, chars: z.number(), slot: z.string(), cwd: z.string() })),
-  codex: z.object({ cwd: z.string(), total: tokenCountsSchema.nullable(), desktopCommandEvents: z.literal(true).optional(), toolDirectories: z.record(z.string(), z.string()).optional() }).optional(),
+  codex: z
+    .object({
+      turns: z.array(z.object({ id: z.string(), model: z.string(), hookOpen: z.boolean() })).optional(),
+      cwd: z.string(),
+      total: tokenCountsSchema.nullable(),
+      desktopCommandEvents: z.literal(true).optional(),
+      toolDirectories: z.record(z.string(), z.string()).optional(),
+    })
+    .optional(),
 });
 
 export type UsageBucket = z.infer<typeof usageBucketSchema>;

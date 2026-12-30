@@ -13,7 +13,7 @@ import type { TranscriptState, UsageBucket } from "../stats/cost/usage-state";
 type CodexState = NonNullable<TranscriptState["codex"]>;
 type UsageContext = Pick<UsageBucket, "slot" | "cwd" | "model">;
 
-const ROLLOUT_MARKERS = /"type"\s*:\s*"(?:session_meta|turn_context|token_count|item_completed|message|function_call(?:_output)?|custom_tool_call(?:_output)?)"/u;
+const ROLLOUT_MARKERS = /"type"\s*:\s*"(?:session_meta|task_started|turn_context|token_count|item_completed|message|function_call(?:_output)?|custom_tool_call(?:_output)?)"/u;
 const INLINE_SHELL_FIELDS = /\b(cmd|workdir)\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`)/gu;
 const APP_TOOL_CALL = /\btools\.(\w+)\s*\(/gu;
 const SKILL_READER = /^\s*(?:cat|sed|head|tail|nl|Get-Content)\b/iu;
@@ -66,15 +66,28 @@ export function attributeCodexLine(line: string, state: TranscriptState): UsageB
   if (event === null) return [];
   const codex = (state.codex ??= { cwd: "", total: null });
   const { type, timestamp, payload } = event;
-  if (type === "session_meta" || type === "turn_context") {
+  const { turn_id: turnId } = payload;
+  if (type === "session_meta" || type === "turn_context" || (type === "event_msg" && payload.type === "task_started")) {
     if (type === "session_meta" && payload.originator === "Codex Desktop" && payload.history_mode === "paginated") codex.desktopCommandEvents = true;
     codex.cwd = payload.cwd ?? codex.cwd;
     state.lastModel = payload.model ?? state.lastModel;
+    if (codex.desktopCommandEvents && typeof turnId === "string") {
+      const turns = (codex.turns ??= []);
+      const current = turns.at(-1);
+      const model = state.lastModel ?? "unknown";
+      if (current?.id === turnId) current.model = model;
+      else turns.push({ id: turnId, model, hookOpen: state.hookOpen });
+    }
     return [];
   }
   const context = { cwd: codex.cwd, model: state.lastModel ?? "unknown", slot: slotOf(timestamp) };
   if (type === "event_msg" && payload.type === "token_count") return tokenBuckets(payload, state, codex, context);
-  if (type === "event_msg" && payload.type === "item_completed" && codex.desktopCommandEvents && !state.hookOpen) return desktopCommandBuckets(payload, context);
+  if (type === "event_msg" && payload.type === "item_completed" && codex.desktopCommandEvents) {
+    const turn = typeof turnId === "string" ? codex.turns?.findLast(({ id }) => id === turnId) : undefined;
+    if (turn?.hookOpen ?? state.hookOpen) return [];
+    if (turn) context.model = turn.model;
+    return desktopCommandBuckets(payload, context);
+  }
   if (type === "response_item") return responseBuckets(payload, state, codex, context);
   return [];
 }
@@ -123,6 +136,8 @@ function responseBuckets(payload: z.infer<typeof rolloutSchema>["payload"], stat
       const message = messageSchema.safeParse(payload);
       if (!message.success || message.data.role !== "user") return [];
       state.hookOpen = message.data.content.some(({ text }) => isBacklogPrompt(text?.trim() ?? ""));
+      const turn = codex.turns?.at(-1);
+      if (turn) turn.hookOpen = state.hookOpen;
       return state.hookOpen ? [{ ...context, kind: "hook", tokens: ZERO_TOKENS, hookTurns: 1 }] : [];
     }
     case "function_call":
