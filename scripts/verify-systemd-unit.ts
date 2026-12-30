@@ -1,6 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_PORT } from "../src/core/server-address";
 import { systemdUnit } from "../src/cli/service/systemd";
 
 const unitDir = mkdtempSync(join(tmpdir(), "p-backlog-systemd-"));
@@ -11,7 +12,7 @@ writeFileSync(
     home: "/home/ci",
     env: { PATH: "/usr/bin:/bin" },
     backlogRoot: "/home/ci/backlog",
-    port: 4317,
+    port: DEFAULT_PORT,
     nodePath: process.execPath,
     cliPath: join(import.meta.dirname, "..", "dist", "cli.js"),
   }),

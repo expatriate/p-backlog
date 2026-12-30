@@ -1,7 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-condition -- jsdom lacks these DOM methods although the DOM types declare them */
 import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
-import { forgetValuesKeptWithoutStorage } from "../ui/use-stored-value";
 
 class ResizeObserverStub {
   observe(): void {}
@@ -40,6 +39,5 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   localStorage.clear();
-  forgetValuesKeptWithoutStorage();
   hoverNone.matches = false;
 });

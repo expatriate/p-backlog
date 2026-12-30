@@ -8,7 +8,8 @@
   color: var(--ink-muted);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   cursor: pointer;
   transition: var(--transition-control);
 }

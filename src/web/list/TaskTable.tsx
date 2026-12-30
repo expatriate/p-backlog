@@ -3,6 +3,7 @@ import { Link, type To } from "react-router";
 import { formatDate } from "../../core/i18n/format";
 import type { Language } from "../../core/i18n/language";
 import type { SortDirection, SortKey, TaskSort } from "../../core/model/query";
+import { scheduledDeletion } from "../../core/model/lifecycle";
 import type { Task } from "../../core/model/types";
 import { DIRECTION_MARKS, NO_VALUE } from "../labels";
 import { useLanguage, useMessages } from "../i18n";
@@ -133,7 +134,7 @@ function TaskTitleCell({ task, href, opened, isNew, now }: { task: Task; href: T
   const epic = task.epic === undefined ? undefined : index.byId.get(task.epic);
   return (
     <td>
-      <DeletionBar task={task} now={now} />
+      <DeletionBar schedule={scheduledDeletion(task, index)} now={now} />
       {isNew && <span className={styles.newBadge}>{list.newBadge}</span>}
       <Link to={href} className={styles.title} aria-current={opened ? "true" : undefined}>
         {task.title}

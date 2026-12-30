@@ -30,7 +30,7 @@ import {
   makeGitRepo,
   makeTempDir,
   pullRebaseFromItself,
-  withForwardSlashes,
+  gitTrustCommand,
   projectFile,
   taskFile,
   writeFiles,
@@ -2068,7 +2068,7 @@ describe("checkBacklog", () => {
   it("каталог другого владельца (dubious ownership) — своя проблема с лекарством для корня репозитория, даже если проект на его подкаталоге", async () => {
     const home = await makeTempDir();
     const root = join(home, "backlog");
-    const repo = await makeGitRepo(home, "projects/mono");
+    const repo = await makeGitRepo(home, "projects/мой проект");
     const app = join(repo, "packages", "app");
     await writeFiles(app, { "src/a.ts": "a\n" });
     gitCommitAll(repo, "Начало", "2026-09-10T10:00:00+03:00");
@@ -2080,7 +2080,7 @@ describe("checkBacklog", () => {
 
     const report = await check(root, home, "full");
 
-    const trustCommand = `git config --global --add safe.directory ${withForwardSlashes(repo)}`;
+    const trustCommand = gitTrustCommand(repo);
     expect(report.problems).toEqual([{ kind: "project-repo-unsafe", projectId: "spa", repo: app, trustCommand }]);
     expect(report.problems.map((problem) => RU.checkProblem(problem))).toEqual([expect.stringContaining(`Исправление: ${trustCommand}`)]);
   });

@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { extname, join, matchesGlob } from "node:path";
+import duplicateCheck from "../../.jscpd.json" with { type: "json" };
 
 export async function reportHits(defaultRoots, hitsIn) {
   const roots = process.argv.slice(2);
@@ -23,7 +24,5 @@ export async function checkedFiles(root, isChecked) {
 }
 
 export function isShippedSource(path, extensions) {
-  const segments = path.split(sep);
-  const basename = segments.at(-1);
-  return extensions.has(basename.split(".").pop()) && !segments.includes("testing") && !/\.test\.tsx?$/.test(basename);
+  return (!extensions || extensions.has(extname(path).slice(1))) && !duplicateCheck.ignore.some((pattern) => matchesGlob(path, pattern));
 }

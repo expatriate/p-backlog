@@ -1,6 +1,7 @@
 import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import duplicateCheck from "./.jscpd.json" with { type: "json" };
 import { ISOLATED_GIT_ENV } from "./src/core/store/testing/temp-dirs.ts";
 import { PORT_GUARD_ENV, PORT_GUARD_SETUP } from "./scripts/port-guard/config.ts";
 
@@ -22,7 +23,7 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts", "src/**/*.tsx"],
-      exclude: ["src/**/*.test.ts", "src/**/*.test.tsx", "src/**/testing/**", "src/web/main.tsx", "src/web/start.tsx", "src/cli/main.ts"],
+      exclude: [...duplicateCheck.ignore, "src/web/main.tsx", "src/web/start.tsx", "src/cli/main.ts"],
       reporter: ["text-summary", "text"],
     },
     projects: [

@@ -15,7 +15,7 @@ function column(page: Page, status: string): Locator {
 }
 
 async function openBoardWith(page: Page, path: string, titles: readonly string[]): Promise<void> {
-  await rm(projectDir, { recursive: true, force: true });
+  await rm(projectDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   await writeServedProject(page.request, projectDir, {
     prefix: "BRD",
     tasks: titles.map((title, index) => ({ id: `BRD-${index + 1}`, fields: { title, status: "backlog", created: createdInOrder(index) } })),

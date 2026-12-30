@@ -4,6 +4,7 @@ import { toggleChecklistItem } from "../../core/model/checklist";
 import { dependentTasks, epicChildren, isClosed, relatedTasks, taskProgress, type BacklogIndex } from "../../core/model/graph";
 import { parseId } from "../../core/model/ids";
 import { taskWarnings } from "../../core/model/integrity";
+import { scheduledDeletion } from "../../core/model/lifecycle";
 import type { Task } from "../../core/model/types";
 import { useAllTasks } from "../app/all-tasks";
 import type { TaskChange } from "../app/queries";
@@ -149,6 +150,7 @@ function ClosureNote({ task, onRestore }: { task: Task; onRestore: () => void })
   const language = useLanguage();
   const { core, task: taskMessages } = useMessages();
   const now = useNow();
+  const { index } = useAllTasks();
   const recordedReason = task.reason?.trim() ?? "";
   return (
     <div className={styles.closure}>
@@ -156,7 +158,7 @@ function ClosureNote({ task, onRestore }: { task: Task; onRestore: () => void })
         {task.closed === undefined ? taskMessages.closedWithoutDate : `${taskMessages.closedLabel} ${formatDateTime(language, task.closed)}`}
         {task.resolution !== undefined && ` · ${core.resolutionLabel(task.resolution)} — ${recordedReason === "" ? taskMessages.reasonNotRecorded : recordedReason}`}
       </p>
-      <DeletionCountdown task={task} now={now} />
+      <DeletionCountdown schedule={scheduledDeletion(task, index)} now={now} />
       <Button className={styles.restore} onClick={onRestore}>
         {taskMessages.restoreToBacklog}
       </Button>

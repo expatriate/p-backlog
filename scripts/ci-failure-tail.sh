@@ -16,7 +16,12 @@ if [ "$status" -ne 0 ]; then
   split -l "$lines_per_annotation" "$output.tail" "$chunks"
   percent='%' encoded_percent='%25' encoded_cr='%0D' encoded_lf='%0A' cr=$'\r' lf=$'\n'
   for chunk in "$chunks"*; do
-    text="$(cut -c "1-$annotation_line_bytes" "$chunk")"
+    text="$(node -e '
+      const limit = Number(process.argv[1]);
+      const lines = require("node:fs").readFileSync(0, "utf8").split("\n");
+      const clip = line => new TextDecoder().decode(Buffer.from(line).subarray(0, limit), { stream: true });
+      process.stdout.write(lines.map(clip).join("\n"));
+    ' "$annotation_line_bytes" < "$chunk")"
     text="${text//$percent/$encoded_percent}"
     text="${text//$cr/$encoded_cr}"
     text="${text//$lf/$encoded_lf}"
