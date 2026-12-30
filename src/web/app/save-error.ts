@@ -1,8 +1,8 @@
 import { apiErrorKind } from "../api/client";
-import type { AppMessages } from "../app/messages.ru";
-import { SaveNotSentError, TaskGoneError } from "../app/queries";
-import { requestErrorMessage } from "../app/RequestFailure";
-import type { TaskMessages } from "./messages.ru";
+import type { AppMessages } from "./messages.ru";
+import { SaveNotSentError, TaskGoneError } from "./task-saves";
+import { requestErrorMessage } from "./RequestFailure";
+import type { TaskMessages } from "../task/messages.ru";
 
 export function saveErrorText(error: Error, app: AppMessages, taskMessages: TaskMessages): string {
   const kind = apiErrorKind(error);

@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { onlineManager } from "@tanstack/react-query";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { updateTask } from "../../core/store/testing/update-task";
@@ -181,7 +181,11 @@ describe("карточка задачи", () => {
     const app = await renderApp(FILES, "/p/spa/t/SPA-1");
     const panel = await screen.findByRole("complementary", { name: "Задача SPA-1" });
 
-    await app.user.type(within(panel).getByRole("textbox", { name: "Название задачи" }), " снова{Enter}");
+    const title = within(panel).getByRole("textbox", { name: "Название задачи" });
+    await app.user.type(title, " снова");
+    fireEvent.keyDown(title, { key: "Enter", isComposing: true });
+    expect(document.activeElement).toBe(title);
+    await app.user.keyboard("{Enter}");
 
     await waitFor(async () => expect((await app.taskOnDisk("SPA-1")).title).toBe("Таймауты загрузки снова"));
   });
@@ -363,6 +367,7 @@ describe("карточка задачи", () => {
     await app.user.tab();
 
     await waitFor(async () => expect((await app.taskOnDisk("SPA-1")).tags).toEqual(["upload", "network"]));
+    await waitFor(() => expect(tags).toHaveProperty("value", "upload, network"));
   });
 
   it("неизвестный и неэпический ID показывают ошибку рядом с полем и не уходят на сервер", async () => {
@@ -375,6 +380,7 @@ describe("карточка задачи", () => {
 
     const error = await within(panel).findByRole("alert");
     expect(error.textContent).toBe("SPA-1 не является эпиком");
+    expect(within(panel).getByRole("combobox", { name: "Эпик" })).toBe(epic);
     expect(epic.getAttribute("aria-invalid")).toBe("true");
     expect(epic.getAttribute("aria-describedby")).toBe(error.id);
     expect((await app.taskOnDisk("SPA-2")).epic).toBeUndefined();
@@ -812,13 +818,16 @@ describe("правка поля, пока её сохранение в полё�
 describe("закрытие карточки, пока сохраняется не поле-черновик", () => {
   it("смена приоритета упала, пока карточку закрывали, — карточка остаётся открытой с ошибкой", async () => {
     const { app, panel, patch } = await openHeldCard({ confirmLeave: true }, async () => Response.json({}, { status: 500 }));
-    await app.user.selectOptions(within(panel).getByRole("combobox", { name: "Приоритет" }), "low");
+    const priority = within(panel).getByRole("combobox", { name: "Приоритет" });
+    await app.user.selectOptions(priority, "low");
+    expect(priority).toHaveProperty("value", "low");
 
     await closeCard(app, panel);
     patch.release();
 
     await waitFor(() => expect(alertTexts(panel).join()).toContain("Сервер вернул ошибку 500"));
     expect(app.route()).toBe("/p/spa/t/SPA-1");
+    expect(priority).toHaveProperty("value", "high");
   });
 
   it("смена приоритета записалась — карточка закрывается сама, без вопросов", async () => {
@@ -978,6 +987,24 @@ describe("сохранения карточки идут по очереди", (
     expect(within(panel).getByRole("status").textContent).toBe("");
   });
 
+  it.each([
+    ["Чеклист", "Чеклист", "- [ ] добавленный шаг\n"],
+    ["API", "UI", ""],
+  ])("при изменении раздела %s ожидающая правка не переключает чужой пункт", async (before, after, insert) => {
+    const patches = holdFirstPatch();
+    const app = await renderApp({ ...FILES, "spa/SPA-1.md": FILES["spa/SPA-1.md"].replace("## Чеклист", "## " + before) }, "/p/spa/t/SPA-1", undefined, { beforeRender: patches.beforeRender });
+    const panel = await screen.findByRole("complementary", { name: "Задача SPA-1" });
+    await app.user.selectOptions(within(panel).getByRole("combobox", { name: "Приоритет" }), "low");
+    await app.user.click(within(panel).getByRole("checkbox", { name: "первый шаг" }));
+
+    const body = (await app.taskOnDisk("SPA-1")).body.replace("## " + before + "\n", "## " + after + "\n" + insert);
+    await updateTask(app.root, { id: "SPA-1", changes: { body, priority: "low" }, now: TEST_NOW, via: "cli" });
+    patches.release();
+
+    await waitFor(() => expect(alertTexts(panel).join()).toContain("Задача изменилась на диске"));
+    expect((await app.taskOnDisk("SPA-1")).body).toBe(body);
+  });
+
   it("второй пункт чеклиста, отмеченный до ответа на первый, не теряет первый", async () => {
     const patches = holdFirstPatch();
     const app = await renderApp(FILES, "/p/spa/t/SPA-1", undefined, { beforeRender: patches.beforeRender });
@@ -985,6 +1012,8 @@ describe("сохранения карточки идут по очереди", (
 
     await app.user.click(within(panel).getByRole("checkbox", { name: "первый шаг" }));
     await app.user.click(within(panel).getByRole("checkbox", { name: "второй шаг" }));
+    expect(within(panel).getByRole("checkbox", { name: "первый шаг" })).toHaveProperty("checked", true);
+    expect(within(panel).getByRole("checkbox", { name: "второй шаг" })).toHaveProperty("checked", false);
     patches.release();
 
     await waitFor(async () => expect((await app.taskOnDisk("SPA-1")).body).toContain("- [ ] второй шаг"));

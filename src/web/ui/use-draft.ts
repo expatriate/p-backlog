@@ -13,7 +13,7 @@ export type Draft<E extends HTMLElement = HTMLInputElement> = {
   reset: () => void;
 };
 
-type DraftState = { text: string; base: string; confirmed: string; conflicted: boolean; failed: boolean; savesInFlight: number; latestSaveNumber: number };
+type DraftState = { text: string; base: string; confirmed: string; conflicted: boolean; failed: boolean; savesInFlight: number; latestSaveNumber: number; deferredValue?: string | undefined };
 
 const synced = (serverValue: string): DraftState => ({ text: serverValue, base: serverValue, confirmed: serverValue, conflicted: false, failed: false, savesInFlight: 0, latestSaveNumber: 0 });
 
@@ -33,7 +33,7 @@ export function useDraft<E extends HTMLElement = HTMLInputElement>(serverValue: 
   const syncFromServer = useEffectEvent(() => {
     if (document.activeElement === ref.current) return;
     setState((current) => {
-      if (savingNow(current)) return current;
+      if (savingNow(current)) return { ...current, deferredValue: serverValue };
       if (untouchedSinceBase(current, canonical(current.text))) return synced(serverValue);
       return serverMovedUnderEdit(current, serverValue) ? { ...current, conflicted: true } : current;
     });
@@ -47,13 +47,17 @@ export function useDraft<E extends HTMLElement = HTMLInputElement>(serverValue: 
 
   const send = (save: (canonical: string) => Promise<SaveOutcome>) => {
     const saveNumber = ++saveCounter.current;
-    setState((current) => ({ ...current, base: canonicalText, savesInFlight: current.savesInFlight + 1, latestSaveNumber: saveNumber }));
-    const settle = (saved: boolean) =>
+    setState((current) => ({ ...current, base: canonicalText, savesInFlight: current.savesInFlight + 1, latestSaveNumber: saveNumber, deferredValue: undefined }));
+    const settle = (saved: boolean) => {
+      const focused = document.activeElement === ref.current;
       setState((current) => {
         const settled = { ...current, savesInFlight: current.savesInFlight - 1, confirmed: saved ? canonicalText : current.confirmed };
         if (current.latestSaveNumber !== saveNumber) return settled;
-        return saved ? { ...settled, conflicted: false, failed: false } : { ...settled, base: current.confirmed, failed: true };
+        if (!saved) return { ...settled, base: current.confirmed, failed: true };
+        if (!focused && current.deferredValue !== undefined && !savingNow(settled) && untouchedSinceBase(current, canonical(current.text))) return synced(current.deferredValue);
+        return { ...settled, conflicted: false, failed: false };
       });
+    };
     void save(canonicalText).then((outcome) => settle(outcome.kind === "saved"));
   };
 

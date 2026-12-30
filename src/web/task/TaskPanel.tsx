@@ -1,13 +1,12 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { formatDateTime } from "../../core/i18n/format";
-import { toggleChecklistItem } from "../../core/model/checklist";
 import { dependentTasks, epicChildren, isClosed, relatedTasks, taskProgress, type BacklogIndex } from "../../core/model/graph";
 import { parseId } from "../../core/model/ids";
 import { taskWarnings } from "../../core/model/integrity";
 import { scheduledDeletion } from "../../core/model/lifecycle";
 import type { Task } from "../../core/model/types";
 import { useAllTasks } from "../app/all-tasks";
-import type { TaskChange } from "../app/queries";
+import type { TaskChange } from "../app/task-saves";
 import { useLanguage, useMessages } from "../i18n";
 import { Button } from "../ui/Button";
 import { DeletionCountdown } from "../ui/Deletion";
@@ -61,15 +60,15 @@ export function TaskPanel({ task, onClose, gone }: TaskPanelProps) {
 
   return (
     <SidePanel label={taskMessages.cardLabel(task.id)} heading={<TaskId id={task.id} tone={toneOf(task, tones)} />} onClose={onClose} className={cardAlerts.length > 0 ? styles.alertsPinned : undefined}>
-      <TitleField draft={fields.title} label={taskMessages.title} onSave={(next) => saver.apply({ title: next })} />
+      <TitleField draft={fields.title} label={taskMessages.title} onSave={(next) => saver.saveFields({ title: next })} />
 
-      <TaskFields task={task} epicListId={EPIC_LIST_ID} onChange={saver.apply} tags={fields.tags} epic={fields.epic} probability={fields.probability} />
+      <TaskFields task={task} epicListId={EPIC_LIST_ID} onChange={saver.saveFields} tags={fields.tags} epic={fields.epic} probability={fields.probability} />
 
       <TaskMeta task={task} index={index} />
 
       <CardStatus saveNote={saveNote} alerts={cardAlerts} />
 
-      {isClosed(task.status) && <ClosureNote task={task} onRestore={() => void saver.apply({ status: "backlog" })} />}
+      {isClosed(task.status) && <ClosureNote task={task} onRestore={() => void saver.saveFields({ status: "backlog" })} />}
       {warnings.length > 0 && (
         <Notice as="ul" className={styles.warnings}>
           {warnings.map((warning) => (
@@ -78,14 +77,7 @@ export function TaskPanel({ task, onClose, gone }: TaskPanelProps) {
         </Notice>
       )}
 
-      <TaskBody
-        body={task.body}
-        editor={saver.body.editor}
-        onEdit={saver.body.edit}
-        onCloseEditor={saver.body.close}
-        onToggleLine={(line) => void saver.save((fresh) => ({ body: toggleChecklistItem(fresh.body, line) }))}
-        onSave={saver.body.save}
-      />
+      <TaskBody body={task.body} editor={saver.body.editor} onEdit={saver.body.edit} onCloseEditor={saver.body.close} onCheck={saver.saveCheck} />
 
       <EditableRefs task={task} idPrefix={idPrefix} drafts={refDrafts} saveRefs={saver.saveRefs} />
 
@@ -212,7 +204,7 @@ function TitleField({ draft: title, label, onSave }: TitleFieldProps) {
       aria-label={label}
       onChange={(event) => title.set(event.target.value)}
       onKeyDown={(event) => {
-        if (event.key === "Enter") {
+        if (event.key === "Enter" && !event.nativeEvent.isComposing) {
           event.preventDefault();
           event.currentTarget.blur();
         }

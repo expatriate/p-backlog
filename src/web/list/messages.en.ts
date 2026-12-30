@@ -20,6 +20,10 @@ export const listEn: ListMessages = {
   showAllStatuses: "Show all statuses",
   noMatches: "Nothing matches the filters.",
   resetFilters: "Reset filters",
+  boardCount: (n) => `${countEn(n, "task", "tasks")} on the board`,
+  sort: "Sort",
+  ascending: "ascending",
+  descending: "descending",
   taskCount: (n) => `${countEn(n, "task", "tasks")} in the list`,
 
   status: "Status",

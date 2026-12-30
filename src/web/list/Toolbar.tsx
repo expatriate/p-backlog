@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { normalizeText } from "../../core/model/query";
 import { DEFAULT_FILTER, type ListParams } from "../app/list-params";
 import { useMessages } from "../i18n";
@@ -63,31 +63,43 @@ export function Toolbar({ params, onChange, tags, epicChoices, autoClosedCount }
   );
 }
 
-type SearchEditing = { text: string; awaitingEcho: readonly string[] };
+const SEARCH_DELAY_MS = 350;
 
 function SearchField({ query, onChange }: { query: string; onChange: (query: string) => void }) {
   const { list } = useMessages();
-  const [editing, setEditing] = useState<SearchEditing>();
+  const [text, setText] = useState(query);
   const [seenQuery, setSeenQuery] = useState(query);
+  const [submitted, setSubmitted] = useState<string>();
   if (query !== seenQuery) {
     setSeenQuery(query);
-    if (editing !== undefined) setEditing(withUrlQuery(editing, query));
+    if (query !== submitted) setText(query);
+    setSubmitted(undefined);
   }
+
+  const flush = () => {
+    if (text === (submitted ?? query)) return;
+    setSubmitted(text);
+    onChange(text);
+  };
+  const submit = useEffectEvent(flush);
+  useEffect(() => {
+    if (text === (submitted ?? query)) return;
+    const timer = setTimeout(submit, SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [text, query, submitted]);
 
   return (
     <input
       type="search"
       className={styles.search}
-      value={editing?.text ?? query}
+      value={text}
       placeholder={list.searchPlaceholder}
       aria-label={list.searchLabel}
-      onFocus={() => setEditing({ text: query, awaitingEcho: [] })}
-      onBlur={() => setEditing(undefined)}
-      onChange={(event) => {
-        const text = event.target.value;
-        setEditing((current) => ({ text, awaitingEcho: [...(current?.awaitingEcho ?? []), text] }));
-        onChange(text);
+      onBlur={flush}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && !event.nativeEvent.isComposing) flush();
       }}
+      onChange={(event) => setText(event.target.value)}
     />
   );
 }
@@ -130,11 +142,4 @@ function TagOptions({ tags, selected, onToggle }: { tags: string[]; selected: re
       )}
     </>
   );
-}
-
-function withUrlQuery(editing: SearchEditing, query: string): SearchEditing {
-  const echoIndex = editing.awaitingEcho.indexOf(query);
-  const changedElsewhere = echoIndex === -1;
-  if (changedElsewhere) return { text: query, awaitingEcho: [] };
-  return { text: editing.text, awaitingEcho: editing.awaitingEcho.slice(echoIndex + 1) };
 }

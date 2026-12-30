@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
+import { checklistItems, toggleChecklistItem, type ChecklistItem } from "../../core/model/checklist";
 import type { TaskChangesRequest } from "../../core/api/contract";
 import { asError } from "../../core/errors";
 import type { Task } from "../../core/model/types";
 import { ApiError, apiErrorKind } from "../api/client";
-import { useUpdateTask, type BodyEdit, type TaskChange, type UpdateTaskVariables } from "../app/queries";
+import { useUpdateTask, type BodyEdit, type TaskChange, type UpdateTaskVariables } from "../app/task-saves";
 import { useMessages } from "../i18n";
 import type { SaveOutcome } from "../ui/save-outcome";
 import { useLeaveGuard } from "../ui/use-leave-guard";
-import { saveErrorText } from "./save-error";
+import { saveErrorText } from "../app/save-error";
 import { useFieldDrafts } from "./use-field-drafts";
 
 type SaveFailure = (error: Error) => SaveOutcome;
@@ -16,7 +17,7 @@ type BodyDraft = { text: string; from: BodyEdit };
 
 type BodyEditor = { phase: "closed" } | { phase: "editing"; draft: BodyDraft; error: Error | null } | { phase: "saving"; draft: BodyDraft };
 
-export type BodyEditorView = { phase: "closed" } | { phase: "editing" | "saving"; text: string };
+export type BodyEditorView = { phase: "closed" } | { phase: "editing" | "saving"; text: string; save: () => Promise<SaveOutcome> };
 
 type LastSave = { kind: "idle" | "failed" } | { kind: "saved"; at: number };
 
@@ -68,17 +69,16 @@ export function useTaskSaving(task: Task) {
     }
   };
 
-  const save = (change: TaskChange) => saveFrom(cardFailure, { change });
-
   const taskOrigin: BodyEdit = { version: task.version, body: task.body };
   const editBody = (text: string) => setBodyEditor((editor) => withBodyText(editor, text, taskOrigin));
 
-  const saveBody = async (text: string): Promise<SaveOutcome> => {
-    const from = bodyEditor.phase === "closed" ? taskOrigin : bodyEditor.draft.from;
-    setBodyEditor((editor) => (editor.phase === "closed" ? editor : { phase: "saving", draft: editor.draft }));
-    return saveFrom(bodyFailure, { change: () => ({ body: text }), bodyEdit: from }, (saved) => setBodyEditor((editor) => savedBody(editor, text, saved)));
+  const saveBody = (draft: BodyDraft): Promise<SaveOutcome> => {
+    const { from, text } = draft;
+    setBodyEditor({ phase: "saving", draft });
+    return saveFrom(bodyFailure, { change: () => ({ body: text }), bodyEdit: from }, (saved) => setBodyEditor((editor) => editorAfterSave(editor, text, saved)));
   };
 
+  const editor: BodyEditorView = bodyEditor.phase === "closed" ? bodyEditor : { phase: bodyEditor.phase, text: bodyEditor.draft.text, save: () => saveBody(bodyEditor.draft) };
   const bodyErrorText = (error: Error) => (isConflict(error) ? taskMessages.draftConflict : errorText(error));
   const bodyError = bodyEditor.phase === "editing" ? bodyEditor.error : null;
   const bodyAlert = bodyError === null ? null : bodyErrorText(bodyError);
@@ -89,17 +89,28 @@ export function useTaskSaving(task: Task) {
   return {
     fields,
     refDrafts,
-    save,
-    apply: (changes: TaskChangesRequest) => save(() => changes),
+    saveCheck: (item: ChecklistItem, checked: boolean) => saveFrom(cardFailure, { change: checkItem({ body: task.body, item, checked, conflict: taskMessages.taskConflict }) }),
+    saveFields: (changes: TaskChangesRequest) => saveFrom(cardFailure, { change: () => changes }),
     saveRefs: (change: TaskChange) => saveFrom(refsFailure, { change }),
-    body: { editor: bodyEditorView(bodyEditor), edit: editBody, close: () => setBodyEditor(CLOSED), save: saveBody },
+    body: { editor, edit: editBody, close: () => setBodyEditor(CLOSED) },
     alerts: distinctTexts([bodyAlert, cardError === null ? null : errorText(cardError), ...fields.alerts]),
     lastSave: saving ? SAVING : lastSave,
   };
 }
 
-function bodyEditorView(editor: BodyEditor): BodyEditorView {
-  return editor.phase === "closed" ? editor : { phase: editor.phase, text: editor.draft.text };
+function checkItem({ body, item, checked, conflict }: { body: string; item: ChecklistItem; checked: boolean; conflict: string }): TaskChange {
+  return (fresh) => {
+    const current = checklistItems(fresh.body);
+    const target = current.find((candidate) => candidate.line === item.line);
+    if (target?.text !== item.text || (body !== fresh.body && withoutChecks(body) !== withoutChecks(fresh.body))) throw new Error(conflict);
+    return { body: target.checked === checked ? fresh.body : toggleChecklistItem(fresh.body, item.line) };
+  };
+}
+
+function withoutChecks(body: string): string {
+  const lines = body.split("\n");
+  for (const { line, checked } of checklistItems(body)) if (checked) lines[line] = (lines[line] ?? "").replace(/\[[xX]\]/, "[ ]");
+  return lines.join("\n");
 }
 
 function unlessFailed(saved: LastSave): (current: LastSave) => LastSave {
@@ -111,7 +122,7 @@ function withBodyText(editor: BodyEditor, text: string, taskOrigin: BodyEdit): B
   return { ...editor, draft: { ...editor.draft, text } };
 }
 
-function savedBody(editor: BodyEditor, sentText: string, { version, body }: BodyEdit): BodyEditor {
+function editorAfterSave(editor: BodyEditor, sentText: string, { version, body }: BodyEdit): BodyEditor {
   if (editor.phase === "closed" || editor.draft.text === sentText) return CLOSED;
   return { phase: "editing", draft: { text: editor.draft.text, from: { version, body } }, error: null };
 }

@@ -15,14 +15,13 @@ import {
   type KeyboardCoordinateGetter,
   type UniqueIdentifier,
 } from "@dnd-kit/core";
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { TASK_STATUSES, type Task, type TaskStatus } from "../../../core/model/types";
 import { useAllTasks } from "../../app/all-tasks";
 import { useTaskHref } from "../../app/use-task-href";
 import { useMessages } from "../../i18n";
-import { saveErrorText } from "../../task/save-error";
-import { Button } from "../../ui/Button";
+import { saveErrorText } from "../../app/save-error";
 import { cx } from "../../ui/cx";
 import { focusDropped } from "../../ui/focus-dropped";
 import { PriorityLabel } from "../../ui/PriorityLabel";
@@ -30,7 +29,7 @@ import { StatusBadge } from "../../ui/StatusBadge";
 import { TaskId } from "../../ui/TaskId";
 import { useMediaQuery } from "../../ui/use-media-query";
 import { BlockedMarker } from "../BlockedMarker";
-import { useNoticeLifetime } from "../use-notice-lifetime";
+import { UndoNotice } from "../UndoNotice";
 import { useScrollSpaceFor } from "../../ui/use-scroll-space";
 import { taskElementOf, taskIdAttribute, useOpenedTaskInView } from "../task-elements";
 import footer from "../FooterPanel.module.css";
@@ -71,7 +70,9 @@ export function TaskBoard({ tasks, statuses, openedId }: { tasks: readonly Task[
   const byId = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
   const [dragged, setDragged] = useState<Task | null>(null);
   const board = useRef<HTMLElement>(null);
-  const undoButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (moves.failure !== null) reclaimLostFocus(taskElementOf(board.current, moves.failure.id));
+  }, [moves.failure]);
   const { columnsRef, onPointerMoveCapture, canScroll } = useBoardAutoScroll();
   const clickAfterDrop = useClickAfterDrop();
   const reducedMotion = useMediaQuery(REDUCED_MOTION_QUERY);
@@ -116,39 +117,34 @@ export function TaskBoard({ tasks, statuses, openedId }: { tasks: readonly Task[
         </div>
         <DragOverlay dropAnimation={reducedMotion ? null : undefined}>{dragged === null ? null : <CardContent task={dragged} lifted />}</DragOverlay>
       </DndContext>
-      <MoveNotice moves={moves} undoButton={undoButton} onUndo={() => void undo()} />
+      <MoveNotice moves={moves} onUndo={() => void undo()} />
     </section>
   );
 }
 
-function MoveNotice({ moves: { lastMove, failure, undoing, dismiss }, undoButton, onUndo }: { moves: BoardMoves; undoButton: RefObject<HTMLButtonElement | null>; onUndo: () => void }) {
+function MoveNotice({ moves: { lastMove, failure, undoing, dismiss }, onUndo }: { moves: BoardMoves; onUndo: () => void }) {
   const { list, core, app, task: taskMessages } = useMessages();
   const notice = useRef<HTMLDivElement>(null);
   const news = useMemo(() => (lastMove === null && failure === null ? null : { lastMove, failure }), [lastMove, failure]);
-  useNoticeLifetime(notice, { content: news, paused: undoing, expire: dismiss });
   useScrollSpaceFor(notice, "--main-overlay-height", news !== null);
-  useEffect(() => {
-    if (lastMove !== null) reclaimLostFocus(undoButton.current);
-  }, [lastMove, undoButton]);
 
   return (
-    <div ref={notice} className={news !== null ? cx(footer.panel, styles.notice) : "visually-hidden"}>
-      <div role="status" className={footer.announcement}>
-        {lastMove !== null && (
-          <>
-            <p className={footer.headline}>{list.moved(lastMove.id, core.statusLabel(lastMove.to))}</p>
-            <Button ref={undoButton} busy={undoing} onClick={onUndo}>
-              {list.undo}
-            </Button>
-          </>
-        )}
-      </div>
-      {failure !== null && (
-        <p className={footer.error} role="alert">
-          {list.moveFailed(failure.id)}: {saveErrorText(failure.error, app, taskMessages)}
-        </p>
-      )}
-    </div>
+    <UndoNotice
+      ref={notice}
+      className={styles.notice}
+      content={news}
+      headline={lastMove && list.moved(lastMove.id, core.statusLabel(lastMove.to))}
+      busy={undoing}
+      onUndo={onUndo}
+      onDismiss={dismiss}
+      failure={
+        failure && (
+          <p className={footer.error} role="alert">
+            {list.moveFailed(failure.id)}: {saveErrorText(failure.error, app, taskMessages)}
+          </p>
+        )
+      }
+    />
   );
 }
 

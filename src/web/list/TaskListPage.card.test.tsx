@@ -106,6 +106,18 @@ describe("карточка поверх списка", () => {
     expect(document.activeElement).toBe(panel);
   });
 
+  it("Esc в поиске и на галочке списка оставляет фокус на месте и карточку открытой", async () => {
+    applyPanelStyles("wide");
+    const app = await renderApp(LIST_FILES, "/t/SPA-1");
+    await screen.findByRole("complementary", { name: "Задача SPA-1" });
+    for (const field of [screen.getByRole("searchbox", { name: "Поиск задач" }), screen.getByRole("checkbox", { name: "Выбрать SPA-1" })]) {
+      await app.user.click(field);
+      await app.user.keyboard("{Escape}");
+      expect(document.activeElement).toBe(field);
+      expect(app.route()).toBe("/t/SPA-1");
+    }
+  });
+
   it("Esc в поле карточки, затем Esc — карточка закрыта, фокус на строке, с которой её открыли", async () => {
     const app = await renderApp(LIST_FILES);
     const link = await screen.findByRole("link", { name: "Таймауты загрузки" });

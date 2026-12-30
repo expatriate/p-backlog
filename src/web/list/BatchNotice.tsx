@@ -1,16 +1,14 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect } from "react";
 import { Link } from "react-router";
 import type { BatchOutcome, BatchRequest, BatchResponse } from "../../core/api/contract";
 import { PartialBatchError } from "../app/batch-chunks";
-import { useBatchTasks } from "../app/queries";
+import { useBatchTasks } from "../app/task-saves";
 import { ActionFailure } from "../app/RequestFailure";
 import { useMessages } from "../i18n";
 import type { ListMessages } from "./messages.ru";
-import { Button } from "../ui/Button";
-import { focusDropped } from "../ui/focus-dropped";
 import { useTaskHref } from "../app/use-task-href";
 import { failureOf, isUndoResult, type BatchFailure, type BatchResult } from "./use-batch-result";
-import { useNoticeLifetime } from "./use-notice-lifetime";
+import { UndoNotice } from "./UndoNotice";
 import footer from "./FooterPanel.module.css";
 import styles from "./BatchNotice.module.css";
 
@@ -30,18 +28,9 @@ type BatchNoticeProps = {
 export function BatchNotice({ result, noticeId, onResult }: BatchNoticeProps) {
   const { list } = useMessages();
   const undo = useBatchTasks();
-  const notice = useRef<HTMLDivElement>(null);
-  const summary = useRef<HTMLParagraphElement>(null);
-  const undoButton = useRef<HTMLButtonElement>(null);
-
   const { isPending, reset } = undo;
   useEffect(() => reset(), [result, reset]);
   const hide = useCallback(() => onResult(null), [onResult]);
-  useNoticeLifetime(notice, { content: result, paused: isPending, expire: hide });
-  useEffect(() => {
-    if (result !== null && focusDropped()) (undoButton.current ?? summary.current)?.focus();
-  }, [result]);
-
   const view = result && noticeViewOf(result);
 
   const runUndo = () => {
@@ -61,24 +50,17 @@ export function BatchNotice({ result, noticeId, onResult }: BatchNoticeProps) {
   const failureNotice = view && failureNoticeOf(view, undo.error, list);
 
   return (
-    <div ref={notice} className={view !== null ? footer.panel : "visually-hidden"}>
-      <div role="status" className={footer.announcement}>
-        {view !== null && (
-          <>
-            <p key={noticeId} ref={summary} tabIndex={-1} className={footer.headline}>
-              {list.batchSummary[view.result.request.action.kind](view.done.length, view.result.request.tasks.length)}
-            </p>
-            {view.skipped.length > 0 && <SkippedTasks skipped={view.skipped} />}
-            {view.nextUndo !== undefined && (
-              <Button ref={undoButton} busy={isPending} onClick={runUndo}>
-                {list.undo}
-              </Button>
-            )}
-          </>
-        )}
-      </div>
-      {failureNotice && <ActionFailure key={failureNotice.of} className={footer.error} action={failureNotice.action} error={failureNotice.error} />}
-    </div>
+    <UndoNotice
+      content={result}
+      noticeId={noticeId}
+      headline={view && list.batchSummary[view.result.request.action.kind](view.done.length, view.result.request.tasks.length)}
+      busy={isPending}
+      onUndo={view?.nextUndo === undefined ? undefined : runUndo}
+      onDismiss={hide}
+      failure={failureNotice && <ActionFailure key={failureNotice.of} className={footer.error} action={failureNotice.action} error={failureNotice.error} />}
+    >
+      {view && view.skipped.length > 0 && <SkippedTasks skipped={view.skipped} />}
+    </UndoNotice>
   );
 }
 

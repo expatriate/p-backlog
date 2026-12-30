@@ -62,10 +62,14 @@ describe("список задач", () => {
     const app = await renderApp(LIST_FILES);
     await screen.findAllByRole("row");
 
+    const searches = new Set<string>();
+    const stop = app.router.subscribe(({ location }) => searches.add(location.search));
     await app.user.type(screen.getByRole("searchbox", { name: "Поиск задач" }), "очередь");
 
     await waitFor(async () => expect(await rowTitles()).toEqual(["Разобрать очередь"]));
-    expect(app.route()).toBe("/?q=%D0%BE%D1%87%D0%B5%D1%80%D0%B5%D0%B4%D1%8C");
+    stop();
+    searches.delete("");
+    expect([...searches]).toEqual([`?q=${encodeURIComponent("очередь")}`]);
   });
 
   it("ввод в середину запроса оставляет каретку на месте", async () => {
@@ -216,8 +220,7 @@ describe("список задач", () => {
 
   it("клик по тегу в строке включает фильтр, повторный — снимает", async () => {
     const app = await renderApp(LIST_FILES);
-    const row = (await screen.findByText("Таймауты загрузки")).closest("tr");
-    if (!row) throw new Error("нет строки");
+    const row = await screen.findByRole("row", { name: /Таймауты загрузки/ });
     const tag = within(row).getByRole("button", { name: "#upload" });
     expect(tag.getAttribute("aria-pressed")).toBe("false");
 
@@ -225,7 +228,7 @@ describe("список задач", () => {
 
     await waitFor(async () => expect(await rowTitles()).toEqual(["Таймауты загрузки"]));
     expect(app.route()).toContain("tag=upload");
-    const pressed = within(screen.getAllByRole("row")[1] as HTMLElement).getByRole("button", { name: "#upload" });
+    const pressed = within(screen.getByRole("row", { name: /Таймауты загрузки/ })).getByRole("button", { name: "#upload" });
     expect(pressed.getAttribute("aria-pressed")).toBe("true");
 
     await app.user.click(pressed);
@@ -269,14 +272,6 @@ describe("список задач", () => {
     expect(screen.getByRole("complementary", { name: "Задача SPA-1" })).toBeDefined();
   });
 
-  it("сортировки в тулбаре нет — только заголовки колонок", async () => {
-    await renderApp(LIST_FILES);
-    await screen.findAllByRole("row");
-
-    expect(screen.queryByRole("combobox", { name: "Сортировать по" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "По возрастанию" })).toBeNull();
-  });
-
   it("если к закрытым добавить открытые статусы, колонка даты снова «Создана» и сортирует по ней", async () => {
     const app = await renderApp(
       {
@@ -318,8 +313,7 @@ describe("список задач", () => {
     const closed = { status: "cancelled", closed: "2026-09-10T10:00:00+03:00", resolution: "obsolete", reason: "модуль удалён" };
     await renderApp({ ...LIST_FILES, "spa/SPA-5.md": taskFile("SPA-5", { title: "Устаревшая", ...closed }) }, "/?status=cancelled");
 
-    const row = (await screen.findByText("Устаревшая")).closest("tr");
-    if (!row) throw new Error("нет строки");
+    const row = await screen.findByRole("row", { name: /Устаревшая/ });
     expect(within(row).getByText("кода нет").getAttribute("title")).toBe("модуль удалён");
     expect(within(row).queryByRole("progressbar")).toBeNull();
     const bar = within(row).getByRole("img", { name: /удалится через 5 дн\./ });
@@ -349,8 +343,7 @@ describe("список задач", () => {
     expect(app.route()).toBe("/p/spa?status=done%2Ccancelled&auto=1&sort=closed");
     expect(autoChip.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("columnheader", { name: /Закрыта/ }).getAttribute("aria-sort")).toBe("descending");
-    const freshRow = screen.getByText("Свежее исправление").closest("tr");
-    if (!freshRow) throw new Error("нет строки");
+    const freshRow = screen.getByRole("row", { name: /Свежее исправление/ });
     expect(within(freshRow).getByText("14.09.26")).toBeDefined();
   });
 
@@ -382,11 +375,7 @@ describe("список задач", () => {
       "spa/SPA-11.md": taskFile("SPA-11", { title: "Задача десятого", epic: "SPA-10" }),
       "spa/SPA-12.md": taskFile("SPA-12", { title: "Без эпика" }),
     });
-    const rowOf = async (title: string) => {
-      const row = (await screen.findByText(title)).closest("tr");
-      if (!row) throw new Error(`нет строки ${title}`);
-      return row;
-    };
+    const rowOf = (title: string) => screen.findByRole("row", { name: (name) => name.includes(title) });
 
     expect((await rowOf("Эпик два")).getAttribute("data-epic-tone")).toBe("1");
     expect((await rowOf("Эпик десять")).getAttribute("data-epic-tone")).toBe("2");

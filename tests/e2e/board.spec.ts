@@ -110,6 +110,21 @@ test("сервер отказал — карточка возвращается 
   expect(await statusOnDisk("BRD-1")).toBe("backlog");
 });
 
+test("после отказа переноса с клавиатуры фокус возвращается на карточку", async ({ page }) => {
+  const held: PromiseWithResolvers<void> = Promise.withResolvers();
+  await routeTaskPatch(page, "BRD-1", async (route) => {
+    await held.promise;
+    await failWithDiskError(route);
+  });
+  await openBoardWith(page, "/p/board?view=board", ["Вернуть фокус"]);
+  const original = column(page, "в беклоге").getByRole("link", { name: "Вернуть фокус" });
+  await moveRightWithKeyboard(page, original, "BRD-1");
+  await expect(column(page, "в работе").getByRole("link", { name: "Вернуть фокус" })).toBeVisible();
+  held.resolve();
+
+  await expect(original).toBeFocused();
+});
+
 test("ошибка переноса уходит вместе с уведомлением, а не висит над колонками до следующего переноса", async ({ page }) => {
   const { promise: answered, resolve: answer }: PromiseWithResolvers<void> = Promise.withResolvers();
   await routeTaskPatch(page, "BRD-1", async (route) => {

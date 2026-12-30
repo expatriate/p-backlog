@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { asError } from "../../../core/errors";
 import type { Task, TaskStatus } from "../../../core/model/types";
-import { useUpdateTask } from "../../app/queries";
+import { useUpdateTask } from "../../app/task-saves";
 import { shownStatusOf, type PendingMoves } from "./board-columns";
 
 type BoardMove = { id: string; from: TaskStatus; to: TaskStatus };

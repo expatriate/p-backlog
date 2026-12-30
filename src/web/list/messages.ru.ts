@@ -19,6 +19,10 @@ export const listRu = {
   showAllStatuses: "Показать все статусы",
   noMatches: "Под фильтры ничего не подходит.",
   resetFilters: "Сбросить фильтры",
+  boardCount: (n: number): string => `На доске ${countRu(n, "задача", "задачи", "задач")}`,
+  sort: "Сортировка",
+  ascending: "по возрастанию",
+  descending: "по убыванию",
   taskCount: (n: number): string => `В списке ${countRu(n, "задача", "задачи", "задач")}`,
 
   status: "Статус",
