@@ -1,6 +1,8 @@
 import type { TaskMessages } from "./messages.ru";
 
 export const taskEn: TaskMessages = {
+  footnotes: "Footnotes",
+  footnoteBack: (number) => `Back to footnote ${number}`,
   cardLabel: (id) => `Task ${id}`,
   title: "Task title",
   descriptionTable: "Table in task description",

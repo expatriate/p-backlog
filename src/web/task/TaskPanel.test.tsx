@@ -283,6 +283,14 @@ describe("карточка задачи", () => {
       expect(app.route()).toBe("/p/spa/t/SPA-2");
     });
 
+    it("называет сноски и обратную ссылку на языке карточки", async () => {
+      await renderApp(withBody("Текст[^1]\n\n[^1]: Примечание"), "/p/spa/t/SPA-1");
+      const panel = await screen.findByRole("complementary", { name: "Задача SPA-1" });
+      expect(panel.querySelector("#user-content-fn-1")?.textContent).toContain("Примечание");
+      expect(within(panel).getByRole("heading", { name: "Сноски" }).classList.contains("visually-hidden")).toBe(true);
+      expect(within(panel).getByRole("link", { name: "Вернуться к сноске 1" }).getAttribute("href")).toBe("#user-content-fnref-1");
+    });
+
     it("путь веба на несуществующий адрес — «Страница не найдена», фокус на её заголовке", async () => {
       const app = await renderApp(withBody("[старый адрес](/tasks)"), "/p/spa/t/SPA-1");
       const panel = await screen.findByRole("complementary", { name: "Задача SPA-1" });

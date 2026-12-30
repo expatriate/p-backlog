@@ -84,9 +84,9 @@ function CrashScreen() {
 }
 
 function NotFoundPage() {
-  const { app, list } = useMessages();
+  const { app } = useMessages();
   const heading = useRef<HTMLHeadingElement>(null);
-  useDocumentTitle(list.docTitle(app.notFoundTitle));
+  useDocumentTitle(app.docTitle(app.notFoundTitle));
   useEffect(() => {
     if (focusDropped()) heading.current?.focus();
   }, []);

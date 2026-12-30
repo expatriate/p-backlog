@@ -25,7 +25,7 @@ export function StatsPage() {
   const pending = usePendingStatsTab(projectId);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
-  const docTitle = stats.docTitle(active.key === "overview" ? heading : `${stats.tabs[active.key]} · ${heading}`);
+  const docTitle = app.docTitle(active.key === "overview" ? heading : `${stats.tabs[active.key]} · ${heading}`);
 
   useDocumentTitle(docTitle);
 

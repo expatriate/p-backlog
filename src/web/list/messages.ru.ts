@@ -3,8 +3,6 @@ import { countRu, pluralRu } from "../../core/i18n/plural";
 const changedSummary = (done: number, total: number): string => `${pluralRu(done, "Изменена", "Изменено", "Изменено")} ${done} из ${total}`;
 
 export const listRu = {
-  docTitle: (title: string): string => `${title} — Беклог`,
-  taskDocTitle: (id: string, title: string): string => `${id} · ${title} — Беклог`,
   projects: "Проекты",
   autoClosed: "Закрыты агентом",
   autoClosedInProject: (projectName: string): string => `Закрыты агентом · ${projectName}`,

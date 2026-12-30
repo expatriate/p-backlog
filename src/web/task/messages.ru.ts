@@ -1,4 +1,6 @@
 export const taskRu = {
+  footnotes: "Сноски",
+  footnoteBack: (number: string) => `Вернуться к сноске ${number}`,
   cardLabel: (id: string): string => `Задача ${id}`,
   title: "Название задачи",
   descriptionTable: "Таблица в описании",

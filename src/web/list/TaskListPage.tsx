@@ -31,7 +31,7 @@ import styles from "./TaskListPage.module.css";
 const COUNT_ANNOUNCE_DELAY_MS = 500;
 
 export function TaskListPage() {
-  const { list } = useMessages();
+  const { app, list } = useMessages();
   const { projectId, taskId } = useParams();
   const [search, setSearch] = useSearchParams();
   const navigate = useNavigate();
@@ -55,7 +55,7 @@ export function TaskListPage() {
   }, [selectedTask, markSeen]);
 
   const viewTitle = viewTitleFor(list, listing.projectName, params.filter.onlyAutoClosed === true);
-  useDocumentTitle(selectedTask === undefined ? list.docTitle(viewTitle) : list.taskDocTitle(selectedTask.id, selectedTask.title));
+  useDocumentTitle(app.docTitle(selectedTask === undefined ? viewTitle : `${selectedTask.id} · ${selectedTask.title}`));
 
   const setParams = (next: ListParams) => setSearch(withLayout(writeListParams(next), layout), { replace: true });
   const heading = useRef<HTMLHeadingElement>(null);

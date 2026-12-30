@@ -33,6 +33,7 @@ const MARKDOWN_COMPONENTS: Components = { a: MarkdownLink, table: MarkdownTable,
 const MARKDOWN_BLOCK_TYPES = new Set<ReactElement["type"]>(["p", "ul", "ol", "blockquote", "hr", "h1", "h2", "h3", "h4", "h5", "h6", MarkdownPre, MarkdownTable]);
 
 const WEB_PATH = /^\/(?!\/)/;
+const SERVER_PATH = /^\/(?:api|assets)(?:[/?#]|$)|^\/[^?#]*\.[\w-]+(?:[?#]|$)/;
 const HTTP_URL = /^https?:/i;
 const ANCHOR_OR_MAILTO = /^(#|mailto:)/i;
 
@@ -41,11 +42,19 @@ export function TaskBody({ body, editor, onEdit, onCloseEditor, onToggleLine, on
   const items = useMemo(() => checklistItems(body), [body]);
   const markdown = useMemo(
     () => (
-      <Markdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        remarkRehypeOptions={{
+          footnoteLabel: taskMessages.footnotes,
+          footnoteLabelProperties: { className: ["visually-hidden"] },
+          footnoteBackLabel: (index, repeat) => taskMessages.footnoteBack(String(index + 1) + (repeat > 1 ? "-" + repeat : "")),
+        }}
+        components={MARKDOWN_COMPONENTS}
+      >
         {body}
       </Markdown>
     ),
-    [body],
+    [body, taskMessages],
   );
   const editButton = useRef<HTMLButtonElement>(null);
   const editorBox = useRef<HTMLDivElement>(null);
@@ -91,7 +100,7 @@ export function TaskBody({ body, editor, onEdit, onCloseEditor, onToggleLine, on
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- node must not reach the DOM as an attribute
 function MarkdownLink({ node, href = "", ...props }: ComponentProps<"a"> & ExtraProps) {
-  if (WEB_PATH.test(href)) return <Link {...props} to={href} />;
+  if (WEB_PATH.test(href)) return SERVER_PATH.test(href) ? <a {...props} href={href} /> : <Link {...props} to={href} />;
   if (HTTP_URL.test(href)) return <a {...props} href={href} target="_blank" rel="noreferrer" />;
   if (ANCHOR_OR_MAILTO.test(href)) return <a {...props} href={href} />;
   return <>{props.children}</>;
@@ -130,11 +139,11 @@ function MarkdownCode({ className, children }: ComponentProps<"code">) {
   return <code className={cx(!inBlock && "inline-code", className)}>{children}</code>;
 }
 
-function MarkdownItem({ node, children }: ComponentProps<"li"> & ExtraProps) {
+function MarkdownItem({ node, children, id }: ComponentProps<"li"> & ExtraProps) {
   const { items, onToggleLine } = useContext(ChecklistContext);
   const line = (node?.position?.start.line ?? 0) - 1;
   const item = items.find((candidate) => candidate.line === line);
-  if (!item) return <li>{children}</li>;
+  if (!item) return <li id={id}>{children}</li>;
   const { label, continuation } = checkItemParts(children);
   return (
     <li className={styles.checkItem}>

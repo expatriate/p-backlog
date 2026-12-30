@@ -1,6 +1,7 @@
 import { countRu, NBSP } from "../../core/i18n/plural";
 
 export const appRu = {
+  docTitle: (title: string): string => `${title} — Беклог`,
   crashTitle: "Интерфейс беклога сломался",
   crashHint: "Обновите страницу. Если ошибка повторится, перезапустите сервер беклога.",
   notFoundTitle: "Страница не найдена",

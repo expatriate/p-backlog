@@ -29,7 +29,6 @@ export function createStatsEn(constants: StatsConstants): StatsMessages {
   const estimateLater = `the estimate appears after ${constants.minFixesForEstimate} fixes`;
 
   return {
-    docTitle: (heading) => `${heading} — Backlog`,
     heading: (scopeName) => `Statistics · ${scopeName}`,
     alerts: "Alerts",
     tabsLabel: "Statistics sections",

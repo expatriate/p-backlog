@@ -4,8 +4,6 @@ import type { ListMessages } from "./messages.ru";
 const changedSummary = (done: number, total: number): string => `Changed ${done} of ${total}`;
 
 export const listEn: ListMessages = {
-  docTitle: (title) => `${title} — Backlog`,
-  taskDocTitle: (id, title) => `${id} · ${title} — Backlog`,
   projects: "Projects",
   autoClosed: "Closed by agent",
   autoClosedInProject: (projectName) => `Closed by agent · ${projectName}`,

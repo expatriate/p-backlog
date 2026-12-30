@@ -28,11 +28,12 @@ export function AppLayout() {
   const [compact = false, setCompact] = useStoredValue("p-backlog.sidebar-collapsed", sidebarPreference);
   useScrollbarActivity();
   const { search } = useLocation();
-  const { projectId } = useParams();
+  const { projectId, "*": unmatched } = useParams();
   const signals = useStatsReport("signals", projectId);
   const signalCount = signals.data?.signals.length ?? 0;
   const statsTab = useStatsTab();
   const onStats = statsTab !== undefined;
+  const onTasks = !onStats && unmatched === undefined;
   const statsLink = { onMouseEnter: preloadOverview, onFocus: preloadOverview, title: compact ? layout.statsNav : undefined };
   const scopePath = (id?: string) => (onStats ? statsTabPath(statsTab.key, id) : listPath(id));
   const scopeSearch = onStats ? "" : search;
@@ -46,7 +47,7 @@ export function AppLayout() {
         <SidebarHeader compact={compact} onToggle={() => setCompact((saved) => !saved)} />
         <ul className={rows.list} aria-label={layout.sectionsLabel}>
           <li>
-            <Link to={listPath(projectId)} className={sectionLinkClass} aria-current={onStats ? undefined : "page"} title={compact ? layout.tasksNav : undefined}>
+            <Link to={listPath(projectId)} className={sectionLinkClass} aria-current={onTasks ? "page" : undefined} title={compact ? layout.tasksNav : undefined}>
               {compact && <SectionIcon stats={false} />}
               <span className={compact ? "visually-hidden" : rows.name}>{layout.tasksNav}</span>
             </Link>

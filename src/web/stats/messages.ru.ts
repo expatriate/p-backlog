@@ -33,7 +33,6 @@ export function createStatsRu(constants: StatsConstants) {
   const estimateLater = `оценка появится после ${constants.minFixesForEstimate} исправлений`;
 
   return {
-    docTitle: (heading: string): string => `${heading} — Беклог`,
     heading: (scopeName: string): string => `Статистика · ${scopeName}`,
     alerts: "Тревоги",
     tabsLabel: "Разделы статистики",

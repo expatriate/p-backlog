@@ -2,6 +2,7 @@ import { pluralEn } from "../../core/i18n/plural";
 import type { AppMessages } from "./messages.ru";
 
 export const appEn: AppMessages = {
+  docTitle: (title) => `${title} — Backlog`,
   crashTitle: "The backlog interface crashed",
   crashHint: "Reload the page. If the error keeps happening, restart the backlog server.",
   notFoundTitle: "Page not found",
