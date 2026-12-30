@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.14.29
+
+- Count shared Codex history once for copied forks. Late command results use the model and Stop hook state of the original turn.
+- Expand tasks in the Orca panel with the keyboard. Retry failed loads or clear an empty search from the panel.
+- Ignore empty checklist entries when calculating progress.
+- Deliver live updates even while other projects keep changing.
+- Report all file lock release failures while preserving the original write error.
+
 ## 0.14.28
 
 - Configure the backlog directory and local web port in Orca. Approve access to the panel’s own settings when upgrading.
