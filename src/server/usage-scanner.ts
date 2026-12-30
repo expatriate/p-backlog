@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { errorText, warnPathErrors, type PathErrorHandler } from "../core/errors";
 import { createLimiter } from "../core/git/limit";
@@ -141,7 +141,9 @@ function outsideWorktreeRecorder(root: string): (scanned: UsageCache) => Promise
     if ((await isStillSettled(cwd)) || !existsSync(cwd)) return null;
     const roots = await (settledCwds.has(cwd) ? lookupChangedCwd : lookupNewCwd)(cwd);
     if (typeof roots === "string") return null;
-    if (relativeInside(roots.main, roots.worktree) !== null) {
+    const parent = dirname(roots.worktree);
+    const nested = roots.worktree === roots.main && parent !== roots.worktree && typeof (await lookupNewCwd(parent)) !== "string";
+    if (!nested && relativeInside(roots.main, roots.worktree) !== null) {
       settledCwds.set(cwd, IN_OWN_REPO);
       return null;
     }

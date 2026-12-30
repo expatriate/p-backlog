@@ -6,7 +6,7 @@ import type { CostReport } from "../core/stats/types";
 import { createJsonlTail } from "../core/store/jsonl-tail";
 import {
   cachedRepoRoots,
-  lookupProjectForRecordedDir,
+  recordedProjectLookup,
   unreadableDirHasNoRepo,
   type KnownProjects,
   type ProjectLookup,
@@ -20,7 +20,7 @@ import type { UsageSnapshot } from "./usage-scanner";
 
 type CostRequest = { usage: UsageSnapshot; known: KnownProjects; projectId: string | undefined; now: Date };
 
-type OwnerIndex = RecordedRepos & { known: KnownProjects; started: number; owners: Map<string, Promise<ProjectLookupAt>> };
+type OwnerIndex = { lookup: ReturnType<typeof recordedProjectLookup>; worktreeRepos: RecordedRepos["worktreeRepos"]; known: KnownProjects; started: number; owners: Map<string, Promise<ProjectLookupAt>> };
 
 type CostSource = {
   stateKey: (usage: UsageSnapshot) => Promise<string>;
@@ -32,10 +32,8 @@ export function createCostSource(root: string, home: string): CostSource {
   const context: RepoContext = { home, onUnreadable: unreadableDirHasNoRepo };
   let index: OwnerIndex | undefined;
   const ownersFor = (known: KnownProjects, worktreeRepos: RecordedRepos["worktreeRepos"]) => {
-    if (!index || Date.now() - index.started >= MINUTE_MS || index.worktreeRepos !== worktreeRepos) {
-      index = { known, worktreeRepos, started: Date.now(), owners: new Map(), lookupRepoRoot: cachedRepoRoots(context) };
-    } else if (index.known !== known) {
-      index = { ...index, known, owners: new Map() };
+    if (!index || Date.now() - index.started >= MINUTE_MS || index.worktreeRepos !== worktreeRepos || index.known !== known) {
+      index = { known, worktreeRepos, started: Date.now(), owners: new Map(), lookup: recordedProjectLookup(known, { lookupRepoRoot: cachedRepoRoots(context), worktreeRepos }, context) };
     }
     return index;
   };
@@ -58,15 +56,15 @@ export function createCostSource(root: string, home: string): CostSource {
       if (projectId !== undefined) {
         const current = ownersFor(known, cache.worktreeRepos);
         const cwds = new Set([...buckets, ...runs].map((entry) => entry.cwd));
-        await Promise.all([...cwds].map(async (cwd) => ownersByCwd.set(cwd, await ownerOf(current, cwd, context))));
+        await Promise.all([...cwds].map(async (cwd) => ownersByCwd.set(cwd, await ownerOf(current, cwd))));
       }
       return costReport({ buckets, runs, projectOf: (cwd, at) => projectIdIn(ownersByCwd.get(cwd)?.(at)), projectId, now, scan });
     },
   };
 }
 
-function ownerOf(index: OwnerIndex, cwd: string, context: RepoContext): Promise<ProjectLookupAt> {
-  return remembered(index.owners, cwd, () => lookupProjectForRecordedDir(index.known, cwd, index, context));
+function ownerOf(index: OwnerIndex, cwd: string): Promise<ProjectLookupAt> {
+  return remembered(index.owners, cwd, () => index.lookup(cwd));
 }
 
 function projectIdIn(lookup: ProjectLookup | undefined): string | null {

@@ -3,6 +3,7 @@ import type { PathErrorHandler } from "../errors";
 import { runGit, runGitSync } from "../git/run";
 import { projectIdBase } from "../model/ids";
 import type { ParseError, Project, ProjectFileError } from "../model/types";
+import { remembered } from "../remembered";
 import { attemptReportingFailure, attemptReportingFailureSync, realpathOrNull, statOrNull } from "./fs-utils";
 import { unparsedProjectFiles } from "./load";
 import { expandHome, relativeInside } from "./paths";
@@ -62,22 +63,6 @@ function rootsOf({ topLevel }: RevParse, worktreeList: string | null): GitRoots 
   return canonicalRoots(topLevel, mainWorktreeIn(worktreeList) ?? topLevel);
 }
 
-type ExistingAncestor = { real: string; missing: string[] };
-
-function nearestExistingAncestor(path: string): ExistingAncestor | null {
-  const real = realpathOrNull(path);
-  if (real !== null) return { real, missing: [] };
-  const parent = dirname(path);
-  if (parent === path || !isAbsolute(path)) return null;
-  const ancestor = nearestExistingAncestor(parent);
-  return ancestor === null ? null : { real: ancestor.real, missing: [...ancestor.missing, basename(path)] };
-}
-
-function realpathThroughExistingAncestor(path: string): string | null {
-  const ancestor = nearestExistingAncestor(path);
-  return ancestor === null ? null : join(ancestor.real, ...ancestor.missing);
-}
-
 function parseRevParse(dir: string, output: string | null): RevParse | null {
   const [topLevel = "", gitDir = "", commonDir = ""] = (output ?? "").split("\n").map((line) => line.trim());
   if (topLevel === "") return null;
@@ -119,7 +104,7 @@ type LookupContext = RepoContext & { canonicalize: Canonicalize };
 const strictly = (context: RepoContext): LookupContext => ({ ...context, canonicalize: realpathOrNull });
 
 export function lookupProjectForDir(known: KnownProjects, dir: string, dirRoots: DirGitRoots, context: RepoContext): ProjectLookup {
-  return lookupProjectCanonicalizing(known, dir, dirRoots, strictly(context));
+  return lookupProjectCanonicalizing(known, { dir, dirRoots }, strictly(context));
 }
 
 export type WorktreeTenure = { main: string; since: number };
@@ -132,49 +117,80 @@ export type ProjectLookupAt = (at: number) => ProjectLookup;
 
 type OwnerLookup = { since: number; lookup: ProjectLookup };
 
-export async function lookupProjectForRecordedDir(known: KnownProjects, dir: string, { lookupRepoRoot, worktreeRepos }: RecordedRepos, context: RepoContext): Promise<ProjectLookupAt> {
-  if (!isAbsolute(dir)) return () => ({ broken: [] });
-  const leniently: LookupContext = { ...context, canonicalize: realpathThroughExistingAncestor };
-  const live = await lookupLiveProject(known, dir, lookupRepoRoot, leniently);
-  const owners = recordedOwnersOf(known, dir, worktreeRepos, leniently);
-  const current = live ?? owners.at(-1)?.lookup ?? { broken: [] };
-  const pastOwners = owners.slice(0, -1);
-  const ownerAt = (at: number) =>
-    Math.max(
-      0,
-      owners.findLastIndex(({ since }) => since <= at),
-    );
-  return (at) => pastOwners[ownerAt(at)]?.lookup ?? current;
+type RecordedPath = { ancestor: string; path: string };
+
+function recordedPath(path: string): RecordedPath | null {
+  const missing: string[] = [];
+  let ancestor = realpathOrNull(path);
+  while (ancestor === null) {
+    const parent = dirname(path);
+    if (parent === path || !isAbsolute(path)) return null;
+    missing.push(basename(path));
+    path = parent;
+    ancestor = realpathOrNull(path);
+  }
+  if (!missing.length) return { ancestor, path: ancestor };
+  const suffix = join(...missing.toReversed());
+  return { ancestor, path: join(ancestor, ignoresCase(ancestor) ? suffix.toLowerCase() : suffix) };
 }
 
-async function lookupLiveProject(known: KnownProjects, dir: string, lookupRepoRoot: RepoRootLookup, context: LookupContext): Promise<ProjectLookup | null> {
-  const dirRoots = await lookupRepoRoot(dir);
-  const byPath = lookupProjectCanonicalizing(known, dir, dirRoots, context);
-  if ("project" in byPath || byPath.broken.length > 0 || dirRoots !== "not-in-repo") return byPath;
-  return lookupThroughLiveAncestor(known, dir, lookupRepoRoot, context);
+function ignoresCase(dir: string): boolean {
+  const other = dir.replace(/[a-z]/iu, (letter) => (letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase()));
+  return other !== dir && realpathOrNull(other) === dir;
 }
 
-async function lookupThroughLiveAncestor(known: KnownProjects, dir: string, lookupRepoRoot: RepoRootLookup, context: RepoContext): Promise<ProjectLookup | null> {
-  const ancestor = attemptReportingFailureSync(dir, nearestExistingAncestor, context.onUnreadable);
-  if (ancestor === null || ancestor.missing.length === 0) return null;
-  const roots = repoRootsOf(await lookupRepoRoot(ancestor.real));
-  return roots === null ? null : lookupProjectForDir(known, ancestor.real, roots, context);
+export function recordedProjectLookup(known: KnownProjects, { lookupRepoRoot, worktreeRepos }: RecordedRepos, context: RepoContext) {
+  const paths = new Map<string, RecordedPath | null>();
+  const resolveRecorded = (path: string) => remembered(paths, path, () => attemptReportingFailureSync(path, recordedPath, context.onUnreadable));
+  const leniently: LookupContext = { ...context, canonicalize: (path) => resolveRecorded(path)?.path ?? null };
+  const lookup = (dir: string, dirRoots: DirGitRoots) => lookupProjectCanonicalizing(known, { dir, dirRoots }, leniently);
+  const owners = Object.entries(worktreeRepos)
+    .flatMap(([dir, tenures]) => {
+      const worktree = resolveRecorded(dir)?.path;
+      return worktree === undefined ? [] : [{ worktree, tenures: tenures.toSorted((a, b) => a.since - b.since) }];
+    })
+    .sort((a, b) => b.worktree.length - a.worktree.length);
+  return async (dir: string): Promise<ProjectLookupAt> => {
+    const stored = isAbsolute(dir) ? resolveRecorded(dir) : null;
+    if (!stored) return () => ({ broken: [] });
+    const { path, ancestor } = stored;
+    const owner = owners.find(({ worktree }) => isSameOrInside(path, worktree));
+    const knownOwners: OwnerLookup[] = (owner?.tenures ?? []).map(({ main, since }) => {
+      const root = resolveRecorded(main)?.path ?? main;
+      return { since, lookup: lookup(dir, { worktree: root, main: root }) };
+    });
+    const current = await currentOwner();
+    if (knownOwners.length < 2) return () => current;
+    return (at) => {
+      const index = knownOwners.findLastIndex(({ since }) => since <= at);
+      if (index === knownOwners.length - 1) return current;
+      return knownOwners[Math.max(0, index)]?.lookup ?? current;
+    };
+
+    async function currentOwner(): Promise<ProjectLookup> {
+      const roots = await lookupRepoRoot(dir);
+      const byPath = lookup(dir, roots);
+      if (roots !== "not-in-repo" || ancestor === path) return byPath;
+      if ("broken" in byPath && byPath.broken.length) return byPath;
+      const pathRepo = "project" in byPath ? closestCoveringRepo(byPath.project.repos, { worktree: path, main: path }, leniently) : undefined;
+      const boundary = owner?.worktree ?? ancestor;
+      if (pathRepo && isSameOrInside(pathRepo, boundary) && (owner || pathRepo !== ancestor)) return byPath;
+      const missing = relativeInside(ancestor, path);
+      const broken = unparsedProjectFiles(known.errors).filter((error) => error.claimedRepos.length === 0 && missing?.split(/[\\/]/u).some((part) => projectIdBase(part) === error.projectId));
+      if (broken.length) return { broken };
+      const nearest = repoRootsOf(await lookupRepoRoot(ancestor));
+      if (nearest && owner?.worktree === nearest.worktree) return lookup(dir, nearest);
+      const recorded = knownOwners.at(-1);
+      if (recorded) return recorded.lookup;
+      if (nearest) return lookup(dir, nearest);
+      return { broken: [] };
+    }
+  };
 }
 
 export function unreadableDirHasNoRepo(): void {}
 
-function recordedOwnersOf(known: KnownProjects, dir: string, worktreeRepos: WorktreeRepos, context: LookupContext): OwnerLookup[] {
-  const path = attemptReportingFailureSync(dir, realpathThroughExistingAncestor, context.onUnreadable);
-  if (path === null) return [];
-  const [deepest] = Object.entries(worktreeRepos)
-    .filter(([worktree]) => isSameOrInside(path, worktree))
-    .sort(([a], [b]) => b.length - a.length);
-  if (deepest === undefined) return [];
-  const [worktree, tenures] = deepest;
-  return tenures.toSorted((a, b) => a.since - b.since).map(({ main, since }) => ({ since, lookup: lookupProjectCanonicalizing(known, dir, { worktree, main }, context) }));
-}
-
-function lookupProjectCanonicalizing(known: KnownProjects, dir: string, dirRoots: DirGitRoots, context: LookupContext): ProjectLookup {
+function lookupProjectCanonicalizing(known: KnownProjects, { dir, dirRoots }: { dir: string; dirRoots: DirGitRoots }, context: LookupContext): ProjectLookup {
   const roots = matchingRoots(dir, dirRoots, context);
   if (roots === null) return { broken: [] };
   const repo = repoRootsOf(dirRoots);
