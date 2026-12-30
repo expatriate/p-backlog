@@ -5,7 +5,7 @@ import type { CandidateEvidence, CheckMode, FilteredSighting, TaskEvidence } fro
 import type { Project, Task } from "../model/types";
 import { attemptReportingFailure, readTextIfFile } from "../store/fs-utils";
 import { readJournal } from "../store/journal";
-import { asGitRunner, runGitOutcome, type GitOutcomeRunner } from "../git/run";
+import { runGitOutcome, type GitOutcomeRunner } from "../git/run";
 import { codeStateOf, snippetOf } from "./anchor";
 import { commitsKnownAtMark } from "./known-commits";
 import type { LandingCache } from "./landed-content";
@@ -138,9 +138,9 @@ async function repoReview(project: Project, tasks: readonly Task[], scope: RepoR
   const graph = openCodeGraph(repo);
   try {
     const bases = taskBases(repo, marks, git, landingCache);
-    const question = { repo, tasks: readable, facts, anchors, marks, bases };
-    const knownCommits = await commitsKnownAtMark({ ...question, git: asGitRunner(git) });
-    const { late, unknown: lateUnknown } = await commitsArrivedLate({ ...question, knownCommits, git });
+    const question = { repo, tasks: readable, facts, anchors, marks, bases, git };
+    const knownCommits = await commitsKnownAtMark(question);
+    const { late, unknown: lateUnknown } = await commitsArrivedLate({ ...question, knownCommits });
     const repoScope: RepoScope = { ...scope, facts, late, graph, bases };
     const review = codeReview(readable, { facts, late, knownCommits }, anchors);
     const context = await projectContext(readable, review, repoScope);

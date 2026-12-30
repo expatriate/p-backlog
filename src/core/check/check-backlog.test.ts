@@ -1,3 +1,4 @@
+import { fastForwardAfterMark } from "./testing/fast-forward";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
@@ -1607,17 +1608,12 @@ describe("checkBacklog", () => {
     const home = await makeTempDir();
     const root = join(home, "backlog");
     const repo = await makeGitRepo(home, "projects/spa");
-    await writeFiles(repo, { "src/upload.ts": UPLOAD });
-    gitCommitAll(repo, "Начало", "2026-09-09T10:00:00+03:00");
-    gitCheckout(repo, "feat", { create: true, at: "2026-09-09T11:00:00+03:00" });
-    await writeFiles(repo, { "src/upload.ts": editUploadFile(UPLOAD) });
-    gitCommitAll(repo, "Правка строки задачи на ветке до отметки", "2026-09-10T10:00:00+03:00");
-    gitCheckout(repo, "master", { at: "2026-09-10T11:00:00+03:00" });
+    const editedUpload = editUploadFile(UPLOAD);
+    await fastForwardAfterMark(repo, { path: "src/upload.ts", before: UPLOAD, after: editedUpload });
     const anchorAtMark = anchored ? (anchorOf(UPLOAD, "src/upload.ts:2") ?? undefined) : undefined;
     const anchorField = anchorAtMark === undefined ? "" : `anchor: ${anchorAtMark}\n`;
     await writeFiles(root, { "spa/project.md": projectFile("SPA", [repo]), "spa/SPA-1.md": task("SPA-1", `source: src/upload.ts:2\n${anchorField}${fields}`) });
-    gitMergeFastForward(repo, "feat", "2026-09-12T10:00:00+03:00");
-    await graphOfUpload(repo, editUploadFile(UPLOAD));
+    await graphOfUpload(repo, editedUpload);
 
     const report = await check(root, home, "changed");
 

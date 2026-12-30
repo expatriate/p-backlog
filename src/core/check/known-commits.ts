@@ -1,4 +1,4 @@
-import { literalPathspecs, outputLines, runGit, type GitRunner } from "../git/run";
+import { literalPathspecs, outputLines, asGitRunner, runGitOutcome, type GitOutcomeRunner, type GitRunner } from "../git/run";
 import type { Task } from "../model/types";
 import { remembered } from "../remembered";
 import { judgedByCommits, type AnchorStates, type KnownCommits } from "./candidates";
@@ -11,7 +11,7 @@ import type { TaskBases } from "./task-base";
 
 const MERGE_PARENTS = 2;
 
-export type KnownCommitsQuestion = { repo: string; tasks: readonly Task[]; facts: RepoFacts; anchors: AnchorStates; git?: GitRunner; bases: TaskBases };
+export type KnownCommitsQuestion = { repo: string; tasks: readonly Task[]; facts: RepoFacts; anchors: AnchorStates; git?: GitOutcomeRunner; bases: TaskBases };
 
 type MarkSite = { commit: string; path: string };
 
@@ -22,7 +22,7 @@ type MarkCopies = {
   copiesOf: (site: MarkSite) => Promise<ReadonlySet<string>>;
 };
 
-export async function commitsKnownAtMark({ repo, tasks, facts, anchors, git = runGit, bases }: KnownCommitsQuestion): Promise<KnownCommits> {
+export async function commitsKnownAtMark({ repo, tasks, facts, anchors, git = runGitOutcome, bases }: KnownCommitsQuestion): Promise<KnownCommits> {
   const asked = await Promise.all(
     tasks.map(async (task): Promise<MarkQuestion[]> => {
       if (task.source === undefined || !judgedByCommits(task, anchors)) return [];
@@ -33,7 +33,7 @@ export async function commitsKnownAtMark({ repo, tasks, facts, anchors, git = ru
     }),
   );
   const questions = asked.flat();
-  const copies = markCopies(repo, git);
+  const copies = markCopies(repo, asGitRunner(git));
   const answers = await Promise.all(
     questions.map(async ({ taskId, site, changes }) => {
       const known = await Promise.all(changes.map(async (commit) => ((await isKnownAtMark(copies, commit, site)) ? [commit.sha] : [])));

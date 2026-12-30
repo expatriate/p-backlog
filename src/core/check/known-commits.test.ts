@@ -101,7 +101,7 @@ describe("коммиты, уже известные задаче при созд
       facts,
       anchors: anchorStates(tasks, facts),
       bases: taskBases(repo, { ...NO_MARK_COMMITS, origins: new Map(tasks.map((task) => [task.id, origin])) }),
-      git: counting.git,
+      git: counting.outcome,
     });
 
     expect(counting.processes()).toBe(merges.length + copiesQuestion.processes());

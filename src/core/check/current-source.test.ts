@@ -1,7 +1,8 @@
+import { fastForwardAfterMark } from "./testing/fast-forward";
 import { describe, expect, it } from "vitest";
 import { gitFailing } from "../git/testing/failing-git";
 import { makeTask } from "../model/testing/make-task";
-import { gitCheckout, gitCommitAll, gitMergeFastForward, gitShortHead, makeGitRepo, makeTempDir, writeFiles } from "../store/testing/temp-dirs";
+import { gitCheckout, gitCommitAll, gitShortHead, makeGitRepo, makeTempDir, writeFiles } from "../store/testing/temp-dirs";
 import { anchorOf } from "./anchor";
 import { traceSources } from "./current-source";
 import { collectRepoFacts } from "./repo-facts";
@@ -14,19 +15,7 @@ const numbered = [1, 2, 3, 4, 5, 6, 7, 8].map((index) => `export const a${index}
 
 async function lineEditedOnBranchBeforeMarkAndFastForwardedAfter(markedOnOtherBranch?: "other-branch") {
   const repo = await makeGitRepo(await makeTempDir(), "spa");
-  await writeFiles(repo, { "src/a.ts": numbered });
-  gitCommitAll(repo, "Начало", "2026-09-09T10:00:00+03:00");
-  gitCheckout(repo, "feat", { create: true, at: "2026-09-09T11:00:00+03:00" });
-  await writeFiles(repo, { "src/a.ts": numbered.replace("a3 = 3", "a3 = 33") });
-  gitCommitAll(repo, "Правка строки задачи на ветке", "2026-09-10T10:00:00+03:00");
-  gitCheckout(repo, "master", { at: "2026-09-10T11:00:00+03:00" });
-  if (markedOnOtherBranch !== undefined) {
-    gitCheckout(repo, "unrelated", { create: true, at: "2026-09-10T12:00:00+03:00" });
-    await writeFiles(repo, { "src/other.ts": "export const other = true;\n" });
-    gitCommitAll(repo, "Независимая ветка", "2026-09-10T13:00:00+03:00");
-    gitCheckout(repo, "master", { at: "2026-09-12T09:00:00+03:00" });
-  }
-  gitMergeFastForward(repo, "feat", "2026-09-12T10:00:00+03:00");
+  await fastForwardAfterMark(repo, { path: "src/a.ts", before: numbered, after: numbered.replace("a3 = 3", "a3 = 33"), markedOnOtherBranch });
   return repo;
 }
 

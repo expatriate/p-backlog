@@ -73,7 +73,8 @@ async function lookedUpSources({ tasks, facts, anchors, knownCommits }: LateComm
       if (task.source === undefined || !namesCommitsSinceMark(task, anchors)) return [];
       const path = sourcePath(task.source);
       if (facts.unreadable.has(path) || !facts.existing.has(path) || !isInsideRepo(path) || changedByDate(task, path, facts, knownCommits)) return [];
-      const lookup = await bases.markCommit(task);
+      const found = await bases.markCommit(task);
+      const lookup: CommitLookup = found.kind === "found" && path.includes("\n") ? { kind: "unknown" } : found;
       const mark = reviewMark(task);
       if (lookup.kind !== "none") return [{ task, path, mark, lookup }];
       const boundary = facts.shallowUntil?.get(path);

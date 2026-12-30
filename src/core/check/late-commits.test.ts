@@ -1,7 +1,8 @@
+import { fastForwardAfterMark } from "./testing/fast-forward";
 import { describe, expect, it } from "vitest";
 import { gitFailing } from "../git/testing/failing-git";
 import { makeTask } from "../model/testing/make-task";
-import { gitCheckout, gitCommitAll, gitMergeFastForward, gitMergeSquash, makeGitRepo, makeTempDir, writeFiles } from "../store/testing/temp-dirs";
+import { gitCheckout, gitCommitAll, gitMergeSquash, makeGitRepo, makeTempDir, writeFiles } from "../store/testing/temp-dirs";
 import { anchorStates } from "./candidates";
 import { commitsKnownAtMark } from "./known-commits";
 import { commitsArrivedLate } from "./late-commits";
@@ -11,13 +12,7 @@ import { taskBases } from "./task-base";
 
 async function editFastForwardedAfterMarkWithEarlierDate() {
   const repo = await makeGitRepo(await makeTempDir(), "spa");
-  await writeFiles(repo, { "src/a.ts": "a1\n" });
-  gitCommitAll(repo, "Начало", "2026-09-09T10:00:00+03:00");
-  gitCheckout(repo, "feat", { create: true, at: "2026-09-09T11:00:00+03:00" });
-  await writeFiles(repo, { "src/a.ts": "a2\n" });
-  gitCommitAll(repo, "Правка a на ветке", "2026-09-10T10:00:00+03:00");
-  gitCheckout(repo, "master", { at: "2026-09-10T11:00:00+03:00" });
-  gitMergeFastForward(repo, "feat", "2026-09-12T10:00:00+03:00");
+  await fastForwardAfterMark(repo, { path: "src/a.ts", before: "a1\n", after: "a2\n" });
   return questionAbout(repo);
 }
 
