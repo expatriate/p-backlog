@@ -81,11 +81,15 @@ function trustCommandIn(stderr: string): string | undefined {
     .find((line) => TRUST_COMMAND.test(line));
 }
 
-export async function collectRepoFacts(repo: string, pathMarks: PathMarks, gitOutcome: GitOutcomeRunner = runGitOutcome): Promise<RepoFacts> {
+export async function collectRepoFacts(
+  repo: string,
+  pathMarks: PathMarks,
+  { git: gitOutcome = runGitOutcome, readText = readTextIfFile }: { git?: GitOutcomeRunner; readText?: typeof readTextIfFile } = {},
+): Promise<RepoFacts> {
   const git = asGitRunner(gitOutcome);
   const view = { git, repo };
   const paths = [...pathMarks.keys()];
-  const [location, files] = await Promise.all([locateRepo(repo, gitOutcome), sourceFiles(repo, paths)]);
+  const [location, files] = await Promise.all([locateRepo(repo, gitOutcome), sourceFiles(repo, paths, readText)]);
   const withoutHistory = (noHistory: NoHistory): RepoFacts => ({ ...noHistory, commits: [], renames: [], dirtyModifiedAt: new Map(), ...files });
   if (location.history !== "read") return withoutHistory(location);
   const { prefix, hasCommits, shallow } = location;
@@ -341,12 +345,12 @@ type SourceFiles = { existing: Set<string>; texts: Map<string, string>; unreadab
 
 type SourceFile = { kind: "missing"; path: string } | { kind: "present"; path: string; text: string | null };
 
-async function sourceFiles(repo: string, paths: readonly string[]): Promise<SourceFiles> {
+async function sourceFiles(repo: string, paths: readonly string[], readText: typeof readTextIfFile): Promise<SourceFiles> {
   const unreadable = new Map<string, unknown>();
   const recordUnreadable = (path: string, error: unknown) => {
     unreadable.set(path, error);
   };
-  const read = await Promise.all(paths.map((path) => attemptReportingFailure(path, (relative) => sourceFile(repo, relative), recordUnreadable)));
+  const read = await Promise.all(paths.map((path) => attemptReportingFailure(path, (relative) => sourceFile(repo, relative, readText), recordUnreadable)));
   const present = read.flatMap((file) => (file?.kind === "present" ? [file] : []));
   return {
     existing: new Set(present.map((file) => file.path)),
@@ -355,10 +359,10 @@ async function sourceFiles(repo: string, paths: readonly string[]): Promise<Sour
   };
 }
 
-async function sourceFile(repo: string, path: string): Promise<SourceFile> {
+async function sourceFile(repo: string, path: string, readText: typeof readTextIfFile): Promise<SourceFile> {
   const absolute = join(repo, path);
   if (!(await fileExists(absolute))) return { kind: "missing", path };
-  return { kind: "present", path, text: await readTextIfFile(absolute) };
+  return { kind: "present", path, text: await readText(absolute) };
 }
 
 function parseLog(output: string): Commit[] {

@@ -116,7 +116,7 @@ async function duplicateRepos(project: Project, tasks: readonly Task[], source: 
     readMarkCommits(io.backlogRoot, project.id, (error) => io.warn(io.core.markCommitsReadFailed(project.id, errorText(error)))),
   ]);
   if (checkouts.length < project.repos.length) {
-    const current = checkouts.find(({ holdsCwd, path }) => holdsCwd && path === draft?.recordIn);
+    const current = draft?.checkout.kind === "other" ? undefined : draft?.checkout;
     return { draft: current?.path, tasks: recordedSourceRepos(checkouts, tasks, marks) };
   }
   const assigned = await tasksByCheckout(checkouts, tasks, marks);
@@ -126,7 +126,7 @@ async function duplicateRepos(project: Project, tasks: readonly Task[], source: 
 async function creationFacts(project: Project, source: string | undefined, mayRecordOrigin: boolean, io: CliIo): Promise<CreationFacts> {
   if (source === undefined) return { anchor: undefined, origin: mayRecordOrigin ? await readOrigin(io.cwd) : undefined };
   const choice = await explicitSourceRepo(project, io.repo, source);
-  if (choice !== undefined) await sourcePresenceOrWarn(io, choice.path, source);
+  if (choice !== undefined) await sourcePresenceOrWarn(io, choice.checkout.path, source);
   const recordIn = choice?.recordIn;
   const anchor = await sourceAnchor(recordIn, source, io.repo.onUnreadable);
   const origin = mayRecordOrigin && recordIn !== undefined ? await readOrigin(recordIn) : undefined;

@@ -4,10 +4,10 @@ import type { ParseError, Project } from "../model/types";
 import { indexOfLoaded, isProjectFileError, type LoadedBacklog } from "../store/load";
 import type { CheckProblem } from "./findings";
 
-export function findProblems(loaded: LoadedBacklog, projects: readonly Project[], repos: ReadonlyMap<string, string | undefined>, inScope: (projectId: string) => boolean): CheckProblem[] {
+export function findProblems(loaded: LoadedBacklog, projects: readonly Project[], withCheckout: ReadonlySet<string>, inScope: (projectId: string) => boolean): CheckProblem[] {
   const index = indexOfLoaded(loaded);
   const integrity = loaded.tasks.filter((task) => inScope(task.projectId)).flatMap((task) => integrityErrors(task, index).map((problem): CheckProblem => ({ kind: "task-invalid", taskId: task.id, problem })));
-  const missingRepos = projects.filter((project) => repos.get(project.id) === undefined).map(missingRepoProblem);
+  const missingRepos = projects.filter((project) => !withCheckout.has(project.id)).map(missingRepoProblem);
   return [...parseProblems(loaded, inScope), ...integrity, ...missingRepos, ...sharedPrefixes(loaded.projects, inScope)];
 }
 

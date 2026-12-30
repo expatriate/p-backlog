@@ -115,13 +115,13 @@ function anchorState(task: Task, facts: RepoFacts): AnchorState {
 }
 
 export function anchorHolds(task: AnchoredTask, text: string | null): boolean {
-  const state = anchorStateIn(task, text ?? undefined);
+  const state = anchorStateIn(task, text);
   return state.kind === "same" || state.kind === "moved";
 }
 
-function anchorStateIn(task: AnchoredTask, text: string | undefined): AnchorState {
+function anchorStateIn(task: AnchoredTask, text: string | null | undefined): AnchorState {
   if (task.anchor === undefined || task.source === undefined || !hasLines(task.source) || !isAnchorFor(task.anchor, task.source)) return { kind: "none" };
-  if (text === undefined) return { kind: "none" };
+  if (text === null || text === undefined) return { kind: "none" };
   if (windowMatches(text, task.source, task.anchor)) return { kind: "same", source: task.source, anchor: task.anchor };
   const moved = findMoved(text, task.source, task.anchor) ?? findIntactLines(text, task.source, task.anchor);
   const movedAnchor = moved === null ? null : anchorOf(text, moved);

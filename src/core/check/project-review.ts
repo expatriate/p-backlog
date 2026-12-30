@@ -26,11 +26,11 @@ import {
   type ReportedCandidate,
 } from "./candidates";
 import { isReviewable, markCommitsIn, reviewMark, type MarkCommits } from "./reviewed-task";
-import { duplicateCandidates } from "./duplicates";
+import { duplicateCandidates, type SymbolOf } from "./duplicates";
 import { currentSourcesOf, traceSources, type SourceTraces } from "./current-source";
 import type { CheckProblem } from "./findings";
 import { awaitingMerge } from "./awaiting-merge";
-import { branchesOf, collectRepoFacts, type DiffExcerpt, type RepoFacts } from "./repo-facts";
+import { branchesOf, collectRepoFacts, locateRepo, type DiffExcerpt, type RepoFacts } from "./repo-facts";
 import { markLineOf, taskBases, type TaskBases } from "./task-base";
 import { lineSuffix, sourcePath } from "../model/source";
 import { recordedSourceRepos, settledSourceRepos, tasksByCheckout, type ProjectCheckout } from "./project-repo";
@@ -59,9 +59,9 @@ export type ReviewScope = {
   landingCache?: LandingCache | undefined;
 };
 
-type RepoReviewScope = Pick<ReviewScope, "marks" | "mode" | "onUnreadable" | "landingCache"> & { repo: string; git: GitOutcomeRunner };
+type RepoReviewScope = Pick<ReviewScope, "marks" | "mode" | "onUnreadable" | "landingCache"> & { repo: string; git: GitOutcomeRunner; graph: CodeGraph | null; readText: typeof readTextIfFile };
 
-type RepoReview = Omit<ProjectReview, "projectId"> & { symbols: ReadonlyMap<string, string | null> };
+type RepoReview = Omit<ProjectReview, "projectId"> & { symbolOf: SymbolOf };
 
 type ProjectContext = SymbolFilterContext & { facts: RepoFacts; traces: SourceTraces; bases: TaskBases };
 
@@ -70,7 +70,7 @@ type Verdict =
   | { kind: "drop"; reason: "other-branch" | "unchanged" | "renamed" | "intact"; plan?: AnchorPlan | undefined }
   | { kind: "drop"; reason: "symbol"; filtered: FilteredSighting; plan: AnchorPlan | undefined };
 
-type RepoScope = RepoReviewScope & { facts: RepoFacts; late: LateCommits; graph: CodeGraph | null; bases: TaskBases };
+type RepoScope = RepoReviewScope & { facts: RepoFacts; late: LateCommits; bases: TaskBases };
 
 type MergeScope = Pick<RepoScope, "repo" | "marks" | "git" | "bases"> & { projectId: string };
 
@@ -86,45 +86,65 @@ export async function readMarkCommits(root: string, projectId: string, onJournal
 
 export async function projectReview(project: Project, allTasks: readonly Task[], { checkouts, git = runGitOutcome, ...scope }: ReviewScope): Promise<ProjectReview> {
   const tasks = allTasks.filter((task) => task.projectId === project.id && isReviewable(task));
-  const nothing = { projectId: project.id, candidates: [], filtered: [], plans: [], problems: [], unchecked: [], awaitingMerge: [], skipped: [] };
-  if (tasks.length === 0) return nothing;
+  const result: ProjectReview = { projectId: project.id, candidates: [], filtered: [], plans: [], problems: [], unchecked: [], awaitingMerge: [], skipped: [] };
+  const full = scope.mode === "full";
   const multiRepo = project.repos.length > 1;
   if (checkouts.length === 0)
     return {
-      ...nothing,
-      candidates: scope.mode === "full" ? duplicateCandidates(tasks, undefined, multiRepo ? new Map() : undefined) : [],
+      ...result,
+      candidates: full ? duplicateCandidates(tasks, undefined, multiRepo ? new Map() : undefined) : [],
       unchecked: [...evidenceOf(tasks, "source-changed"), ...evidenceOf(tasks, "source-missing")],
     };
 
   const assigned = await tasksByCheckout(checkouts, tasks, scope.marks);
-  const reviews = await Promise.all(
-    assigned.map(async ({ checkout, tasks: own, unsettled }) => {
-      const review = await repoReview(project, own, { ...scope, repo: checkout.path, git });
-      return { ...review, plans: checkout.linkedWorktree ? [] : review.plans.filter((plan) => !unsettled.has(plan.id)) };
-    }),
-  );
-  const assignedIds = new Set(assigned.flatMap(({ tasks }) => tasks.map(({ id }) => id)));
-  const skipped = new Set([...tasks.map(({ id }) => id).filter((id) => !assignedIds.has(id)), ...reviews.flatMap((review) => review.skipped)]);
-  const symbols = new Map(reviews.flatMap((review) => [...review.symbols]));
-  const availableOwners = () => (checkouts.length < project.repos.length ? recordedSourceRepos(checkouts, tasks, scope.marks) : settledSourceRepos(assigned));
-  const repos = multiRepo ? availableOwners() : undefined;
-  const symbolOf = (task: Task) => (repos?.has(task.id) === false ? null : (symbols.get(task.id) ?? null));
-  const duplicates = scope.mode === "full" ? duplicateCandidates(tasks, symbolOf, repos).filter((candidate) => !skipped.has(candidate.task.id)) : [];
-  return {
-    projectId: project.id,
-    candidates: [...reviews.flatMap((review) => review.candidates), ...duplicates],
-    filtered: reviews.flatMap((review) => review.filtered),
-    plans: reviews.flatMap((review) => review.plans),
-    problems: reviews.flatMap((review) => review.problems),
-    unchecked: reviews.flatMap((review) => review.unchecked),
-    awaitingMerge: reviews.flatMap((review) => review.awaitingMerge),
-    skipped: [...skipped],
-  };
+  const skipped = new Set(tasks.map(({ id }) => id));
+  const symbols = new Map<string, SymbolOf>();
+  const graphs: CodeGraph[] = [];
+  const reviews = assigned.map(async ({ checkout, tasks: own, unsettled, marks }) => {
+    const repo = checkout.path;
+    if (own.length === 0) {
+      const problems = full ? historyProblems(project, repo, await locateRepo(repo, git)) : [];
+      return { problems };
+    }
+    const graph = openCodeGraph(repo);
+    if (graph) graphs.push(graph);
+    const review = await repoReview(project, own, { ...scope, marks, repo, git, graph, readText: checkout.readText });
+    for (const { id } of own) {
+      skipped.delete(id);
+      symbols.set(id, review.symbolOf);
+    }
+    const plans = checkout.kind === "linked" ? [] : review.plans.filter((plan) => !unsettled.has(plan.id));
+    return { ...review, plans };
+  });
+  try {
+    for (const review of await Promise.all(reviews)) {
+      result.problems.push(...review.problems);
+      if (!("candidates" in review)) continue;
+      result.candidates.push(...review.candidates);
+      result.filtered.push(...review.filtered);
+      result.plans.push(...review.plans);
+      result.unchecked.push(...review.unchecked);
+      result.awaitingMerge.push(...review.awaitingMerge);
+      for (const id of review.skipped) skipped.add(id);
+    }
+    result.skipped = [...skipped];
+    if (full) {
+      const availableOwners = () => (checkouts.length < project.repos.length ? recordedSourceRepos(checkouts, tasks, scope.marks) : settledSourceRepos(assigned));
+      const repos = multiRepo ? availableOwners() : undefined;
+      const symbolOf = (task: Task) => (repos?.has(task.id) === false ? null : (symbols.get(task.id)?.(task) ?? null));
+      const duplicates = duplicateCandidates(tasks, symbolOf, repos);
+      for (const candidate of duplicates) if (!skipped.has(candidate.task.id)) result.candidates.push(candidate);
+    }
+    return result;
+  } finally {
+    await Promise.allSettled(reviews);
+    for (const graph of graphs) graph.close();
+  }
 }
 
 async function repoReview(project: Project, tasks: readonly Task[], scope: RepoReviewScope): Promise<RepoReview> {
-  const { repo, marks, mode, onUnreadable, git, landingCache } = scope;
-  const facts = await collectRepoFacts(repo, earliestMarks(tasks), git);
+  const { repo, marks, onUnreadable, git, landingCache, readText } = scope;
+  const facts = await collectRepoFacts(repo, earliestMarks(tasks), { git, readText });
   for (const [path, error] of facts.unreadable) onUnreadable(join(repo, path), error);
   const anchors = anchorStates(tasks, facts);
   const skipped = new Set(tasks.filter((task) => task.source !== undefined && facts.unreadable.has(sourcePath(task.source)) && judgedByCommits(task, anchors)).map((task) => task.id));
@@ -135,37 +155,22 @@ async function repoReview(project: Project, tasks: readonly Task[], scope: RepoR
       const tracked = facts.trackedPaths?.get(sourcePath(task.source));
       return tracked === undefined ? task : { ...task, source: tracked + lineSuffix(task.source) };
     });
-  const graph = openCodeGraph(repo);
-  try {
-    const bases = taskBases(repo, marks, git, landingCache);
-    const question = { repo, tasks: readable, facts, anchors, marks, bases, git };
-    const knownCommits = await commitsKnownAtMark(question);
-    const { late, unknown: lateUnknown } = await commitsArrivedLate({ ...question, knownCommits });
-    const repoScope: RepoScope = { ...scope, facts, late, graph, bases };
-    const review = codeReview(readable, { facts, late, knownCommits }, anchors);
-    const context = await projectContext(readable, review, repoScope);
-    const decisions = await Promise.all(review.map(async (entry) => ({ task: entry.task, verdict: await verdictFor(entry, context, scope) })));
-    const { problems: mergeProblems, ...judged } = await judgedAgainstMerges(decisions, context, { repo, marks, projectId: project.id, git, bases });
-    return {
-      ...judged,
-      skipped: [...skipped],
-      problems: [...historyProblems(project, repo, facts), ...lateCommitsProblems(project, repo, lateUnknown), ...mergeProblems],
-      unchecked: uncheckedEvidence(tasks, anchors, facts, lateUnknown),
-      symbols: mode === "full" ? repoSymbolNames(repo, readable, context) : new Map(),
-    };
-  } finally {
-    graph?.close();
-  }
-}
-
-function repoSymbolNames(repo: string, tasks: readonly Task[], { symbolAt, located }: ProjectContext): Map<string, string | null> {
-  const symbolOf = symbolNames(symbolAt, located);
-  return new Map(
-    tasks.map((task) => {
-      const name = symbolOf(task);
-      return [task.id, name === null ? null : `${repo}\0${name}`];
-    }),
-  );
+  const bases = taskBases(repo, marks, git, landingCache);
+  const question = { repo, tasks: readable, facts, anchors, marks, bases, git };
+  const knownCommits = await commitsKnownAtMark(question);
+  const { late, unknown: lateUnknown } = await commitsArrivedLate({ ...question, knownCommits });
+  const repoScope: RepoScope = { ...scope, facts, late, bases };
+  const review = codeReview(readable, { facts, late, knownCommits }, anchors);
+  const context = await projectContext(readable, review, repoScope);
+  const decisions = await Promise.all(review.map(async (entry) => ({ task: entry.task, verdict: await verdictFor(entry, context, scope) })));
+  const { problems: mergeProblems, ...judged } = await judgedAgainstMerges(decisions, context, { repo, marks, projectId: project.id, git, bases });
+  return {
+    ...judged,
+    skipped: [...skipped],
+    problems: [...historyProblems(project, repo, facts), ...lateCommitsProblems(project, repo, lateUnknown), ...mergeProblems],
+    unchecked: uncheckedEvidence(tasks, anchors, facts, lateUnknown),
+    symbolOf: symbolNames(context.symbolAt, context.located),
+  };
 }
 
 async function projectContext(tasks: readonly Task[], review: readonly CodeReview[], { repo, facts, late, mode, onUnreadable, graph, bases }: RepoScope): Promise<ProjectContext> {
@@ -225,10 +230,10 @@ function evidenceOf(tasks: readonly Task[], evidence: CandidateEvidence): TaskEv
   return tasks.map((task) => ({ task: task.id, evidence }));
 }
 
-function historyProblems(project: Project, repo: string, facts: RepoFacts): CheckProblem[] {
+function historyProblems(project: Project, repo: string, facts: RepoFacts | Awaited<ReturnType<typeof locateRepo>>): CheckProblem[] {
   switch (facts.history) {
     case "read":
-      return facts.branches.kind === "unreadable" ? [{ kind: "project-branches-unreadable", projectId: project.id, repo }] : [];
+      return "branches" in facts && facts.branches.kind === "unreadable" ? [{ kind: "project-branches-unreadable", projectId: project.id, repo }] : [];
     case "not-a-repo":
       return [{ kind: "project-repo-not-git", projectId: project.id, repo }];
     case "unsafe-repo":

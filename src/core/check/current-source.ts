@@ -34,10 +34,10 @@ export function currentSourcesOf(traces: SourceTraces): CurrentSources {
 
 type SourceRelocation = { kind: "relocated"; source: string; anchor?: string } | MissingSource | { kind: "source-unchecked"; trustCommand?: string | undefined };
 
-export async function relocatedSource({ path: repo, recordIn }: RepoChoice, task: Task, onUnreadable: PathErrorHandler): Promise<SourceRelocation | undefined> {
+export async function relocatedSource({ checkout: { path: repo, readText }, recordIn }: RepoChoice, task: Task, onUnreadable: PathErrorHandler): Promise<SourceRelocation | undefined> {
   if (task.source === undefined) return undefined;
   const path = sourcePath(task.source);
-  const facts = await collectRepoFacts(repo, new Map([[path, reviewMark(task)]]));
+  const facts = await collectRepoFacts(repo, new Map([[path, reviewMark(task)]]), { readText });
   if (facts.unreadable.has(path)) {
     if (facts.texts.has(path)) return undefined;
     onUnreadable(join(repo, path), facts.unreadable.get(path));

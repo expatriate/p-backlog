@@ -83,6 +83,10 @@ async function fixCommitFound(loaded: LoadedBacklog, task: Task, reason: string,
   const project = projectOf(loaded, task);
   const checkouts = project === undefined ? [] : await projectCheckouts(project, io.repo);
   if (checkouts.length === 0) return true;
-  for (const sha of reasonHashes(reason)) for (const { path } of checkouts) if (await hasCommit(path, sha)) return true;
+  for (const sha of reasonHashes(reason)) {
+    for (const { path } of checkouts) {
+      if (await hasCommit(path, sha)) return true;
+    }
+  }
   return false;
 }

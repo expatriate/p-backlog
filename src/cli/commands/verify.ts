@@ -1,7 +1,6 @@
 import { relocatedSource } from "../../core/check/current-source";
 import { explicitSourceRepo, sourceAnchor, taskRepo, type RepoChoice, type SourceAnchor } from "../../core/check/project-repo";
 import { readMarkCommits } from "../../core/check/project-review";
-import { NO_MARK_COMMITS } from "../../core/check/reviewed-task";
 import { errorText } from "../../core/errors";
 import { remembered } from "../../core/remembered";
 import type { Project, Task } from "../../core/model/types";
@@ -46,7 +45,7 @@ async function verifyOne(id: string, { origins, loaded, source, write, io }: Ver
 
   const project = projectOf(loaded, task);
   const choice = project === undefined ? undefined : await verifiedRepo(project, task, source, io);
-  if (source !== undefined && choice !== undefined && (await sourcePresenceOrWarn(io, choice.path, source)).kind === "missing") return EXIT.invalid;
+  if (source !== undefined && choice !== undefined && (await sourcePresenceOrWarn(io, choice.checkout.path, source)).kind === "missing") return EXIT.invalid;
   const recordIn = choice?.recordIn;
   const { onUnreadable } = io.repo;
   const relocation = source === undefined && choice !== undefined ? await relocatedSource(choice, task, onUnreadable) : undefined;
@@ -58,7 +57,7 @@ async function verifyOne(id: string, { origins, loaded, source, write, io }: Ver
   if (task.source !== undefined && (checkoutMissing || relocation?.kind === "source-unchecked")) {
     io.warn(io.cli.verifySourceUnchecked(id, task.source));
     if (choice !== undefined && relocation?.kind === "source-unchecked" && relocation.trustCommand !== undefined) {
-      io.warn(io.core.unsafeRepo(choice.path, relocation.trustCommand).fix);
+      io.warn(io.core.unsafeRepo(choice.checkout.path, relocation.trustCommand).fix);
     }
     return EXIT.needsReview;
   }
@@ -76,8 +75,8 @@ async function verifyOne(id: string, { origins, loaded, source, write, io }: Ver
 
 async function verifiedRepo(project: Project, task: Task, source: string | undefined, io: CliIo): Promise<RepoChoice | undefined> {
   if (source !== undefined) return explicitSourceRepo(project, io.repo, source);
-  const marks = project.repos.length > 1 ? await readMarkCommits(io.backlogRoot, project.id, (error) => io.warn(io.core.markCommitsReadFailed(project.id, errorText(error)))) : NO_MARK_COMMITS;
-  return taskRepo(project, io.repo, task, marks);
+  const readMarks = () => readMarkCommits(io.backlogRoot, project.id, (error) => io.warn(io.core.markCommitsReadFailed(project.id, errorText(error))));
+  return taskRepo(project, io.repo, task, readMarks);
 }
 
 function anchorChange(found: SourceAnchor): TaskChanges["anchor"] {

@@ -51,12 +51,12 @@ export async function checkBacklog(root: string, loaded: LoadedBacklog, request:
   );
   const outcome = candidateOutcome(reviews);
   await recordCandidates(root, current.tasks, outcome, request);
-  const repos = new Map(checked.map(({ review, repo }) => [review.projectId, repo]));
-  const problems = full ? [...fixes.failed, ...anchors.failed, ...findProblems(current, projects, repos, inScope), ...reviews.flatMap((review) => review.problems)] : [];
+  const withCheckout = new Set(checked.filter(({ hasCheckout }) => hasCheckout).map(({ review }) => review.projectId));
+  const problems = full ? [...fixes.failed, ...anchors.failed, ...findProblems(current, projects, withCheckout, inScope), ...reviews.flatMap((review) => review.problems)] : [];
   return { fixed: [...fixes.fixed, ...anchors.fixed], problems, candidates: outcome.candidates };
 }
 
-type CheckedProject = { review: ProjectReview; repo: string | undefined };
+type CheckedProject = { review: ProjectReview; hasCheckout: boolean };
 
 async function reviewProjects(root: string, tasks: readonly Task[], projects: readonly Project[], request: CheckRequest): Promise<CheckedProject[]> {
   const marksOf = (projectId: string) => readMarkCommits(root, projectId, (error) => request.warn(request.messages.markCommitsReadFailed(projectId, errorText(error))));
@@ -73,7 +73,7 @@ async function reviewProjects(root: string, tasks: readonly Task[], projects: re
           git: request.git,
           landingCache: landingCache.compare,
         }),
-        repo: checkouts[0]?.path,
+        hasCheckout: checkouts.length > 0,
       };
     }),
   );
