@@ -102,7 +102,7 @@ async function openTasks({ workspace, root }, signal) {
     return JSON.parse(stdout);
   } catch (error) {
     if (error.code === "ENOENT") throw new Error("Команда backlog недоступна в окружении Orca.", { cause: error });
-    if (error.code === 2) throw new Error("У этого репозитория пока нет проекта в p-backlog.", { cause: error });
+    if (error.code === 2) throw new Error("У этого репозитория пока нет проекта в p-backlog. Создайте первую задачу командой backlog new в репозитории или добавьте его путь в repos файла project.md.", { cause: error });
     throw new Error(error.stderr?.trim() || "Не удалось получить задачи из p-backlog.", { cause: error });
   }
 }

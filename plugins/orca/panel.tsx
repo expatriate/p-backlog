@@ -1,4 +1,4 @@
-import { Badge, Button, Card, EmptyState, IconButton, Input, Link, List, ListItem, Row, Spinner, Stack, Text, atom, on, plugin, read, set, settings } from "orca";
+import { Button, Collapsible, EmptyState, IconButton, Input, Link, Row, Spinner, Stack, Text, atom, on, plugin, read, set, settings } from "orca";
 import type { PanelContext } from "orca";
 
 type Task = {
@@ -113,24 +113,17 @@ function TaskDetails({ task, snapshot }: { task: Task; snapshot: Snapshot }) {
   const baseUrl = read(backlogUrl);
   const url = `${baseUrl}/p/${encodeURIComponent(task.projectId)}/t/${encodeURIComponent(task.id)}`;
   return (
-    <Card title={task.id}>
-      <Stack gap="sm">
-        <Text weight="semibold">{task.title}</Text>
-        <Row gap="xs" wrap>
-          <Badge tone={isBlocked ? "warning" : "neutral"}>{statuses[task.status]}</Badge>
-          <Badge tone={task.priority === "high" || task.priority === "critical" ? "warning" : "neutral"}>{priorities[task.priority]}</Badge>
-          {isEpic && <Badge>эпик</Badge>}
-        </Row>
-        {task.link?.launchFailed && <Text tone="warning">Автозапуск Codex не удался. Откройте worktree и запустите Codex вручную.</Text>}
-        {task.blockerIds.length > 0 && <Text tone="warning">Блокируют {task.blockerIds.join(", ")}</Text>}
-        <Row gap="sm" wrap>
-          {task.link ? (
-            <Button icon="folder" size="sm" disabled={working} onPress={() => start(snapshot, task)}>Открыть worktree</Button>
-          ) : canStart && <Button icon="play" size="sm" disabled={working} onPress={() => start(snapshot, task)}>{working ? "Запускаю…" : "Взять в работу"}</Button>}
-          {baseUrl && <Link href={url}>Открыть карточку</Link>}
-        </Row>
-      </Stack>
-    </Card>
+    <Stack gap="sm">
+      <Text weight="semibold">{task.title}</Text>
+      {task.link?.launchFailed && <Text tone="warning">Автозапуск Codex не удался. Откройте worktree и запустите Codex вручную.</Text>}
+      {task.blockerIds.length > 0 && <Text tone="warning">Блокируют {task.blockerIds.join(", ")}</Text>}
+      <Row gap="sm" wrap>
+        {task.link ? (
+          <Button icon="folder" size="sm" disabled={working} onPress={() => start(snapshot, task)}>Открыть worktree</Button>
+        ) : canStart && <Button icon="play" size="sm" disabled={working} onPress={() => start(snapshot, task)}>{working ? "Запускаю…" : "Взять в работу"}</Button>}
+        {baseUrl && <Link href={url}>Открыть карточку</Link>}
+      </Row>
+    </Stack>
   );
 }
 
@@ -157,26 +150,36 @@ export default function Panel() {
       {read(portError) && <Text tone="warning">Не удалось прочитать порт. Обновите задачи.</Text>}
       {message && <Text>{message}</Text>}
       {failure ? (
-        <EmptyState title={failure} />
+        <EmptyState title={failure}>
+          <Button size="sm" onPress={refresh}>Повторить</Button>
+        </EmptyState>
       ) : !snapshot ? (
         <Spinner label="Загружаю задачи" />
       ) : (
         <Stack gap="sm">
           <Input type="search" label="Поиск задач" labelHidden placeholder="Поиск по ID или названию" value={search} onChange={(value) => { set(query, value); set(limit, pageSize); }} />
-          {tasks.length === 0 && <EmptyState title={filter ? "Задачи не найдены" : "Нет открытых задач"} />}
-          {tasks.slice(0, taskLimit).map((task) => (
-            <Stack key={task.id} gap="xs">
-              <List label={task.id}>
-                <ListItem
-                  title={task.title}
-                  description={`${task.id} · ${task.type === "epic" ? "эпик · " : ""}${priorities[task.priority]} · ${task.blocked ? "есть блокеры" : statuses[task.status]}`}
-                  current={selection === task.id}
-                  onPress={() => set(selected, selection === task.id ? "" : task.id)}
-                />
-              </List>
-              {selection === task.id && <TaskDetails task={task} snapshot={snapshot} />}
-            </Stack>
-          ))}
+          {tasks.length === 0 && (
+            <EmptyState title={filter ? "Задачи не найдены" : "Нет открытых задач"}>
+              {filter.length > 0 && <Button size="sm" onPress={() => set(query, "")}>Сбросить поиск</Button>}
+            </EmptyState>
+          )}
+          {tasks.slice(0, taskLimit).map((task) => {
+            const open = selection === task.id;
+            const id = task.type === "epic" ? `${task.id} · эпик` : task.id;
+            const status = task.blocked && !open ? "есть блокеры" : statuses[task.status];
+            const summary = `${priorities[task.priority]} · ${status}`;
+            return (
+              <Collapsible
+                key={task.id}
+                title={open ? id : task.title}
+                description={open ? summary : `${id} · ${summary}`}
+                open={open}
+                onChange={(expanded) => set(selected, expanded ? task.id : "")}
+              >
+                {open && <TaskDetails task={task} snapshot={snapshot} />}
+              </Collapsible>
+            );
+          })}
           {tasks.length > taskLimit && <Button variant="ghost" onPress={() => set(limit, taskLimit + pageSize)}>Показать ещё</Button>}
         </Stack>
       )}
