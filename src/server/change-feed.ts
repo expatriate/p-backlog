@@ -2,7 +2,7 @@ import { setMaxListeners } from "node:events";
 import { join, relative, sep } from "node:path";
 import { watch, type FSWatcher } from "chokidar";
 import { errorText } from "../core/errors";
-import { listDir } from "../core/store/fs-utils";
+import { projectDirNames } from "../core/store/load";
 import type { LocalizedWarn } from "./messages";
 
 export type ChangeListener = (paths: readonly string[]) => void | Promise<void>;
@@ -48,9 +48,9 @@ export function isHiddenPath(root: string, path: string): boolean {
 }
 
 async function watchDirectoriesMissedAtStart(watcher: FSWatcher, root: string): Promise<void> {
-  const directories = (await listDir(root)).filter((entry) => entry.isDirectory()).map((entry) => join(root, entry.name));
+  const directories = (await projectDirNames(root)).map((name) => join(root, name));
   const watched = watcher.getWatched();
-  const missed = directories.filter((path) => !isHiddenPath(root, path) && !(path in watched));
+  const missed = directories.filter((path) => !(path in watched));
   if (missed.length > 0 && !watcher.closed) watcher.add(missed);
 }
 

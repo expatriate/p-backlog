@@ -13,7 +13,7 @@ import { withAvailableLocks } from "./file-lock";
 import { contentVersion, readTextOrNull, removeIfUnchanged } from "./fs-utils";
 import { removeTemporariesBefore } from "./atomic-write";
 import { appendingJournal, bufferedJournal, type JournalWriter } from "./journal";
-import { indexOfLoaded, loadBacklog, projectDirNames, type LoadedBacklog } from "./load";
+import { indexOfLoaded, loadBacklog, type LoadedBacklog } from "./load";
 import { reserveIssuedUpTo } from "./projects";
 import { referenceCleanup } from "./references";
 import { prepareUpdate, readStatusToReopen, updateTaskInIndex, type TaskChanges, type WriteOrigin } from "./update";
@@ -66,7 +66,7 @@ export async function sweepClosed(root: string, writes: SweepWrites, messages: S
   const reserved = await reserveNumbers(projects, expired, writes.onError);
   const removable = expired.filter((task) => reserved.has(task.projectId));
   const removal = await removeWithReferences({ tasks, index }, removable, writes);
-  await removeAbandonedTemporaries(root, now);
+  await removeAbandonedTemporaries(root, projects, now);
   return {
     closedEpics: epics.closed,
     reopenedEpics: reopening.reopened,
@@ -76,9 +76,9 @@ export async function sweepClosed(root: string, writes: SweepWrites, messages: S
   };
 }
 
-async function removeAbandonedTemporaries(root: string, now: Date): Promise<void> {
+async function removeAbandonedTemporaries(root: string, projects: readonly Project[], now: Date): Promise<void> {
   const cutoff = new Date(now.getTime() - DAY_MS);
-  const projectDirs = (await projectDirNames(root)).map((name) => join(root, name));
+  const projectDirs = projects.map(({ id }) => join(root, id));
   for (const dir of [root, ...projectDirs]) await removeTemporariesBefore(dir, cutoff);
 }
 

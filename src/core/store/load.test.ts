@@ -59,6 +59,15 @@ describe("loadBacklog", () => {
     ]);
   });
 
+  it.skipIf(process.platform === "win32")("ссылка на соседний проект не дублирует задачи и не меняет id", async () => {
+    const root = await makeTempDir();
+    await writeFiles(root, { "spa/project.md": projectFile("SPA"), "spa/SPA-1.md": taskFile("SPA-1") });
+    await symlink(join(root, "spa"), join(root, "alias"));
+    const loaded = await loadBacklog(root);
+    expect(loaded.projects.map(({ id }) => id)).toEqual(["spa"]);
+    expect(loaded.tasks.map(({ id }) => id)).toEqual(["SPA-1"]);
+  });
+
   it.skipIf(process.platform === "win32")(
     "проект за ссылкой на каталог загружается как обычный, а задача-ссылка на файл — ошибка разбора: запись через неё разорвала бы ссылку (ссылки на Windows требуют прав)",
     async () => {

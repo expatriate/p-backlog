@@ -82,7 +82,7 @@ export async function createProject(root: string, repoRoot: string, existingProj
 async function draftProjectFile(root: string, repoRoot: string, existingProjects: readonly Project[]): Promise<{ id: string; path: string; text: string }> {
   const name = basename(repoRoot);
   const entries = await listDirFollowingLinks(root);
-  const joinable = await Promise.all(entries.map((entry) => (entry.kind === "directory" ? isJoinableProjectDir(join(root, entry.name), repoRoot) : Promise.resolve(false))));
+  const joinable = await Promise.all(entries.map(({ kind, name, linked }) => (kind === "directory" ? isJoinableProjectDir(join(root, name), repoRoot, linked) : Promise.resolve(false))));
   const takenIds = entries.flatMap((entry, index) => {
     const lower = entry.name.toLowerCase();
     return joinable[index] && entry.name === lower ? [] : [lower];
@@ -94,10 +94,10 @@ async function draftProjectFile(root: string, repoRoot: string, existingProjects
   return { id, path: join(dir, PROJECT_FILE), text: serializeProject({ name, prefix, repos: [repoRoot], active: true, extra: {}, body: "" }) };
 }
 
-async function isJoinableProjectDir(dir: string, repoRoot: string): Promise<boolean> {
+async function isJoinableProjectDir(dir: string, repoRoot: string, linked: boolean): Promise<boolean> {
   const entries = await listDir(dir);
   if (entries.some((entry) => entry.name === PROJECT_FILE)) return (await projectOfRepo(basename(dir), join(dir, PROJECT_FILE), repoRoot)) !== null;
-  return entries.every((entry) => !entry.name.endsWith(MARKDOWN_EXTENSION));
+  return !linked && entries.every((entry) => !entry.name.endsWith(MARKDOWN_EXTENSION));
 }
 
 async function projectOfRepo(id: string, path: string, repoRoot: string): Promise<Project | null> {

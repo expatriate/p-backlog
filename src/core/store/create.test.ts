@@ -325,6 +325,15 @@ describe("createProject", () => {
     expect((await loadBacklog(root)).projects.map((candidate) => candidate.id)).toEqual(["spa"]);
   });
 
+  it.skipIf(process.platform === "win32")("не пишет project.md в посторонний каталог за ссылкой", async () => {
+    const outside = await makeTempDir();
+    const root = await makeTempDir();
+    await symlink(outside, join(root, "spa"));
+    const project = await createProject(root, "/work/spa", [], failOnPathError);
+    expect(project.id).not.toBe("spa");
+    expect(await readdir(outside)).toEqual([]);
+  });
+
   it.skipIf(process.platform === "win32")("ссылка на каталог проекта того же репозитория присоединяется, а не заводит spa-2 (ссылки на Windows требуют прав)", async () => {
     const outside = await makeTempDir();
     const root = join(outside, "backlog");
