@@ -41,6 +41,7 @@ export const cliRu = {
     invalid: (path: string): string => `${path} — не объект JSON, хук Stop не добавлен. Исправьте файл и повторите.`,
   },
   agentNotFound: (dir: string): string => `не найден (${dir})`,
+  invalidPluginSettings: "не объект JSON или неверный формат enabledPlugins",
   pluginManages: (plugin: string): string => `скилл и хук подключает плагин ${plugin}. Ручные можно убрать: backlog setup --remove-manual`,
   pluginLanguageHint: (installed: string, wanted: string): string => `скилл даёт плагин ${installed}; для этого языка поставьте другой: /plugin uninstall ${installed}, затем /plugin install ${wanted}`,
   removeManualWithService: "--remove-manual не сочетается с --service: службу снимает backlog service uninstall",
@@ -150,15 +151,17 @@ export const cliRu = {
   earlierFixCommits: (id: string, hashes: readonly string[]): string =>
     `${id} была исправлена в ${hashes.join(", ")}: закрывая снова, начните --reason с этих коммитов ("Исправлено в ${hashes.join(", ")}, <sha>: …") — статистика считает исправлением первый коммит из причины`,
 
-  pruneUsage: (days: number): string => `[--project id | --all-projects] [--apply]   (задачи с низким приоритетом старше ${days} дней)`,
+  pruneUsage: (days: number): string => `[--project id | --all-projects] [--apply <код>]   (задачи с низким приоритетом старше ${days} дней)`,
   pruneReason: (days: number): string => `Низкий приоритет, не брали в работу ${days}+ дней (backlog prune)`,
   noStaleTasks: "Застоявшихся задач нет",
   staleTaskLine: (id: string, title: string, created: string): string => `${id} — ${title} (создана ${created})`,
-  cancelStaleHint: "Отменить эти задачи: backlog prune --apply",
+  cancelStaleHint: (command: string): string => `Отменить эти задачи: ${command}`,
+  stalePreviewChanged: "Список задач или код подтверждения изменился. Повторите backlog prune без --apply и проверьте список.",
   taskCancelled: (id: string): string => `${id}: отменена`,
 
   verifyUsage: (): string => "<ID> [<ID> …] [--source файл:строка — только для одной задачи]",
   verifySourceUnchecked: (id: string, source: string): string => `${id}: не удалось проверить ${source}. Проверьте доступ к репозиторию или укажите актуальный --source.`,
+  pathEmpty: "--path не может быть пустым",
   sourceEmpty: "--source не может быть пустым",
   sourceFileMissing: (source: string): string => `--source ${source}: такого файла нет в репозитории проекта — проверьте путь`,
   sourceFileUnchecked: (source: string): string => `--source ${source}: файла нет на диске, а ветки git прочитать не удалось — путь не проверен, проверьте его сами`,
@@ -167,7 +170,7 @@ export const cliRu = {
   verified: (id: string): string => `${id}: подтверждена`,
   verifiedWithSource: (id: string, source: string): string => `${id}: подтверждена, source → ${source}`,
 
-  takeUsage: (): readonly string[] => ["<ID> [--force] [--json]", "--next [--project id] [--json]", "--path <файл|каталог> [--project id] [--json]   (все открытые задачи внутри пути)"],
+  takeUsage: (): readonly string[] => ["<ID> [--force] [--json]", "--next [--project id] [--json]", "--path <файл|каталог> [--project id] [--json]   (задачи из очереди внутри пути)"],
   chooseOnlyOne: (chosen: string): string => `Укажите что-то одно: ${chosen}`,
   noOpenTasksAt: (path: string): string => `Открытых задач по ${path} нет`,
   epicTakeChildren: (id: string): string => `${id} — эпик. Возьмите в работу одну из его задач:`,

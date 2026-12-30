@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { sourcePresence, type RepoLookup, type SourcePresence } from "../core/check/project-repo";
+import { sourcePresence, type SourcePresence } from "../core/check/project-repo";
 import { oncePerPath, warnPathErrors, type PathErrorHandler } from "../core/errors";
 import type { CoreMessages } from "../core/messages";
 import { ID_PATTERN } from "../core/model/ids";
@@ -7,39 +7,29 @@ import type { ParseError, Project, Task } from "../core/model/types";
 import { createProject } from "../core/store/create";
 import { unparsedProjectFileOf, unparsedProjectFiles, type LoadedBacklog } from "../core/store/load";
 import { taskFileName } from "../core/store/paths";
-import { lookupProjectForDir, readGitRoots, repoRootsOf, type DirGitRoots, type GitRoots, type KnownProjects, type ProjectLookup, type RepoContext } from "../core/store/resolve-project";
-import type { CliIo } from "./io";
+import { lookupProjectForDir, readGitRoots, repoRootsOf, type DirGitRoots, type KnownProjects, type ProjectLookup } from "../core/store/resolve-project";
+import type { CliEnv, CliIo } from "./io";
 
 export function warnUnreadableSkipped(warn: (line: string) => void, core: CoreMessages): PathErrorHandler {
   return warnPathErrors(warn, core.unreadableSkipped);
 }
 
-const contextOfRun = new WeakMap<CliIo, RepoContext>();
-
-export function repoContext(io: CliIo): RepoContext {
-  const known = contextOfRun.get(io);
-  if (known !== undefined) return known;
-  const context = { home: io.home, onUnreadable: oncePerPath(warnUnreadableSkipped(io.warn, io.core)) };
-  contextOfRun.set(io, context);
-  return context;
-}
-
-const cwdRootsOfRun = new WeakMap<CliIo, DirGitRoots>();
-
-function cwdDirRoots(io: CliIo): DirGitRoots {
-  const known = cwdRootsOfRun.get(io);
-  if (known !== undefined) return known;
-  const roots = readGitRoots(io.cwd, repoContext(io).onUnreadable);
-  cwdRootsOfRun.set(io, roots);
-  return roots;
-}
-
-export function cwdGitRoots(io: CliIo): GitRoots | null {
-  return repoRootsOf(cwdDirRoots(io));
+export function runRepositories({ home, cwd, warn }: CliEnv, core: CoreMessages) {
+  const onUnreadable = oncePerPath(warnUnreadableSkipped(warn, core));
+  let roots: DirGitRoots | undefined;
+  const dirRoots = () => (roots ??= readGitRoots(cwd, onUnreadable));
+  return {
+    home,
+    onUnreadable,
+    dirRoots,
+    get workingRoots() {
+      return repoRootsOf(dirRoots());
+    },
+  };
 }
 
 function lookupCwdProject(known: KnownProjects, io: CliIo): ProjectLookup {
-  return lookupProjectForDir(known, io.cwd, cwdDirRoots(io), repoContext(io));
+  return lookupProjectForDir(known, io.cwd, io.repo.dirRoots(), io.repo);
 }
 
 export function cwdBelongsTo(project: Project, known: KnownProjects, io: CliIo): boolean {
@@ -47,12 +37,8 @@ export function cwdBelongsTo(project: Project, known: KnownProjects, io: CliIo):
   return "project" in lookup && lookup.project.id === project.id;
 }
 
-export function repoLookup(io: CliIo): RepoLookup {
-  return { ...repoContext(io), workingRoots: cwdGitRoots(io) };
-}
-
 export async function sourcePresenceOrWarn(io: CliIo, repo: string, source: string): Promise<SourcePresence> {
-  const presence = await sourcePresence(repo, source, repoContext(io).onUnreadable);
+  const presence = await sourcePresence(repo, source, io.repo.onUnreadable);
   const warning = sourcePresenceWarning(io, presence, repo, source);
   if (warning !== null) io.warn(warning);
   return presence;
@@ -119,7 +105,7 @@ export function warnUnparsedProjectFiles(io: CliIo, errors: readonly ParseError[
   for (const error of errors) io.warn(message(error.path, io.core.problems(error.problems)));
 }
 
-export async function ensureProject(loaded: LoadedBacklog, io: CliIo, explicitId: string | undefined): Promise<Project | undefined> {
+export async function ensureProject(loaded: LoadedBacklog, io: CliIo, explicitId: string | undefined, beforeCreate: (project: Project) => Promise<void>): Promise<Project | undefined> {
   if (explicitId !== undefined) return findNamedProjectOrWarn(loaded, io, explicitId);
   const lookup = lookupCwdProject(loaded, io);
   if ("project" in lookup) return lookup.project;
@@ -127,13 +113,13 @@ export async function ensureProject(loaded: LoadedBacklog, io: CliIo, explicitId
     warnUnparsedProjectFiles(io, lookup.broken, io.cli.projectNotCreatedFileUnparsed);
     return undefined;
   }
-  const gitRoots = cwdDirRoots(io);
+  const gitRoots = io.repo.dirRoots();
   if (gitRoots === "unreadable") return undefined;
   if (gitRoots === "not-in-repo") {
     io.warn(io.cli.notInGitRepo(io.cwd));
     return undefined;
   }
-  const created = await createProject(io.backlogRoot, gitRoots.main, loaded.projects, warnPathErrors(io.warn));
+  const created = await createProject(io.backlogRoot, gitRoots.main, loaded.projects, warnPathErrors(io.warn), beforeCreate);
   io.warn(io.cli.projectCreated(created.id, created.prefix));
   return created;
 }

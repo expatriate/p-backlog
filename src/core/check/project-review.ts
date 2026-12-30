@@ -11,6 +11,7 @@ import { commitsKnownAtMark } from "./known-commits";
 import type { LandingCache } from "./landed-content";
 import { commitsArrivedLate } from "./late-commits";
 import {
+  CODE_STATE,
   anchorStates,
   codeReview,
   judgedByCommits,
@@ -299,7 +300,7 @@ async function withContext(candidate: Candidate, { tasksById, located, facts, di
   const excerpt = (await diffOf(task, candidate.path))?.excerpt;
   const problem = firstParagraph(task.body);
   const moved = current === undefined || current === task.source ? {} : { source: current };
-  const code = { ...(snippet === undefined ? {} : { snippet }), ...(codeState === undefined ? {} : { codeState }) };
+  const code = { ...(snippet === undefined ? {} : { snippet }), ...(codeState === undefined ? {} : { [CODE_STATE]: codeState }) };
   return { ...candidate, ...moved, ...(problem === undefined ? {} : { problem }), ...code, ...diffFields(excerpt) };
 }
 

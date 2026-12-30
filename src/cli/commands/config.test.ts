@@ -128,6 +128,16 @@ describe("backlog config language", () => {
     expect(await realpath(codexLink)).toBe(await realpath(join(repoRoot, "skill/backlog-en")));
   });
 
+  it.each(["{", '{"enabledPlugins":false}'])("не создаёт ручную ссылку, если настройки плагинов повреждены: %s", async (content) => {
+    const { home, run } = await makeCliSandbox();
+    const settingsPath = join(home, "settings.json");
+    await writeFile(settingsPath, content);
+    const result = await run(["config", "language", "en"], { env: { CLAUDE_SETTINGS_PATH: settingsPath } });
+    expect(result.err).toContain(settingsPath);
+    expect(result.err).toContain("expected a JSON object");
+    await expect(lstat(join(home, ".claude/skills/backlog"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("при включённом плагине скилл Claude Code не трогает и подсказывает плагин нужного языка", async () => {
     const { home, run } = await makeCliSandbox();
     const settingsPath = join(home, ".claude/settings.json");

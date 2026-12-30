@@ -41,6 +41,14 @@ describe("хук плагина", () => {
     expect(JSON.parse(result.stdout)).toEqual({ args: ["hook", "stop", "--agent", agent], stdin: event });
   });
 
+  it("без node в PATH завершает Stop без ошибки и ответа", async () => {
+    const plugin = join(import.meta.dirname, "../plugins/p-backlog");
+    const { hooks } = JSON.parse(await readFile(join(plugin, "hooks/hooks.json"), "utf8"));
+    const result = spawnSync(hooks.Stop[0].hooks[0].command, { input: "{}", encoding: "utf8", env: envWithPath(await makeTempDir()), shell: true });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("");
+  });
+
   it("без backlog в PATH молча выходит с кодом 0", async () => {
     const result = spawnSync(process.execPath, [stopHook], { input: "{}", encoding: "utf8", env: envWithPath(await makeTempDir()) });
 

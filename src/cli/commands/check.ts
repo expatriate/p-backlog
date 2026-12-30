@@ -1,4 +1,3 @@
-import type { ReportedCandidate } from "../../core/check/candidates";
 import { checkBacklog, type CheckReport } from "../../core/check/check-backlog";
 import type { CheckProblem } from "../../core/check/findings";
 import type { CoreMessages } from "../../core/messages";
@@ -7,7 +6,6 @@ import { describeCandidate } from "../candidate-format";
 import { formatJson } from "../format";
 import type { CliCommand } from "../command";
 import { EXIT, parseOptions, type CliIo, type ExitCode } from "../io";
-import { cwdGitRoots, repoContext } from "../lookups";
 import type { CliMessages } from "../messages";
 import { resolveScope, SCOPE_OPTIONS } from "../scope-options";
 
@@ -33,23 +31,16 @@ async function runCheck(args: string[], io: CliIo): Promise<ExitCode> {
     projectIds,
     mode: values.changed ? "changed" : "full",
     now: io.now(),
-    context: repoContext(io),
+    context: io.repo,
     messages: io.core,
     warn: io.warn,
-    workingRoots: cwdGitRoots(io),
+    workingRoots: io.repo.workingRoots,
   });
-  io.print(values.json ? formatJson({ ...report, candidates: report.candidates.map(withoutCodeState) }) : formatReport(io.cli, io.core, report));
+  io.print(values.json ? formatJson(report) : formatReport(io.cli, io.core, report));
   return needsReview(report) ? EXIT.needsReview : EXIT.ok;
 }
 
-function withoutCodeState(candidate: ReportedCandidate): ReportedCandidate {
-  if (!("codeState" in candidate)) return candidate;
-  const shown = { ...candidate };
-  delete shown.codeState;
-  return shown;
-}
-
-const PROBLEM_NEEDS_REVIEW: Record<CheckProblem["kind"], boolean> = {
+export const PROBLEM_NEEDS_REVIEW: Record<CheckProblem["kind"], boolean> = {
   "task-invalid": true,
   "fix-failed": true,
   "file-not-parsed": true,

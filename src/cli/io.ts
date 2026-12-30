@@ -4,6 +4,7 @@ import type { Language } from "../core/i18n/language";
 import { coreMessages, type CoreMessages } from "../core/messages";
 import { parseProbability } from "../core/model/probability";
 import { envPortOrDefault, portNumber } from "../core/server-address";
+import { runRepositories } from "./lookups";
 import { cliMessages, type CliMessages } from "./messages";
 
 export type ExecResult = { code: number; output: string };
@@ -28,10 +29,11 @@ export type CliEnv = {
   warn: (line: string) => void;
 };
 
-export type CliIo = CliEnv & { language: Language; cli: CliMessages; core: CoreMessages };
+export type CliIo = CliEnv & { language: Language; cli: CliMessages; core: CoreMessages; repo: ReturnType<typeof runRepositories> };
 
 export function cliIo(env: CliEnv, language: Language): CliIo {
-  return { ...env, language, cli: cliMessages(language), core: coreMessages(language) };
+  const core = coreMessages(language);
+  return { ...env, language, cli: cliMessages(language), core, repo: runRepositories(env, core) };
 }
 
 export const EXIT = { ok: 0, invalid: 1, notFound: 2, refused: 3, failed: 4, needsReview: 5 } as const;
@@ -120,6 +122,12 @@ export function parseChoice<T extends string>(language: Language, value: string,
   const match = allowed.find((candidate) => candidate === value);
   if (match === undefined) throw new UsageError(cliMessages(language).invalidChoice(label, allowed, value));
   return match;
+}
+
+export function parseSource(value: string | undefined, cli: CliMessages): string | undefined {
+  const source = value?.trim();
+  if (source === "") throw new UsageError(cli.sourceEmpty);
+  return source;
 }
 
 export function parseProbabilityValue(language: Language, value: string): number {

@@ -4,11 +4,11 @@ import { explicitSourceRepo, projectCheckouts, recordedSourceRepos, settledSourc
 import { readMarkCommits } from "../../core/check/project-review";
 import { FOUND_HOW, type FoundHow, type TaskOrigin } from "../../core/journal/events";
 import { PRIORITIES, TASK_CATEGORIES, TASK_TYPES, type Project, type Task } from "../../core/model/types";
-import { createTask } from "../../core/store/create";
+import { createTask, prepareTask } from "../../core/store/create";
 import { indexOfLoaded, loadBacklog } from "../../core/store/load";
 import type { CliCommand } from "../command";
-import { EXIT, parseChoice, parseOptions, parseProbabilityValue, splitList, UsageError, type CliIo, type ExitCode } from "../io";
-import { cwdBelongsTo, ensureProject, repoLookup, sourcePresenceOrWarn } from "../lookups";
+import { EXIT, parseChoice, parseOptions, parseProbabilityValue, parseSource, splitList, UsageError, type CliIo, type ExitCode } from "../io";
+import { cwdBelongsTo, ensureProject, sourcePresenceOrWarn } from "../lookups";
 import { cliMessages } from "../messages";
 import { readOrigin } from "../origin";
 import { taskJson } from "../describe";
@@ -42,7 +42,7 @@ const NEW_OPTIONS = {
   force: { type: "boolean", default: false },
 } as const;
 
-async function runNew(args: string[], io: CliIo): Promise<ExitCode> {
+function parseNew(args: string[], io: CliIo) {
   const values = parseOptions(io.language, args, NEW_OPTIONS);
   if (values.title === undefined) throw new UsageError(io.cli.titleRequired);
   const type = values.type === undefined ? undefined : parseChoice(io.language, values.type, TASK_TYPES, "--type");
@@ -51,38 +51,43 @@ async function runNew(args: string[], io: CliIo): Promise<ExitCode> {
   const category = values.category === undefined ? undefined : parseChoice(io.language, values.category, TASK_CATEGORIES, "--category");
   if (category === undefined && type !== "epic") throw new UsageError(io.cli.categoryRequired);
   const found = values.found === undefined ? DEFAULT_FOUND : parseChoice(io.language, values.found, FOUND_HOW, "--found");
-  if (category === "bug" && values.source === undefined) io.warn(io.cli.bugNeedsSourceWarning);
+  const source = parseSource(values.source, io.cli);
+  if (category === "bug" && source === undefined) io.warn(io.cli.bugNeedsSourceWarning);
+  const input = {
+    title: values.title,
+    type,
+    priority,
+    probability,
+    category,
+    source,
+    tags: splitList(values.tags),
+    epic: values.epic,
+    blockedBy: splitList(values["blocked-by"]),
+    related: splitList(values.related),
+  };
+  return { input, found, projectId: values.project, force: values.force, json: values.json };
+}
 
+async function runNew(args: string[], io: CliIo): Promise<ExitCode> {
+  const { input, found, projectId, force, json } = parseNew(args, io);
   const loaded = await loadBacklog(io.backlogRoot);
-  const project = await ensureProject(loaded, io, values.project);
+  const index = indexOfLoaded(loaded);
+  const draft = { input, index, now: io.now(), via: "cli" as const, onError: warnPathErrors(io.warn) };
+  const project = await ensureProject(loaded, io, projectId, async (project) => {
+    const prepared = await prepareTask(io.backlogRoot, { ...draft, project });
+    if (!prepared.ok) throw new UsageError(io.core.problems(prepared.problems));
+  });
   if (!project) return EXIT.notFound;
 
   const projectTasks = loaded.tasks.filter((task) => task.projectId === project.id);
-  if (!values.force && (await warnedOfSimilarTask({ title: values.title, source: values.source }, project, projectTasks, io))) return EXIT.refused;
+  if (!force && (await warnedOfSimilarTask(input, project, projectTasks, io))) return EXIT.refused;
 
-  const mayRecordOrigin = values.project === undefined || cwdBelongsTo(project, loaded, io);
-  const [{ anchor, origin }, body] = await allAfterSettling([creationFacts(project, values.source, mayRecordOrigin, io), io.readStdin()]);
-  const index = indexOfLoaded(loaded);
+  const mayRecordOrigin = projectId === undefined || cwdBelongsTo(project, loaded, io);
+  const [{ anchor, origin }, body] = await allAfterSettling([creationFacts(project, input.source, mayRecordOrigin, io), io.readStdin()]);
   const result = await createTask(io.backlogRoot, {
+    ...draft,
     project,
-    input: {
-      title: values.title,
-      type,
-      priority,
-      probability,
-      category,
-      tags: splitList(values.tags),
-      source: values.source,
-      anchor: anchor?.kind === "anchor" ? anchor.anchor : undefined,
-      epic: values.epic,
-      blockedBy: splitList(values["blocked-by"]),
-      related: splitList(values.related),
-      body,
-    },
-    index,
-    now: io.now(),
-    via: "cli",
-    onError: warnPathErrors(io.warn),
+    input: { ...input, anchor: anchor?.kind === "anchor" ? anchor.anchor : undefined, body },
     provenance: { found, origin },
   });
   if (!result.ok) {
@@ -91,7 +96,7 @@ async function runNew(args: string[], io: CliIo): Promise<ExitCode> {
   }
   const { task, reopenedEpic } = result;
   if (reopenedEpic !== undefined) io.warn(io.cli.epicReopened(reopenedEpic.id));
-  io.print(values.json ? formatJson(taskJson(task, indexWithWritten(index, [result]))) : `${task.id} ${task.path}`);
+  io.print(json ? formatJson(taskJson(task, indexWithWritten(index, [result]))) : `${task.id} ${task.path}`);
   return EXIT.ok;
 }
 
@@ -105,10 +110,9 @@ async function warnedOfSimilarTask(draft: { title: string; source?: string | und
 }
 
 async function duplicateRepos(project: Project, tasks: readonly Task[], source: string, io: CliIo) {
-  const lookup = repoLookup(io);
-  const checkouts = await projectCheckouts(project, lookup);
+  const checkouts = await projectCheckouts(project, io.repo);
   const [draft, marks] = await Promise.all([
-    explicitSourceRepo(project, lookup, source, checkouts),
+    explicitSourceRepo(project, io.repo, source, checkouts),
     readMarkCommits(io.backlogRoot, project.id, (error) => io.warn(io.core.markCommitsReadFailed(project.id, errorText(error)))),
   ]);
   if (checkouts.length < project.repos.length) {
@@ -121,11 +125,10 @@ async function duplicateRepos(project: Project, tasks: readonly Task[], source: 
 
 async function creationFacts(project: Project, source: string | undefined, mayRecordOrigin: boolean, io: CliIo): Promise<CreationFacts> {
   if (source === undefined) return { anchor: undefined, origin: mayRecordOrigin ? await readOrigin(io.cwd) : undefined };
-  const lookup = repoLookup(io);
-  const choice = await explicitSourceRepo(project, lookup, source);
+  const choice = await explicitSourceRepo(project, io.repo, source);
   if (choice !== undefined) await sourcePresenceOrWarn(io, choice.path, source);
   const recordIn = choice?.recordIn;
-  const anchor = await sourceAnchor(recordIn, source, lookup.onUnreadable);
+  const anchor = await sourceAnchor(recordIn, source, io.repo.onUnreadable);
   const origin = mayRecordOrigin && recordIn !== undefined ? await readOrigin(recordIn) : undefined;
   const repo = project.repos.length > 1 ? choice?.recordRepo : undefined;
   return { anchor, origin: origin === undefined || repo === undefined ? origin : { ...origin, repo } };

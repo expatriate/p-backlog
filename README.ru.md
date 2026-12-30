@@ -161,7 +161,7 @@ Git-репозиторий и выберите **Беклог** справа. И
 | `backlog list [--query q] [--status s,…] [--tag t,…] [--probability <min..max\|none>] [--project id \| --all-projects] [--json]` | Список задач, по умолчанию открытые задачи текущего проекта. Границы диапазона вероятности включены (например, `20..80`, `..80` или `20..`). Значение `none` показывает задачи без оценки |
 | `backlog show <ID> [--json]` | Задача целиком: связи, блокеры, предупреждения |
 | `backlog take <ID> [--force] [--json]` \| `--next [--project id] [--json]` | Берёт задачу в работу, проверяя блокеры |
-| `backlog take --path <файл\|каталог> [--project id] [--json]` | Берёт в работу все открытые задачи внутри пути |
+| `backlog take --path <файл\|каталог> [--project id] [--json]` | Берёт доступные задачи из очереди внутри пути |
 | `backlog status <ID> <backlog\|in-progress\|blocked\|done\|cancelled>` | Меняет статус |
 | `backlog priority <ID> <low\|medium\|high\|critical>` | Меняет приоритет |
 | `backlog probability <ID> <0..100\|none>` | Задаёт вероятность сценария в целых процентах или снимает оценку через `none` |
@@ -170,7 +170,7 @@ Git-репозиторий и выберите **Беклог** справа. И
 | `backlog check [--changed] [--project id \| --all-projects] [--json]` | Чинит висячие ссылки и завершённые эпики, находит задачи, которые пора перепроверить |
 | `backlog close <ID> --as fixed\|obsolete\|duplicate --reason <улика> [--duplicate-of ID]` | Закрывает задачу с причиной; `fixed` — только с хешем коммита из репозитория проекта; задаче, закрытой через `status <ID> done`, `fixed` привязывает коммит, не открывая её снова |
 | `backlog verify <ID> [<ID> …] [--source файл:строка]` | Отмечает, что задачи ещё актуальны, и запоминает фрагмент кода |
-| `backlog prune [--project id \| --all-projects] [--apply]` | Задачи с низким приоритетом старше 30 дней; `--apply` отменяет их; `--all-projects` — только активные проекты |
+| `backlog prune [--project id \| --all-projects] [--apply <код>]` | Показывает задачи с низким приоритетом старше 30 дней и команду для их отмены. `--all-projects` охватывает только активные проекты |
 | `backlog stats [--project id \| --all-projects] [--json]` | Сводка статистики и тревоги |
 | `backlog project list \| status <id> active\|inactive \| delete <id> --confirm <id>` | Активность проектов и удаление проекта вместе с задачами |
 | `backlog hook stop [--agent claude\|codex\|cursor]` | Хук Stop для Claude Code, Codex или Cursor: просит агента перепроверить задачи, чей код изменился |

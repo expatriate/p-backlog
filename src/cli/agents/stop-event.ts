@@ -27,16 +27,16 @@ const cursorEventSchema = z.object({
   loop_count: z.number().optional(),
 });
 
-export function parseStopEvent(agent: Agent, text: string): StopEvent | null {
-  return AGENT_SPECS[agent].stopProtocol === "cursor" ? parseCursorEvent(text) : parseClaudeEvent(text);
+const PROTOCOLS = {
+  claude: { parse: parseClaudeEvent, carriesSystemMessage: true, format: formatClaudeAnswer },
+  cursor: { parse: parseCursorEvent, carriesSystemMessage: false, format: ({ reason }: StopAnswer) => (reason === null ? null : JSON.stringify({ followup_message: reason })) },
+};
+
+export function stopProtocol(agent: Agent) {
+  return PROTOCOLS[AGENT_SPECS[agent].stopProtocol];
 }
 
-export function carriesSystemMessage(agent: Agent): boolean {
-  return AGENT_SPECS[agent].stopProtocol === "claude";
-}
-
-export function formatStopAnswer(agent: Agent, answer: StopAnswer): string | null {
-  if (AGENT_SPECS[agent].stopProtocol === "cursor") return answer.reason === null ? null : JSON.stringify({ followup_message: answer.reason });
+function formatClaudeAnswer(answer: StopAnswer): string | null {
   const response = {
     ...(answer.reason !== null ? { decision: "block", reason: answer.reason } : {}),
     ...(answer.systemMessage !== null ? { systemMessage: answer.systemMessage } : {}),

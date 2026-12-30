@@ -17,9 +17,11 @@ export type MissingSource = { kind: "source-missing"; task: TaskRef; path: strin
 
 export type Candidate = MissingSource | SourceChange | { kind: "duplicate"; task: TaskRef; other: TaskRef; match: DuplicateMatch };
 
-export type ChangeContext = { source?: string; problem?: string; snippet?: string; codeState?: string; diff?: string; diffOmittedLines?: number };
+export type ChangeContext = { source?: string; problem?: string; snippet?: string; diff?: string; diffOmittedLines?: number };
 
-export type ReportedCandidate = Candidate | (SourceChange & ChangeContext);
+export const CODE_STATE = Symbol("codeState");
+
+export type ReportedCandidate = (Candidate | (SourceChange & ChangeContext)) & { [CODE_STATE]?: string };
 
 export type AnchorPlan = { id: string; changes: { source?: string; anchor: string }; moved?: CheckFix };
 

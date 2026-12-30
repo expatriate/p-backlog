@@ -93,8 +93,8 @@ out of its epic. An epic closes on its own once all its tasks are closed, and re
 "Take SPA-12" → `backlog take SPA-12`. "Take the next one" → `backlog take --next` (the project is picked
 from the current repository; from another directory add `--project <id>`); a task already in progress that
 hasn't changed for over a day comes before new ones — finish it from its checklist and "Notes". "Take all tasks for
-src/web/stats" → `backlog take --path src/web/stats`: takes every open task whose `source` is inside that
-path (skipping blocked ones), and prints them one after another separated by `---` (with `--json` — one JSON
+src/web/stats" → `backlog take --path src/web/stats`: takes queued tasks whose `source` is inside that
+path (skipping blocked and already taken tasks), and prints them one after another separated by `---` (with `--json` — one JSON
 array) — fix them together, closing each one.
 
 | Code | What happened | What to do |
@@ -170,8 +170,8 @@ subagent, do the re-check yourself.
    | The problem is still there, or you're not sure | `backlog verify <ID>`; several at once — `backlog verify <ID> <ID> …` |
 
    A plain `backlog verify <ID>` doesn't clear `source-missing`: a missing file leaves the candidates only
-   with a new `--source` or by closing the task, otherwise the hook will keep reminding about it after
-   every answer. Couldn't find where the code went — ask the user. A `duplicate` pair clears only once
+   with a new `--source` or by closing the task. The hook reports the same missing file for a task once per
+   session. Couldn't find where the code went — ask the user. A `duplicate` pair clears only once
    both tasks are confirmed.
 
    Only close with concrete evidence: a commit, a line, the fact the code is gone. "Looks outdated" is not
@@ -204,7 +204,8 @@ When: the alert "Tasks with low priority older than 30 days", or a request to "c
    nothing.
 2. Show the list to the user and ask whether to cancel them. They can raise the priority of tasks they
    still need, or take them into progress.
-3. Only after explicit agreement — `backlog prune --apply`: cancels them as `obsolete`.
+3. Only after explicit agreement, run `backlog prune --apply <token>` from the preview to cancel the listed tasks as `obsolete`.
+   If the list changed, preview it again and ask the user to confirm the new list.
 
 ## View the backlog
 

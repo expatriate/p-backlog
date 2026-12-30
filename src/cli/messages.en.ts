@@ -42,6 +42,7 @@ export const cliEn: CliMessages = {
     invalid: (path) => `${path} is not a JSON object, Stop hook not added. Fix the file and try again.`,
   },
   agentNotFound: (dir) => `not found (${dir})`,
+  invalidPluginSettings: "expected a JSON object with valid enabledPlugins settings",
   pluginManages: (plugin) => `the ${plugin} plugin provides the skill and the hook. Remove the manual ones with: backlog setup --remove-manual`,
   pluginLanguageHint: (installed, wanted) => `the skill comes from the ${installed} plugin; for this language switch plugins: /plugin uninstall ${installed}, then /plugin install ${wanted}`,
   removeManualWithService: "--remove-manual cannot be combined with --service: remove the service with backlog service uninstall",
@@ -145,15 +146,17 @@ export const cliEn: CliMessages = {
   earlierFixCommits: (id, hashes) =>
     `${id} was fixed in ${hashes.join(", ")}: when closing it again, start --reason with these commits ("Fixed in ${hashes.join(", ")}, <sha>: …") — stats count the first commit in the reason as the fix`,
 
-  pruneUsage: (days) => `[--project id | --all-projects] [--apply]   (tasks with low priority older than ${days} days)`,
+  pruneUsage: (days) => `[--project id | --all-projects] [--apply <token>]   (tasks with low priority older than ${days} days)`,
   pruneReason: (days) => `Low priority, not taken up in ${days}+ days (backlog prune)`,
   noStaleTasks: "No stale tasks",
   staleTaskLine: (id, title, created) => `${id} — ${title} (created ${created})`,
-  cancelStaleHint: "Cancel these tasks: backlog prune --apply",
+  cancelStaleHint: (command) => `Cancel these tasks: ${command}`,
+  stalePreviewChanged: "The task list or confirmation token changed. Run backlog prune without --apply and review the list again.",
   taskCancelled: (id) => `${id}: cancelled`,
 
   verifyUsage: () => "<ID> [<ID> …] [--source file:line — only for a single task]",
   verifySourceUnchecked: (id, source) => `${id}: could not check ${source}. Check repository access or specify the current --source.`,
+  pathEmpty: "--path cannot be empty",
   sourceEmpty: "--source cannot be empty",
   sourceFileMissing: (source) => `--source ${source}: no such file in the project repository — check the path`,
   sourceFileUnchecked: (source) => `--source ${source}: the file is not on disk and git branches could not be read — the path was not checked, check it yourself`,
@@ -162,7 +165,7 @@ export const cliEn: CliMessages = {
   verified: (id) => `${id}: confirmed`,
   verifiedWithSource: (id, source) => `${id}: confirmed, source → ${source}`,
 
-  takeUsage: () => ["<ID> [--force] [--json]", "--next [--project id] [--json]", "--path <file|directory> [--project id] [--json]   (all open tasks inside the path)"],
+  takeUsage: () => ["<ID> [--force] [--json]", "--next [--project id] [--json]", "--path <file|directory> [--project id] [--json]   (queued tasks inside the path)"],
   chooseOnlyOne: (chosen) => `Pass only one of: ${chosen}`,
   noOpenTasksAt: (path) => `No open tasks at ${path}`,
   epicTakeChildren: (id) => `${id} is an epic. Take one of its tasks instead:`,
@@ -205,7 +208,7 @@ export const cliEn: CliMessages = {
 
   closeUsage: (resolutions) => `<ID> --as ${resolutions} --reason <evidence> [--duplicate-of <ID>]`,
   reasonRequired: "--reason is required: the commit, line, or fact the task was closed by",
-  duplicateOfRule: "--duplicate-of is only set together with --as duplicate",
+  duplicateOfRule: "--as duplicate requires --duplicate-of, which is only valid for duplicates",
   epicClosesOnItsOwn: (id) => `${id} is an epic: it closes on its own once all its tasks are closed (backlog check)`,
   cannotDuplicateSelf: "a task cannot be a duplicate of itself",
   fromAnotherProject: (id) => `${id} is from another project`,

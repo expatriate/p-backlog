@@ -30,19 +30,26 @@ export type CreateTaskRequest = Pick<WriteOrigin, "now" | "via" | "onError"> & {
 
 const MAX_ID_ATTEMPTS = 20;
 
+export async function prepareTask(root: string, request: CreateTaskRequest) {
+  const { project, index } = request;
+  const dir = join(root, project.id);
+  const id = formatId(project.prefix, await nextTaskNumber(dir, project, request.onError));
+  const path = join(dir, taskFileName(id));
+  const normalized = taskText(draftTask(id, path, request));
+  if (!normalized.ok) return invalid(normalized.problems);
+  const problems = integrityErrors(normalized.value.task, index);
+  return problems.length > 0 ? invalid(problems) : normalized;
+}
+
 export async function createTask(root: string, request: CreateTaskRequest): Promise<CreateTaskResult> {
   const { project, index } = request;
   const dir = join(root, project.id);
   for (let attempt = 0; attempt < MAX_ID_ATTEMPTS; attempt++) {
-    const id = formatId(project.prefix, await nextTaskNumber(dir, project, request.onError));
-    const path = join(dir, taskFileName(id));
-    const normalized = taskText(draftTask(id, path, request));
-    if (!normalized.ok) return invalid(normalized.problems);
-    const { text, task } = normalized.value;
-    const problems = integrityErrors(task, index);
-    if (problems.length > 0) return invalid(problems);
+    const prepared = await prepareTask(root, request);
+    if (!prepared.ok) return prepared;
+    const { text, task } = prepared.value;
     try {
-      await createFileAtomic(path, text, { onErrorAfterPublish: request.onError });
+      await createFileAtomic(task.path, text, { onErrorAfterPublish: request.onError });
       await appendJournal(dir, [createdEvent(task, request.now, request.via, request.provenance)], request.onError);
       return { ok: true, task, reopenedEpic: await reopenEpicOfOpenedTask(index, { before: undefined, after: task }, request) };
     } catch (error) {
@@ -52,13 +59,15 @@ export async function createTask(root: string, request: CreateTaskRequest): Prom
   return invalid([{ code: "id-exhausted", attempts: MAX_ID_ATTEMPTS }]);
 }
 
-export async function createProject(root: string, repoRoot: string, existingProjects: readonly Project[], onError: PathErrorHandler): Promise<Project> {
+export async function createProject(root: string, repoRoot: string, existingProjects: readonly Project[], onError: PathErrorHandler, beforeCreate?: (project: Project) => Promise<void>): Promise<Project> {
   for (let attempt = 1; ; attempt++) {
     const { id, path, text } = await draftProjectFile(root, repoRoot, existingProjects);
+    const parsed = parseProjectFile(text, { id, path });
+    if (!parsed.ok) throw new Error(`${path}: ${parsed.problems.map((problem) => problem.code).join(", ")}`);
+    await beforeCreate?.(parsed.value);
+    await mkdir(join(root, id), { recursive: true });
     try {
       await createFileAtomic(path, text, { onErrorAfterPublish: onError });
-      const parsed = parseProjectFile(text, { id, path });
-      if (!parsed.ok) throw new Error(`${path}: ${parsed.problems.map((problem) => problem.code).join(", ")}`);
       return parsed.value;
     } catch (error) {
       if (!hasErrorCode(error, "EEXIST")) throw error;
@@ -77,7 +86,6 @@ async function draftProjectFile(root: string, repoRoot: string, existingProjects
   const prefixesOnDisk = await Promise.all(entries.filter((entry) => entry.kind === "directory").map((entry) => takenPrefixes(join(root, entry.name))));
   const prefix = derivePrefix(name, new Set([...existingProjects.map((project) => project.prefix), ...prefixesOnDisk.flat()]));
   const dir = join(root, id);
-  await mkdir(dir, { recursive: true });
   return { id, path: join(dir, PROJECT_FILE), text: serializeProject({ name, prefix, repos: [repoRoot], active: true, extra: {}, body: "" }) };
 }
 
