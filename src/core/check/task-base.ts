@@ -14,23 +14,34 @@ export type TaskBases = {
   baseOf: (task: Task) => Promise<TaskBase>;
   diffSinceBase: (task: Task, path: string) => Promise<FileDiff | null>;
   renamedSinceBase: (task: Task, path: string) => Promise<string | undefined>;
+  history: RepoHistory;
+};
+
+type RepoHistory = {
   diffFrom: DiffFrom;
   ancestry: HeadAncestryOf;
   landing: LandingOf;
   cloneCompleteness: () => Promise<CloneCompleteness>;
 };
 
-export function taskBases(repo: string, marks: MarkCommits, gitOutcome: GitOutcomeRunner = runGitOutcome, landingCache?: LandingCache): TaskBases {
-  const git = asGitRunner(gitOutcome);
-  const diffFrom = diffsFrom(repo, git);
-  const diffSince = diffsSince(repo, git, diffFrom);
-  const headCommitAt = headCommitsAt(repo, git);
-  const ancestries = new Map<string, Promise<HeadAncestry>>();
-  const ancestry: HeadAncestryOf = (commit) => remembered(ancestries, commit, () => headAncestryOf(gitOutcome, repo, commit));
-  const landing: LandingOf = (tip) => landingState(repo, tip, git, landingCache);
-  const headLine = headLineOf(repo, gitOutcome, ancestry, landing);
+function repoHistory({ repo, git }: RepoGit, gitOutcome: GitOutcomeRunner, landingCache?: LandingCache): RepoHistory {
   let completeness: Promise<CloneCompleteness> | undefined;
   const cloneCompleteness = () => (completeness ??= cloneCompletenessOf(git, repo));
+  const ancestries = new Map<string, Promise<HeadAncestry>>();
+  return {
+    ancestry: (commit) => remembered(ancestries, commit, () => headAncestryOf(gitOutcome, repo, commit)),
+    cloneCompleteness,
+    landing: (tip) => landingState({ repo, git, cloneCompleteness }, tip, landingCache),
+    diffFrom: diffsFrom(repo, git),
+  };
+}
+
+export function taskBases(repo: string, marks: MarkCommits, gitOutcome: GitOutcomeRunner = runGitOutcome, landingCache?: LandingCache): TaskBases {
+  const git = asGitRunner(gitOutcome);
+  const history = repoHistory({ repo, git }, gitOutcome, landingCache);
+  const diffSince = diffsSince(repo, git, history.diffFrom);
+  const headCommitAt = headCommitsAt(repo, git);
+  const headLine = headLineOf(repo, gitOutcome, history.ancestry, history.landing);
 
   const markCommits = new Map<string, Promise<CommitLookup>>();
   const markCommit = (task: Task) =>
@@ -52,7 +63,7 @@ export function taskBases(repo: string, marks: MarkCommits, gitOutcome: GitOutco
   const baseOf = (task: Task) =>
     remembered(bases, task.id, async (): Promise<TaskBase> => {
       const since = new Date(reviewMark(task));
-      const noCommitAtMark = async (): Promise<TaskBase> => ({ kind: "approximate", since, markLine: (await cloneCompleteness()) === "full" ? "this-line" : "unknown" });
+      const noCommitAtMark = async (): Promise<TaskBase> => ({ kind: "approximate", since, markLine: (await history.cloneCompleteness()) === "full" ? "this-line" : "unknown" });
       const lookup = await markCommit(task);
       if (lookup.kind === "none") return noCommitAtMark();
       if (lookup.kind === "unknown") return { kind: "unknown" };
@@ -74,7 +85,7 @@ export function taskBases(repo: string, marks: MarkCommits, gitOutcome: GitOutco
     const base = await baseOf(task);
     switch (base.kind) {
       case "exact":
-        return diffFrom(path, base.commit);
+        return history.diffFrom(path, base.commit);
       case "approximate":
         return diffSince(path, base.since);
       case "unknown":
@@ -82,7 +93,7 @@ export function taskBases(repo: string, marks: MarkCommits, gitOutcome: GitOutco
     }
   };
 
-  return { markCommit, baseOf, diffSinceBase, renamedSinceBase: renameLookup({ git, repo }, baseOf), diffFrom, ancestry, landing, cloneCompleteness };
+  return { markCommit, baseOf, diffSinceBase, renamedSinceBase: renameLookup({ git, repo }, baseOf), history };
 }
 
 function renameLookup(view: RepoGit, baseOf: TaskBases["baseOf"]): TaskBases["renamedSinceBase"] {

@@ -103,7 +103,7 @@ async function referenceOf(task: Traced, text: string, laterCommits: readonly Co
       : laterCommits
           .toReversed()
           .slice(0, LATER_COMMITS_TO_SEARCH)
-          .map((commit) => () => bases.diffFrom(path, commit.sha));
+          .map((commit) => () => bases.history.diffFrom(path, commit.sha));
   const unmatched = unmatchedOn(await bases.baseOf(task));
   let search: ReferenceSearch = { kind: "untraced" };
   for (const diffFromReference of [atBase, ...afterMark]) {

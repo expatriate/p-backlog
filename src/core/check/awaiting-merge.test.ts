@@ -3,7 +3,7 @@ import { runGitOutcome, type GitOutcomeRunner } from "../git/run";
 import { gitFailing } from "../git/testing/failing-git";
 import type { TaskOrigin } from "../journal/events";
 import { makeTask } from "../model/testing/make-task";
-import { gitCheckout, gitCommitAll, gitMergeSquash, gitRebaseMerge, gitShortHead, makeGitRepo, makeTempDir, writeFiles } from "../store/testing/temp-dirs";
+import { gitCheckout, gitCommitAll, gitMergeFastForward, gitMergeSquash, gitRebaseMerge, gitShortHead, makeGitRepo, makeTempDir, writeFiles } from "../store/testing/temp-dirs";
 import { awaitingMerge } from "./awaiting-merge";
 import { NO_MARK_COMMITS } from "./reviewed-task";
 import { fileOf, twinBlocks } from "./testing/source-files";
@@ -93,6 +93,23 @@ const mergeWait = (repo: string, origins: Record<string, TaskOrigin>, git: GitOu
 const awaiting = async (repo: string, origins: Record<string, TaskOrigin>, git = runGitOutcome) => (await mergeWait(repo, origins, git)).pending;
 
 const gitWithBlobIdsMaskedForPatchId: GitOutcomeRunner = (repo, args, input) => runGitOutcome(repo, args, args[0] === "patch-id" ? input?.replace(/^index [0-9a-f]+\.\.[0-9a-f]+/gm, "index 0..0") : input);
+
+it("после подтверждения на другой ветке ждёт её слияния, даже если исходная уже в master", async () => {
+  const { repo, next, feat } = await featureOfTwoCommits();
+  gitMergeFastForward(repo, "feat", "2026-09-11T13:00:00+03:00");
+  const verified = "2026-09-11T12:00:00+03:00";
+  const task = makeTask({ id: "SPA-1", created: "2026-09-10T10:00:00+03:00", verified });
+  const marks = { ...NO_MARK_COMMITS, origins: new Map([[task.id, feat]]), verifications: new Map([[task.id, { ...next, at: verified }]]) };
+  expect((await awaitingMerge({ repo, tasks: [task], marks })).pending).toEqual(new Set([task.id]));
+});
+
+it("подтверждение из старого журнала на коммите создания сохраняет ожидание ветки", async () => {
+  const { repo, next } = await featureOfTwoCommits();
+  const verified = "2026-09-11T12:00:00+03:00";
+  const task = makeTask({ id: "SPA-1", created: "2026-09-10T10:00:00+03:00", verified });
+  const marks = { ...NO_MARK_COMMITS, origins: new Map([[task.id, next]]), verifications: new Map([[task.id, { commit: next.commit, at: verified }]]) };
+  expect((await awaitingMerge({ repo, tasks: [task], marks })).pending).toEqual(new Set([task.id]));
+});
 
 describe("awaitingMerge", () => {
   it("ветка влита squash-слиянием и жива локально — задача с неё не ждёт слияния и после правки её строк в основной ветке", async () => {
