@@ -134,11 +134,11 @@ function totalsOf(deferred: readonly Deferred[], units: readonly TimedUnit[], es
     estimatedLines,
     deferredLines,
     deferredTestLines: sum(fixed.map((item) => item.testLines)) + (estimated?.testLines ?? 0),
-    ...noiseOf(realLines, deferred.length, deferredLines, estimatedLines),
+    ...noiseOf({ realLines, deferredTasks: deferred.length, deferredLines, estimatedLines }),
   };
 }
 
-function noiseOf(realLines: number, deferredTasks: number, deferredLines: number, estimatedLines: number | null): EffectNoise {
+function noiseOf({ realLines, deferredTasks, deferredLines, estimatedLines }: Pick<EffectTotals, "realLines" | "deferredTasks" | "deferredLines" | "estimatedLines">): EffectNoise {
   if (realLines === 0) return { noiseShare: null, noiseMissing: "no-lines" };
   if (deferredTasks === 0) return { noiseShare: null, noiseMissing: "no-deferred-tasks" };
   if (estimatedLines === null) return { noiseShare: null, noiseMissing: "estimate-pending" };
