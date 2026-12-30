@@ -29,7 +29,7 @@ export type CodeRead = {
   stateKey: (projects: readonly Project[]) => Promise<string>;
 };
 
-type FixRepo = { repo: string; main: string | null; shallow: string };
+type FixRepo = { repo: string; main: string; shallow: string };
 
 export function createCodeSource({ home, git = runGit, store, onError = () => {} }: CodeSourceOptions): CodeSource {
   const memory = emptyCodeMemory();
@@ -181,7 +181,7 @@ async function readRepoFixes(git: GitRunner, memory: CodeMemory, { repo, main, s
     const key = repoFixKey(repo, hash);
     const previous = memory.checkedAt.get(key);
     const commit = memory.fixes.get(key);
-    if (!shallow && commit?.landedAt && previous && main && previous !== main) parents ??= await recentFirstParents(git, repo, main);
+    if (!shallow && commit?.landedAt && previous && previous !== main) parents ??= await recentFirstParents(git, repo, main);
     const stillLanded = commit?.landedAt && previous && parents?.has(previous);
     if (commit && (previous === checkedAt || stillLanded)) result.set(key, commit);
     else unsettled.push(hash);
@@ -206,7 +206,7 @@ async function fixReposOf(refsOf: (repo: string) => Promise<RepoRefs>, projects:
         project.repos.map(async (repo) => {
           const expanded = expandHome(repo, home);
           const refs = await refsOf(expanded);
-          return refs.head === null ? [] : [{ repo: expanded, main: refs.main, shallow: refs.shallow ?? "" }];
+          return refs.head === null ? [] : [{ repo: expanded, main: refs.main, shallow: refs.shallow }];
         }),
       );
       return [project.id, repos.flat()] as const;

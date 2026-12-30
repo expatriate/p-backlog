@@ -25,8 +25,8 @@ export function scanRepo(git: GitRunner, repo: string, { refs: { head, main, sha
   }
   const since = churnWindowStart(now);
   const readActivity = async (): Promise<RepoScan | null> => {
-    const units = main === null ? [] : await extendHistory((range) => readUnits(git, repo, since, { ...range, shallow }), main, historyOf(previous?.main, previous?.units));
-    return units === null ? null : { head, shallow, main, commits: [], lines: [], units: windowOf(units, since) };
+    const units = await extendHistory((range) => readUnits(git, repo, since, { ...range, shallow }), main, historyOf(previous?.main, previous?.units));
+    return units === null ? null : { head, shallow, main, commits: [], lines: [], units: entriesSince(units, since) };
   };
   const activity = runningActivity ?? readActivity();
   if (activityOnly) {
@@ -36,7 +36,7 @@ export function scanRepo(git: GitRunner, repo: string, { refs: { head, main, sha
   const code = Promise.all([
     extendHistory((range) => readCommitsSince(git, repo, since, { ...range, shallow }), head, historyOf(previous?.head, previous?.commits)),
     cached?.head === head && (previous || cached.lines.length > 0) ? cached.lines : readLines(git, repo, head),
-  ]).then(([commits, lines]): RepoScan | null => (commits === null || lines === null ? null : { head, shallow, main: null, commits: windowOf(commits, since), lines, units: [] }));
+  ]).then(([commits, lines]): RepoScan | null => (commits === null || lines === null ? null : { head, shallow, main: null, commits: entriesSince(commits, since), lines, units: [] }));
   const snapshot = Promise.all([code, activity]).then(([files, changes]): RepoScan | null => (files === null || changes === null ? null : { ...files, main, units: changes.units }));
   return { code, activity, snapshot };
 }
@@ -68,6 +68,6 @@ async function extendHistory<T>(read: (range: Omit<HistoryRange, "shallow">) => 
   return (await read({ tip }))?.entries ?? null;
 }
 
-function windowOf<T extends { date: string }>(entries: readonly T[], since: Date): T[] {
+function entriesSince<T extends { date: string }>(entries: readonly T[], since: Date): T[] {
   return entries.filter((entry) => Date.parse(entry.date) >= since.getTime()).sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
 }

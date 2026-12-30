@@ -532,7 +532,7 @@ describe("сбор данных git по проектам", () => {
     if (!initial) throw new Error("нет строк первого исправления");
     snapshot.changes[repoFixKey(repo, second)] = initial;
     const changes = { ...snapshot.changes, broken: { full: "deadbee" } };
-    await writeFile(join(home, CODE_CACHE_FILE), JSON.stringify({ ...snapshot, version: 3, changes, fixes: {}, checkedAt: {} }));
+    await writeFile(join(home, CODE_CACHE_FILE), JSON.stringify({ ...JSON.parse(await readFile(join(home, CODE_CACHE_FILE), "utf8")), changes, fixes: {}, checkedAt: {} }));
     const diffHashes: string[] = [];
     const git: GitRunner = (dir, args, input) => {
       if (args.includes("--numstat")) diffHashes.push(...(input ?? "").trim().split("\n"));

@@ -1,9 +1,8 @@
 import { RECORD, type GitRunner } from "../git/run";
 import { repoFixKey, type RepoFixKey } from "./fix-key";
-import { CHURN_EXCLUDES, numstatLines, records } from "./git-code";
+import { CHURN_EXCLUDES, NUMSTAT, numstatLines, parseNumstat, records } from "./git-code";
 import { isTestPath } from "./test-paths";
 
-const RENAME_ARROW = " => ";
 const COMMITS_PER_DIFF = 192;
 
 export type FixChanges = { full: string; lines: number; testLines: number; paths: string[] };
@@ -37,20 +36,12 @@ export async function readFixChanges(git: GitRunner, repo: string, { hashes, cac
 async function readDiff(git: GitRunner, repo: string, commits: string[]): Promise<FixChanges[] | null> {
   const output = await git(
     repo,
-    ["log", "--no-walk=unsorted", "--stdin", `--format=tformat:${RECORD}%H`, "--numstat", "--diff-merges=first-parent", "--relative", "--", ".", ...CHURN_EXCLUDES],
+    ["log", "--no-walk=unsorted", "--stdin", `--format=tformat:${RECORD}%H`, ...NUMSTAT, "--diff-merges=first-parent", "--relative", "--", ".", ...CHURN_EXCLUDES],
     commits.join("\n") + "\n",
   );
   if (output === null) return null;
   return records(output).map((record) => {
-    const [full = "", ...rows] = record.split("\n");
-    const paths = [];
-    const testRows = [];
-    for (const row of rows) {
-      const path = row.split("\t")[2];
-      if (!path) continue;
-      if (!path.includes(RENAME_ARROW)) paths.push(path);
-      if (isTestPath(path)) testRows.push(row);
-    }
-    return { full: full.trim(), lines: numstatLines(rows), testLines: numstatLines(testRows), paths };
+    const { header, rows } = parseNumstat(record);
+    return { full: header.trim(), lines: numstatLines(rows), testLines: numstatLines(rows.filter(({ path }) => isTestPath(path))), paths: rows.map(({ path }) => path) };
   });
 }

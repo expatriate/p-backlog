@@ -15,15 +15,18 @@ import {
   type CommitHash,
   type GitOutcomeRunner,
   type GitRunner,
+  type RepoGit,
   type HeadAncestry,
 } from "../git/run";
+import { shallowBoundaries } from "../code/shallow";
+import { isWithin } from "../model/source";
 import type { LineRange } from "./anchor";
 import { changedRanges, parseHunks, type Hunk } from "./diff-hunks";
 import type { LandingOf } from "./landed-content";
 import { currentBranchRewroteTipOf, type RewroteTip } from "./rewritten-branch";
 import { SECOND_MS } from "../model/dates";
 import { remembered } from "../remembered";
-import { fileExists, lstatOrNull, attemptReportingFailure, readTextIfFile } from "../store/fs-utils";
+import { fileExists, lstatOrNull, realpathOrNull, attemptReportingFailure, readTextIfFile } from "../store/fs-utils";
 
 type FileChange = { path: string; renamedFrom?: string };
 
@@ -31,11 +34,12 @@ export type Commit = { sha: string; shortSha: string; date: string; parents: str
 
 type NoHistory = { history: "not-a-repo" | "unreadable" } | { history: "unsafe-repo"; trustCommand: string };
 
-export type RepoFacts = ({ history: "read" } | NoHistory) & {
+export type RepoFacts = ({ history: "read"; branches: BranchHistory } | NoHistory) & {
   commits: Commit[];
   renames: Commit[];
   dirtyModifiedAt: ReadonlyMap<string, number>;
-  branches: BranchHistory;
+  shallowUntil?: ReadonlyMap<string, number>;
+  trackedPaths?: ReadonlyMap<string, string>;
   existing: ReadonlySet<string>;
   texts: ReadonlyMap<string, string>;
   unreadable: ReadonlyMap<string, unknown>;
@@ -56,17 +60,18 @@ export type PathMarks = ReadonlyMap<string, number>;
 
 export const FACTS_HISTORY_OPTIONS: readonly string[] = ["--full-history"];
 
-type RepoLocation = { history: "read"; prefix: string; hasCommits: boolean } | NoHistory;
+type RepoLocation = { history: "read"; prefix: string; hasCommits: boolean; shallow: boolean } | NoHistory;
 
 export async function locateRepo(repo: string, git: GitOutcomeRunner = runGitOutcome): Promise<RepoLocation> {
-  const location = await git(repo, ["rev-parse", "--show-prefix", "--revs-only", "HEAD"]);
+  const location = await git(repo, ["rev-parse", "--show-prefix", "--is-shallow-repository", "--revs-only", "HEAD"]);
   if (location.status === "exited") {
     const trustCommand = trustCommandIn(location.stderr);
-    return trustCommand === undefined ? { history: "not-a-repo" } : { history: "unsafe-repo", trustCommand };
+    if (trustCommand !== undefined) return { history: "unsafe-repo", trustCommand };
+    return /^fatal: not a git repository\b/im.test(location.stderr) ? { history: "not-a-repo" } : { history: "unreadable" };
   }
   if (location.status === "unfinished") return { history: "unreadable" };
-  const [prefix = "", head = ""] = location.stdout.split("\n").map((line) => line.trim());
-  return { history: "read", prefix, hasCommits: head !== "" };
+  const [prefix = "", shallow, head = ""] = location.stdout.split("\n").map((line) => line.trim());
+  return { history: "read", prefix, shallow: shallow === "true", hasCommits: head !== "" };
 }
 
 function trustCommandIn(stderr: string): string | undefined {
@@ -78,32 +83,76 @@ function trustCommandIn(stderr: string): string | undefined {
 
 export async function collectRepoFacts(repo: string, pathMarks: PathMarks, gitOutcome: GitOutcomeRunner = runGitOutcome): Promise<RepoFacts> {
   const git = asGitRunner(gitOutcome);
+  const view = { git, repo };
   const paths = [...pathMarks.keys()];
   const [location, files] = await Promise.all([locateRepo(repo, gitOutcome), sourceFiles(repo, paths)]);
-  const withoutHistory = (noHistory: NoHistory): RepoFacts => ({ ...noHistory, commits: [], renames: [], dirtyModifiedAt: new Map(), branches: unknownBranches(noHistory.history), ...files });
+  const withoutHistory = (noHistory: NoHistory): RepoFacts => ({ ...noHistory, commits: [], renames: [], dirtyModifiedAt: new Map(), ...files });
   if (location.history !== "read") return withoutHistory(location);
-  const { prefix, hasCommits } = location;
-  const missing = paths.filter((path) => !files.existing.has(path) && !files.unreadable.has(path));
-  const [log, renames, status, branches] = await Promise.all([
-    hasCommits && paths.length > 0 ? pathLog(repo, [sinceEarliestMark(pathMarks, paths)], paths, git) : "",
-    hasCommits && missing.length > 0 ? git(repo, [...logArgs([sinceEarliestMark(pathMarks, missing)]), "--diff-filter=R"]) : "",
-    git(repo, ["status", "--porcelain=v1", "-z", "--untracked-files=no"]),
+  const { prefix, hasCommits, shallow } = location;
+  const [index, status] = await Promise.all([paths.length > 0 ? git(repo, ["ls-files", "--stage", "-z"]) : "", git(repo, ["status", "--porcelain=v1", "-z", "--untracked-files=no"])]);
+  if (index === null || status === null) return withoutHistory({ history: "unreadable" });
+  const trackedPaths = matchIndex(repo, index, paths, files);
+  const readable = paths.filter((path) => !files.unreadable.has(path));
+  const missing = readable.filter((path) => !files.existing.has(path));
+  const shallowUntil = new Map<string, number>();
+  const [commits, branches] = await Promise.all([
+    hasCommits && readable.length > 0
+      ? pathLog(
+          view,
+          [sinceEarliestMark(pathMarks, readable)],
+          readable.map((path) => trackedPaths.get(path) ?? path),
+          shallow ? shallowUntil : undefined,
+        )
+      : [],
     branchHistoryOf(repo, location, missing, git),
   ]);
-  if (log === null || renames === null || status === null) return withoutHistory({ history: "unreadable" });
+  if (commits === null) return withoutHistory({ history: "unreadable" });
+  const touched = new Set(commits.flatMap((commit) => commit.files.map((file) => file.renamedFrom ?? file.path)));
+  const possibleMoves = missing.filter((path) => touched.has(path));
+  const renames = possibleMoves.length > 0 ? await git(repo, [...logArgs([sinceEarliestMark(pathMarks, possibleMoves)]), "--diff-filter=R", "--"]) : "";
+  if (renames === null) return withoutHistory({ history: "unreadable" });
   const dirty = withinRepo(parseStatus(status), prefix);
-  return { history: "read", commits: parseLog(log), renames: parseLog(renames), dirtyModifiedAt: await modificationTimes(repo, dirty), branches, ...files };
+  return { history: "read", commits, shallowUntil, renames: parseLog(renames), dirtyModifiedAt: await modificationTimes(repo, dirty), branches, trackedPaths, ...files };
+}
+
+function matchIndex(repo: string, index: string, paths: readonly string[], files: SourceFiles): Map<string, string> {
+  const submodules: string[] = [];
+  const requested = new Set(paths.map((path) => path.toLowerCase()));
+  const tracked = new Map<string, string>();
+  for (const entry of index.split("\0")) {
+    const path = entry.slice(entry.indexOf("\t") + 1);
+    if (entry.startsWith("160000 ")) submodules.push(path);
+    const key = path.toLowerCase();
+    if (requested.has(key) && (!tracked.has(key) || files.existing.has(path))) tracked.set(key, path);
+  }
+  const aliases = new Map<string, string>();
+  for (const path of paths) {
+    const module = submodules.find((root) => root !== path && isWithin(path, root));
+    if (module !== undefined) files.unreadable.set(path, new Error(`Git submodule: ${module}`));
+    const actual = tracked.get(path.toLowerCase());
+    if (!actual || actual === path || !files.existing.has(path)) continue;
+    if (realpathOrNull(join(repo, path)) !== realpathOrNull(join(repo, actual))) continue;
+    aliases.set(path, actual);
+    files.existing.add(actual);
+    const text = files.texts.get(path);
+    if (text !== undefined) files.texts.set(actual, text);
+  }
+  return aliases;
+}
+
+export function branchesOf(facts: RepoFacts): BranchHistory {
+  return facts.history === "read" ? facts.branches : unknownBranches(facts.history);
 }
 
 export type BranchHistory = { kind: "no-repo" } | { kind: "unreadable" } | { kind: "read"; committedHere: ReadonlySet<string>; onBranchTips: ReadonlySet<string> };
 
 export async function branchHistoryOf(repo: string, location: RepoLocation, paths: readonly string[], git: GitRunner = runGit): Promise<BranchHistory> {
   if (location.history !== "read") return unknownBranches(location.history);
-  const [here, onTips] = await Promise.all([location.hasCommits ? committedPaths(repo, "HEAD", paths, git) : [], pathsOnBranchTips(repo, paths, git)]);
+  const [here, onTips] = await Promise.all([location.hasCommits ? committedPaths({ repo, git }, "HEAD", paths) : [], pathsOnBranchTips({ repo, git }, paths)]);
   return here === null || onTips === null ? { kind: "unreadable" } : { kind: "read", committedHere: new Set(here), onBranchTips: new Set(onTips) };
 }
 
-async function pathsOnBranchTips(repo: string, paths: readonly string[], git: GitRunner): Promise<string[] | null> {
+async function pathsOnBranchTips({ repo, git }: RepoGit, paths: readonly string[]): Promise<string[] | null> {
   const inside = paths.filter(isInsideRepo);
   if (inside.length === 0) return [];
   const tips = outputLines(await git(repo, ["for-each-ref", "--format=%(objectname)", ...BRANCH_REFS]));
@@ -120,7 +169,7 @@ export type EverCommitted = { kind: "no-repo" } | { kind: "unreadable" } | { kin
 export async function pathsEverCommitted(repo: string, paths: readonly string[]): Promise<EverCommitted> {
   const location = await locateRepo(repo);
   if (location.history !== "read") return unknownBranches(location.history);
-  const committed = await committedPaths(repo, "--all", paths);
+  const committed = await committedPaths({ repo, git: runGit }, "--all", paths);
   return committed === null ? { kind: "unreadable" } : { kind: "read", committed: new Set(committed) };
 }
 
@@ -136,21 +185,34 @@ function logArgs(selection: readonly string[]): string[] {
   return ["log", ...selection, "--relative", LOG_FORMAT, "--name-status", "-M", "--diff-merges=first-parent", ...FACTS_HISTORY_OPTIONS, "-z"];
 }
 
-async function pathLog(repo: string, selection: readonly string[], paths: readonly string[], git: GitRunner): Promise<string | null> {
-  const inside = paths.filter(isInsideRepo);
-  if (inside.length === 0) return "";
-  return git(repo, [...logArgs(selection), "--", ...literalPathspecs(inside)]);
+function logForPaths({ repo, git }: RepoGit, args: string[], paths: readonly string[]): Promise<string | null> {
+  const specs = literalPathspecs(paths.filter(isInsideRepo));
+  if (specs.length === 0) return Promise.resolve("");
+  if (specs.some((path) => /[\r\n]/u.test(path))) return git(repo, [...args, "--", ...specs]);
+  return git(repo, [...args, "--stdin", "--"], `--\n${specs.join("\n")}\n`);
 }
 
-export async function mainlineCommitsOff(repo: string, base: CommitHash, paths: readonly string[], git: GitRunner = runGit): Promise<Commit[] | null> {
-  const log = await pathLog(repo, ["--first-parent", `${base}..HEAD`], paths, git);
-  return log === null ? null : parseLog(log);
+async function pathLog(view: RepoGit, selection: readonly string[], paths: readonly string[], shallowUntil?: Map<string, number>): Promise<Commit[] | null> {
+  const log = await logForPaths(view, logArgs(selection), paths);
+  if (log === null) return null;
+  const commits = parseLog(log);
+  if (!shallowUntil) return commits;
+  const roots = commits.filter(({ parents }) => !parents.length).map(({ sha }) => sha);
+  const boundaries = await shallowBoundaries(view.git, view.repo, roots);
+  if (boundaries === null) return null;
+  return commits.filter(({ sha, files, date }) => {
+    if (!boundaries.includes(sha)) return true;
+    for (const { path } of files) shallowUntil.set(path, Math.max(shallowUntil.get(path) ?? 0, Date.parse(date)));
+    return false;
+  });
 }
 
-async function committedPaths(repo: string, revisions: string, paths: readonly string[], git: GitRunner = runGit): Promise<string[] | null> {
-  const inside = paths.filter(isInsideRepo);
-  if (inside.length === 0) return [];
-  const names = await git(repo, ["log", revisions, "--relative", "--format=", "--name-only", ...FACTS_HISTORY_OPTIONS, "-z", "--", ...literalPathspecs(inside)]);
+export function mainlineCommitsOff(view: RepoGit, base: CommitHash, paths: readonly string[]): Promise<Commit[] | null> {
+  return pathLog(view, ["--first-parent", `${base}..HEAD`], paths);
+}
+
+async function committedPaths(view: RepoGit, revisions: string, paths: readonly string[]): Promise<string[] | null> {
+  const names = await logForPaths(view, ["log", revisions, "--relative", "--format=", "--name-only", ...FACTS_HISTORY_OPTIONS, "-z"], paths);
   return names === null ? null : names.split(/[\0\n]/).filter((name) => name !== "");
 }
 
@@ -170,7 +232,7 @@ export type DiffFrom = (path: string, commit: string) => Promise<FileDiff | null
 export function diffsSince(repo: string, git: GitRunner = runGit, diffFrom: DiffFrom = diffsFrom(repo, git)): DiffSince {
   const bases = new Map<number, Promise<string | null>>();
   const baseBefore = (since: Date): Promise<string | null> =>
-    remembered(bases, since.getTime(), async () => outputLine(await git(repo, ["rev-list", "-1", "--first-parent", `--before=${since.toISOString()}`, "HEAD"])));
+    remembered(bases, since.getTime(), async () => outputLine(await git(repo, ["rev-list", "-1", "--first-parent", `--before=${since.toISOString()}`, "HEAD", "--"])));
   return async (path, since) => {
     const base = await baseBefore(since);
     return base === null ? null : diffFrom(path, base);
@@ -240,13 +302,18 @@ async function lineOfNonAncestor(tip: CommitHash, rewroteTip: RewroteTip, landin
 }
 
 async function headMovesNewestFirst(repo: string, git: GitRunner): Promise<HeadMove[] | null> {
-  const reflog = await git(repo, ["log", "--ignore-missing", "--walk-reflogs", "--date=unix", `--format=%H${FIELD}%gd`, "HEAD"]);
+  const reflog = await git(repo, ["log", "--ignore-missing", "--walk-reflogs", "--date=unix", `--format=%H${FIELD}%gd`, "HEAD", "--"]);
   if (reflog === null) return null;
   return reflog.split("\n").flatMap((line): HeadMove[] => {
     const [commit = "", selector = ""] = line.split(FIELD);
     const seconds = REFLOG_MOMENT.exec(selector)?.[1];
     return seconds === undefined ? [] : [{ commit, at: Number(seconds) * SECOND_MS }];
   });
+}
+
+export async function renamesFrom({ repo, git }: RepoGit, commit: string): Promise<Map<string, string>> {
+  const diff = await git(repo, ["diff", ...PARSED_DIFF_OPTIONS, "--relative", "--name-status", "-z", "-M", "--diff-filter=R", commit, "HEAD", "--"]);
+  return new Map(parseNameStatus(diff?.split("\0") ?? []).flatMap(({ path, renamedFrom }) => (renamedFrom ? [[renamedFrom, path] as const] : [])));
 }
 
 export function diffsFrom(repo: string, git: GitRunner): DiffFrom {
@@ -270,7 +337,7 @@ function excerptOf(diff: string): DiffExcerpt | undefined {
   return { text: lines.slice(0, DIFF_LINE_LIMIT).join("\n"), omittedLines: Math.max(0, lines.length - DIFF_LINE_LIMIT) };
 }
 
-type SourceFiles = Pick<RepoFacts, "existing" | "texts" | "unreadable">;
+type SourceFiles = { existing: Set<string>; texts: Map<string, string>; unreadable: Map<string, unknown> };
 
 type SourceFile = { kind: "missing"; path: string } | { kind: "present"; path: string; text: string | null };
 

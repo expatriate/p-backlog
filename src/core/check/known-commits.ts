@@ -3,7 +3,7 @@ import type { Task } from "../model/types";
 import { remembered } from "../remembered";
 import { judgedByCommits, type AnchorStates, type KnownCommits } from "./candidates";
 import { reviewMark } from "./reviewed-task";
-import { commitsTouchingSince } from "./source-commits";
+import { commitsTouching } from "./source-commits";
 import { commitsCarryingContent } from "./landed-content";
 import { sourcePath } from "../model/source";
 import { FACTS_HISTORY_OPTIONS, type Commit, type RepoFacts } from "./repo-facts";
@@ -27,7 +27,7 @@ export async function commitsKnownAtMark({ repo, tasks, facts, anchors, git = ru
     tasks.map(async (task): Promise<MarkQuestion[]> => {
       if (task.source === undefined || !judgedByCommits(task, anchors)) return [];
       const path = sourcePath(task.source);
-      const changes = commitsTouchingSince(facts.commits, path, reviewMark(task));
+      const changes = commitsTouching(facts.commits, path, { after: reviewMark(task) });
       const lookup = changes.length === 0 ? null : await bases.markCommit(task);
       return lookup?.kind === "found" ? [{ taskId: task.id, site: { commit: lookup.commit, path }, changes }] : [];
     }),

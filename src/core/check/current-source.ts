@@ -3,12 +3,12 @@ import type { PathErrorHandler } from "../errors";
 import type { Task } from "../model/types";
 import { attemptReportingFailure, readTextIfFile } from "../store/fs-utils";
 import { anchorOf, anchorRange, locateAnchor, remappedSource, windowMatches } from "./anchor";
-import { missingSourceCandidate, renamePlan, type MissingSource } from "./candidates";
+import { missingSourceCandidate, renamePlan, resolveRename, type MissingSource } from "./candidates";
 import type { RepoChoice } from "./project-repo";
 import { NO_MARK_COMMITS, reviewMark } from "./reviewed-task";
 import { changesSinceMark, type SourceHistory } from "./source-commits";
 import { baseText, currentLine, modifiesLines, type Hunk } from "./diff-hunks";
-import { collectRepoFacts, type Commit, type FileDiff } from "./repo-facts";
+import { branchesOf, collectRepoFacts, type Commit, type FileDiff } from "./repo-facts";
 import { markLineOf, taskBases, type TaskBase, type TaskBases } from "./task-base";
 import { hasLines, sourcePath } from "../model/source";
 
@@ -39,10 +39,13 @@ export async function relocatedSource({ path: repo, recordIn }: RepoChoice, task
   const path = sourcePath(task.source);
   const facts = await collectRepoFacts(repo, new Map([[path, reviewMark(task)]]));
   if (facts.unreadable.has(path)) {
+    if (facts.texts.has(path)) return undefined;
     onUnreadable(join(repo, path), facts.unreadable.get(path));
     return { kind: "source-unchecked" };
   }
-  const missing = missingSourceCandidate(task, path, facts);
+  const bases = taskBases(repo, NO_MARK_COMMITS);
+  const candidate = missingSourceCandidate(task, path, facts);
+  const missing = candidate && (await resolveRename(task, candidate, bases, facts));
   if (missing?.renamedTo !== undefined) {
     if (recordIn === undefined) return missing;
     const text = await attemptReportingFailure(join(repo, missing.renamedTo), readTextIfFile, onUnreadable);
@@ -50,11 +53,11 @@ export async function relocatedSource({ path: repo, recordIn }: RepoChoice, task
     if (plan?.changes.source === undefined) return missing;
     return { kind: "relocated", source: plan.changes.source, anchor: plan.changes.anchor };
   }
-  if (!facts.existing.has(path) && facts.branches.kind !== "read") {
+  if (!facts.existing.has(path) && branchesOf(facts).kind !== "read") {
     return { kind: "source-unchecked", trustCommand: facts.history === "unsafe-repo" ? facts.trustCommand : undefined };
   }
   if (recordIn === undefined) return undefined;
-  const current = currentOf(await traceSource(task, { facts, late: new Map() }, taskBases(repo, NO_MARK_COMMITS)));
+  const current = currentOf(await traceSource(task, { facts, late: new Map() }, bases));
   return current === null || current === task.source ? undefined : { kind: "relocated", source: current };
 }
 
@@ -70,7 +73,7 @@ type Traced = Task & { source: string };
 
 async function traceSource(task: Task, history: SourceHistory, bases: TaskBases): Promise<SourceTrace> {
   const { source, anchor } = task;
-  if (source === undefined || !hasLines(source)) return UNTRACED;
+  if (source === undefined || !hasLines(source) || history.facts.unreadable.has(sourcePath(source))) return UNTRACED;
   const text = history.facts.texts.get(sourcePath(source));
   if (text === undefined) return UNTRACED;
   const { commits, uncommitted } = changesSinceMark(history, task, sourcePath(source));

@@ -8,6 +8,7 @@ import { runGit, runGitOutcome, type GitOutcomeRunner } from "../git/run";
 import { gitFailing } from "../git/testing/failing-git";
 import type { CheckMode } from "../journal/events";
 import { coreMessages } from "../messages";
+import { fileExists } from "../store/fs-utils";
 import { toJsonLines } from "../store/json-lines";
 import { readJournal } from "../store/journal";
 import { loadBacklog } from "../store/load";
@@ -861,6 +862,8 @@ describe("checkBacklog", () => {
     gitCommitAll(origin, "main правит a", "2026-09-12T10:00:00+03:00");
     const repo = join(home, "projects/spa");
     execFileSync("git", ["clone", "--quiet", "--depth=1", "--no-single-branch", `file://${origin}`, repo]);
+    await writeFile(join(repo, "src/a.ts"), "a3\n");
+    gitCommitAll(repo, "Правка после границы клона", "2026-09-13T10:00:00+03:00");
     if (localBranch) execFileSync("git", ["branch", "--quiet", "feat", "origin/feat"], { cwd: repo });
     await writeFiles(root, { "spa/project.md": projectFile("SPA", [repo]), "spa/SPA-1.md": task("SPA-1", "source: src/a.ts\n"), "spa/journal.jsonl": `${JSON.stringify(created)}\n` });
 
@@ -868,6 +871,26 @@ describe("checkBacklog", () => {
 
     expect(report.candidates).toEqual([expect.objectContaining({ kind: "source-changed", task: expect.objectContaining({ id: "SPA-1" }) })]);
     expect(report.problems).toEqual(problems(repo));
+  });
+
+  it("изменение на границе неполной истории не закрывает открытый эпизод", async () => {
+    const home = await makeTempDir();
+    const root = join(home, "backlog");
+    const origin = await makeGitRepo(home, "origin");
+    await writeFiles(origin, { "a.ts": "before\n" });
+    gitCommitAll(origin, "Начало", "2026-09-10T10:00:00+03:00");
+    await writeFile(join(origin, "a.ts"), "after\n");
+    gitCommitAll(origin, "Правка", "2026-09-13T10:00:00+03:00");
+    await writeFiles(root, { "spa/project.md": projectFile("SPA", [origin]), "spa/SPA-1.md": task("SPA-1", "source: a.ts\n") });
+    expect((await check(root, home, "full")).candidates).toHaveLength(1);
+    const clone = join(home, "clone");
+    execFileSync("git", ["clone", "--quiet", "--depth=1", "file://" + origin, clone]);
+    await writeFiles(root, { "spa/project.md": projectFile("SPA", [clone]) });
+
+    const report = await check(root, home, "full");
+
+    expect(report.problems).toContainEqual(expect.objectContaining({ kind: "late-commits-unknown", taskIds: ["SPA-1"] }));
+    expect((await readJournal(join(root, "spa"), "spa")).events.some((event) => event.kind === "candidate-gone")).toBe(false);
   });
 
   it("задачу завели на невлитой ветке и подтвердили на master — правка её файла на master делает её кандидатом, а не держит в ожидании слияния ветки", async () => {
@@ -1677,6 +1700,69 @@ describe("checkBacklog", () => {
     const report = await check(root, home, "changed");
 
     expect(report).toMatchObject({ candidates: [], problems: [] });
+  });
+
+  it("переименование с ранней датой пришло перемоткой после отметки и переносит целый якорь", async () => {
+    const home = await makeTempDir();
+    const root = join(home, "backlog");
+    const repo = await makeGitRepo(home, "spa");
+    await writeFiles(repo, { "src/a.ts": numbered("a") });
+    gitCommitAll(repo, "Начало", "2026-09-09T10:00:00+03:00");
+    gitCheckout(repo, "feature", { create: true, at: "2026-09-09T11:00:00+03:00" });
+    await rename(join(repo, "src/a.ts"), join(repo, "src/b.ts"));
+    gitCommitAll(repo, "Перенос", "2026-09-10T10:00:00+03:00");
+    gitCheckout(repo, "master", { at: "2026-09-10T11:00:00+03:00" });
+    gitMergeFastForward(repo, "feature", "2026-09-12T10:00:00+03:00");
+    await writeFile(join(repo, "HEAD"), "file");
+    await writeFiles(root, {
+      "spa/project.md": projectFile("SPA", [repo]),
+      "spa/SPA-1.md": task("SPA-1", `source: src/a.ts:3\nanchor: ${anchorOf(numbered("a"), "src/a.ts:3")}\n`),
+    });
+
+    const report = await check(root, home, "full");
+
+    expect(report.candidates).toEqual([]);
+    expect((await loadBacklog(root)).tasks[0]?.source).toBe("src/b.ts:3");
+  });
+
+  it("в субмодуле проверяются якоря, пропуск файла без якоря отмечен предупреждением", async () => {
+    const home = await makeTempDir();
+    const root = join(home, "backlog");
+    const repo = await makeGitRepo(home, "spa");
+    const submodule = await makeGitRepo(home, "module");
+    await writeFiles(submodule, { "child.ts": "v1\n" });
+    gitCommitAll(submodule, "Модуль", "2026-09-10T10:00:00+03:00");
+    execFileSync("git", ["-C", repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", submodule, "lib"]);
+    await writeFiles(repo, { "app.ts": "v1\n" });
+    gitCommitAll(repo, "Начало", "2026-09-12T10:00:00+03:00");
+    await writeFiles(root, {
+      "spa/project.md": projectFile("SPA", [repo]),
+      "spa/SPA-1.md": task("SPA-1", "source: lib/child.ts\n"),
+      "spa/SPA-2.md": task("SPA-2", "source: app.ts\n"),
+      "spa/SPA-3.md": task("SPA-3", `source: lib/child.ts:1\nanchor: ${anchorOf("before\n", "lib/child.ts:1")}\n`),
+    });
+
+    const { report, warnings } = await checkCollectingWarnings(root, home, "full");
+
+    expect(warnings.join("\n")).toContain("child.ts");
+    expect(report.candidates.map(({ task }) => task.id)).toEqual(["SPA-2", "SPA-3"]);
+  });
+
+  it("на диске без учёта регистра история читается по имени файла в индексе", async ({ skip }) => {
+    const home = await makeTempDir();
+    const root = join(home, "backlog");
+    const repo = await makeGitRepo(home, "spa");
+    await writeFiles(repo, { "src/Case.ts": "v1\n" });
+    gitCommitAll(repo, "Начало", "2026-09-12T10:00:00+03:00");
+    if (!(await fileExists(join(repo, "src/case.ts")))) skip();
+    await writeFiles(root, {
+      "spa/project.md": projectFile("SPA", [repo]),
+      "spa/SPA-1.md": task("SPA-1", "source: src/case.ts\n"),
+    });
+
+    const report = await check(root, home, "full");
+
+    expect(report.candidates).toMatchObject([{ kind: "source-changed", path: "src/Case.ts" }]);
   });
 
   it("файл переименован: строки задачи целы, на месте или со сдвигом, — source переезжает сам, строки изменились — кандидат «файл пропал» с новым именем", async () => {

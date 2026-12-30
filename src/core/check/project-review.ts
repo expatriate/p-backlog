@@ -17,6 +17,7 @@ import {
   judgedByCommits,
   relocationPlan,
   renamePlan,
+  resolveRename,
   type AnchorPlan,
   type AnchorStates,
   type Candidate,
@@ -29,12 +30,12 @@ import { duplicateCandidates } from "./duplicates";
 import { currentSourcesOf, traceSources, type SourceTraces } from "./current-source";
 import type { CheckProblem } from "./findings";
 import { awaitingMerge } from "./awaiting-merge";
-import { collectRepoFacts, type DiffExcerpt, type RepoFacts } from "./repo-facts";
+import { branchesOf, collectRepoFacts, type DiffExcerpt, type RepoFacts } from "./repo-facts";
 import { markLineOf, taskBases, type TaskBases } from "./task-base";
-import { sourcePath } from "../model/source";
+import { lineSuffix, sourcePath } from "../model/source";
 import { recordedSourceRepos, settledSourceRepos, tasksByCheckout, type ProjectCheckout } from "./project-repo";
 import type { LateCommits } from "./source-commits";
-import { fileHashes, filterBySymbol, symbolLookup, symbolNames, type SymbolFilterContext, type SymbolFilterResult } from "./symbol-filter";
+import { fileHashes, filterBySymbol, symbolLookup, symbolNames, type SymbolFilterContext } from "./symbol-filter";
 
 const PROBLEM_LIMIT = 400;
 
@@ -64,11 +65,10 @@ type RepoReview = Omit<ProjectReview, "projectId"> & { symbols: ReadonlyMap<stri
 
 type ProjectContext = SymbolFilterContext & { facts: RepoFacts; traces: SourceTraces; bases: TaskBases };
 
-type SymbolSightings = SymbolFilterResult & { plans: AnchorPlan[] };
-
-type LineJudgement = { kept: Candidate[]; linesIntact: string[]; onOtherBranch: string[] };
-
-type PlanSettlement = { untouchable: ReadonlySet<string>; relocatable: readonly string[] };
+type Verdict =
+  | { kind: "keep"; candidate: Candidate }
+  | { kind: "drop"; reason: "other-branch" | "unchanged" | "renamed" | "intact"; plan?: AnchorPlan | undefined }
+  | { kind: "drop"; reason: "symbol"; filtered: FilteredSighting; plan: AnchorPlan | undefined };
 
 type RepoScope = RepoReviewScope & { facts: RepoFacts; late: LateCommits; graph: CodeGraph | null; bases: TaskBases };
 
@@ -126,20 +126,26 @@ async function repoReview(project: Project, tasks: readonly Task[], scope: RepoR
   const { repo, marks, mode, onUnreadable, git, landingCache } = scope;
   const facts = await collectRepoFacts(repo, earliestMarks(tasks), git);
   for (const [path, error] of facts.unreadable) onUnreadable(join(repo, path), error);
-  const skipped = new Set(tasks.filter((task) => task.source !== undefined && facts.unreadable.has(sourcePath(task.source))).map((task) => task.id));
-  const readable = tasks.filter((task) => !skipped.has(task.id));
+  const anchors = anchorStates(tasks, facts);
+  const skipped = new Set(tasks.filter((task) => task.source !== undefined && facts.unreadable.has(sourcePath(task.source)) && judgedByCommits(task, anchors)).map((task) => task.id));
+  const readable = tasks
+    .filter((task) => !skipped.has(task.id))
+    .map((task) => {
+      if (task.source === undefined) return task;
+      const tracked = facts.trackedPaths?.get(sourcePath(task.source));
+      return tracked === undefined ? task : { ...task, source: tracked + lineSuffix(task.source) };
+    });
   const graph = openCodeGraph(repo);
   try {
-    const anchors = anchorStates(readable, facts);
     const bases = taskBases(repo, marks, git, landingCache);
     const question = { repo, tasks: readable, facts, anchors, marks, bases };
     const knownCommits = await commitsKnownAtMark({ ...question, git: asGitRunner(git) });
     const { late, unknown: lateUnknown } = await commitsArrivedLate({ ...question, knownCommits, git });
     const repoScope: RepoScope = { ...scope, facts, late, graph, bases };
-    const review = await withRenamesFollowed(codeReview(readable, { facts, late }, knownCommits, anchors), readable, repoScope);
+    const review = codeReview(readable, { facts, late, knownCommits }, anchors);
     const context = await projectContext(readable, review, repoScope);
-    const sighted = await sightedBySymbol(review, context);
-    const { problems: mergeProblems, ...judged } = await judgedAgainstMerges(sighted, context, { repo, marks, projectId: project.id, git, bases });
+    const decisions = await Promise.all(review.map(async (entry) => ({ task: entry.task, verdict: await verdictFor(entry, context, scope) })));
+    const { problems: mergeProblems, ...judged } = await judgedAgainstMerges(decisions, context, { repo, marks, projectId: project.id, git, bases });
     return {
       ...judged,
       skipped: [...skipped],
@@ -162,84 +168,54 @@ function repoSymbolNames(repo: string, tasks: readonly Task[], { symbolAt, locat
   );
 }
 
-async function projectContext(tasks: readonly Task[], review: CodeReview, { repo, facts, late, mode, onUnreadable, graph, bases }: RepoScope): Promise<ProjectContext> {
+async function projectContext(tasks: readonly Task[], review: readonly CodeReview[], { repo, facts, late, mode, onUnreadable, graph, bases }: RepoScope): Promise<ProjectContext> {
   const symbolAt = symbolLookup(graph, fileHashes(repo, onUnreadable));
-  const changedIds = new Set(review.candidates.flatMap((candidate) => (candidate.kind === "source-changed" ? [candidate.task.id] : [])));
-  const locating = mode === "full" && graph !== null ? tasks : tasks.filter((task) => changedIds.has(task.id));
+  const locating = mode === "full" && graph !== null ? tasks : review.flatMap(({ task, candidate }) => (candidate?.kind === "source-changed" ? [task] : []));
   const traces = await traceSources(locating, { facts, late }, bases);
   return { tasksById: new Map(tasks.map((task) => [task.id, task])), located: currentSourcesOf(traces), traces, facts, diffOf: bases.diffSinceBase, bases, symbolAt };
 }
 
-async function sightedBySymbol(review: CodeReview, context: ProjectContext): Promise<SymbolSightings> {
-  const byLines = judgedByLines(review.candidates, context.traces);
-  const { kept, filtered } = await filterBySymbol(byLines.kept, context);
-  const relocatable = [...filtered.map((sighting) => sighting.task), ...byLines.linesIntact];
-  const markedOffThisLine = await unanchoredMarkedOffThisLine(
-    review.plans.map((plan) => plan.id),
-    context,
-  );
-  const settlement: PlanSettlement = {
-    untouchable: new Set([...kept.map((candidate) => candidate.task.id), ...byLines.onOtherBranch, ...markedOffThisLine]),
-    relocatable,
-  };
-  return { kept, filtered, plans: settledPlans(review.plans, settlement, context) };
+async function verdictFor({ task, candidate, plan }: CodeReview, context: ProjectContext, { repo, onUnreadable }: RepoReviewScope): Promise<Verdict> {
+  const { facts, bases, traces, located } = context;
+  if (candidate?.kind === "source-missing") {
+    const missing = await resolveRename(task, candidate, bases, facts);
+    if (missing.renamedTo !== undefined) {
+      const text = await attemptReportingFailure(join(repo, missing.renamedTo), readTextIfFile, onUnreadable);
+      const moved = text === null ? null : renamePlan(task, missing.renamedTo, text);
+      if (moved) return { kind: "drop", reason: "renamed", plan: moved };
+    }
+    return { kind: "keep", candidate: missing };
+  }
+  const trace = candidate?.kind === "source-changed" && candidate.method === "anchor" ? traces.get(task.id) : undefined;
+  if (trace?.kind === "other-branch") return { kind: "drop", reason: "other-branch" };
+  const intact = trace?.kind === "traced" && !trace.linesChanged;
+  const symbol = candidate && !intact ? await filterBySymbol(candidate, context) : undefined;
+  if (symbol && "kept" in symbol) return { kind: "keep", candidate: symbol.kept };
+  const current = located.get(task.id);
+  const moved = current && (intact || symbol) ? relocationPlan(task, current, facts) : null;
+  const canAnchor = !plan || task.anchor !== undefined || markLineOf(await bases.baseOf(task)) === "this-line";
+  const settled = moved ?? (canAnchor ? plan : undefined);
+  return symbol ? { kind: "drop", reason: "symbol", filtered: symbol.filtered, plan: settled } : { kind: "drop", reason: intact ? "intact" : "unchanged", plan: settled };
 }
 
-async function unanchoredMarkedOffThisLine(ids: readonly string[], { tasksById, bases }: ProjectContext): Promise<Set<string>> {
-  const unanchored = tasksOf([...new Set(ids)], tasksById).filter((task) => task.anchor === undefined);
-  const lines = await Promise.all(unanchored.map(async (task) => ({ id: task.id, line: markLineOf(await bases.baseOf(task)) })));
-  return new Set(lines.filter(({ line }) => line !== "this-line").map(({ id }) => id));
-}
+type Decision = { task: Task; verdict: Verdict };
 
-async function judgedAgainstMerges(sighted: SymbolSightings, context: ProjectContext, { repo, marks, projectId, git, bases }: MergeScope): Promise<MergeJudgement> {
-  const { pending, unknownBranches } = await awaitingMerge({ repo, tasks: tasksOf(involvedTaskIds(sighted), context.tasksById), marks, git, bases });
-  const judged = (id: string) => !pending.has(id);
-  const code = await Promise.all(sighted.kept.filter((candidate) => judged(candidate.task.id)).map((candidate) => withContext(candidate, context)));
+async function judgedAgainstMerges(decisions: readonly Decision[], context: ProjectContext, { repo, marks, projectId, git, bases }: MergeScope): Promise<MergeJudgement> {
+  const involved = decisions.filter(({ verdict }) => verdict.kind === "keep" || verdict.reason === "symbol" || verdict.plan);
+  const { pending, unknownBranches } = await awaitingMerge({ repo, tasks: involved.map(({ task }) => task), marks, git, bases });
+  const judged = involved.flatMap(({ task, verdict }) => (pending.has(task.id) ? [] : [verdict]));
   return {
-    candidates: code,
-    filtered: sighted.filtered.filter((sighting) => judged(sighting.task)),
-    plans: sighted.plans.filter((plan) => judged(plan.id)),
+    candidates: await Promise.all(judged.flatMap((verdict) => (verdict.kind === "keep" ? [withContext(verdict.candidate, context)] : []))),
+    filtered: judged.flatMap((verdict) => (verdict.kind === "drop" && verdict.reason === "symbol" ? [verdict.filtered] : [])),
+    plans: judged.flatMap((verdict) => (verdict.kind === "drop" && verdict.plan ? [verdict.plan] : [])),
     awaitingMerge: [...pending],
     problems: unknownBranches.length === 0 ? [] : [{ kind: "merge-state-unknown", projectId, repo, branches: unknownBranches }],
   };
 }
 
-function judgedByLines(candidates: readonly Candidate[], traces: SourceTraces): LineJudgement {
-  const judgement: LineJudgement = { kept: [], linesIntact: [], onOtherBranch: [] };
-  for (const candidate of candidates) {
-    const trace = candidate.kind === "source-changed" && candidate.method === "anchor" ? traces.get(candidate.task.id) : undefined;
-    if (trace?.kind === "other-branch") judgement.onOtherBranch.push(candidate.task.id);
-    else if (trace?.kind === "traced" && !trace.linesChanged) judgement.linesIntact.push(candidate.task.id);
-    else judgement.kept.push(candidate);
-  }
-  return judgement;
-}
-
-async function withRenamesFollowed(review: CodeReview, tasks: readonly Task[], { repo, onUnreadable }: Pick<RepoScope, "repo" | "onUnreadable">): Promise<CodeReview> {
-  const tasksById = new Map(tasks.map((task) => [task.id, task]));
-  const renamePlans = await Promise.all(
-    review.candidates.map(async (candidate) => {
-      const task = tasksById.get(candidate.task.id);
-      if (candidate.kind !== "source-missing" || candidate.renamedTo === undefined || task === undefined) return null;
-      const text = await attemptReportingFailure(join(repo, candidate.renamedTo), readTextIfFile, onUnreadable);
-      return text === null ? null : renamePlan(task, candidate.renamedTo, text);
-    }),
-  );
-  return {
-    candidates: review.candidates.filter((_, index) => renamePlans[index] === null),
-    plans: [...review.plans, ...renamePlans.filter((plan) => plan !== null)],
-  };
-}
-
-function tasksOf(ids: readonly string[], tasksById: ReadonlyMap<string, Task>): Task[] {
-  return ids.flatMap((id) => tasksById.get(id) ?? []);
-}
-
-function involvedTaskIds({ kept, filtered, plans }: SymbolSightings): string[] {
-  return [...new Set([...kept.map((candidate) => candidate.task.id), ...filtered.map((sighting) => sighting.task), ...plans.map((plan) => plan.id)])];
-}
-
-function uncheckedEvidence(tasks: readonly Task[], anchors: AnchorStates, { history, branches, existing }: RepoFacts, lateUnknown: ReadonlySet<string>): TaskEvidence[] {
+function uncheckedEvidence(tasks: readonly Task[], anchors: AnchorStates, facts: RepoFacts, lateUnknown: ReadonlySet<string>): TaskEvidence[] {
+  const { history, existing } = facts;
+  const branches = branchesOf(facts);
   const changeUnchecked = tasks.filter((task) => judgedByCommits(task, anchors) && (history !== "read" || lateUnknown.has(task.id)));
   const missingUnchecked = branches.kind === "unreadable" ? tasks.filter((task) => task.source !== undefined && !existing.has(sourcePath(task.source))) : [];
   return [...evidenceOf(changeUnchecked, "source-changed"), ...evidenceOf(missingUnchecked, "source-missing")];
@@ -274,18 +250,6 @@ function earliestMarks(tasks: readonly Task[]): Map<string, number> {
     marks.set(path, Math.min(marks.get(path) ?? Number.POSITIVE_INFINITY, reviewMark(task)));
   }
   return marks;
-}
-
-function settledPlans(plans: readonly AnchorPlan[], { untouchable, relocatable }: PlanSettlement, { tasksById, located, facts }: ProjectContext): AnchorPlan[] {
-  const relocations = new Map(
-    relocatable.flatMap((id): [string, AnchorPlan][] => {
-      const task = tasksById.get(id);
-      const current = located.get(id);
-      const plan = task === undefined || current === null || current === undefined ? null : relocationPlan(task, current, facts);
-      return plan === null ? [] : [[id, plan]];
-    }),
-  );
-  return [...plans.filter((plan) => !untouchable.has(plan.id) && !relocations.has(plan.id)), ...relocations.values()];
 }
 
 async function withContext(candidate: Candidate, { tasksById, located, facts, diffOf }: ProjectContext): Promise<ReportedCandidate> {

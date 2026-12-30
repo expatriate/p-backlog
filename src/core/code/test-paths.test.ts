@@ -3,7 +3,7 @@ import { isTestPath } from "./test-paths";
 
 describe("тестовые файлы", () => {
   it("узнаёт тесты по имени и каталогу", () => {
-    for (const path of ["src/a.test.ts", "src/a.spec.tsx", "pkg/foo_test.go", "app/test_views.py", "tests/e2e/x.ts", "src/__tests__/a.ts", "e2e/login.ts", "spec/model.rb", "src/{a.ts => a.test.ts}"]) {
+    for (const path of ["src/a.test.ts", "src/a.spec.tsx", "pkg/foo_test.go", "app/test_views.py", "tests/e2e/x.ts", "src/__tests__/a.ts", "e2e/login.ts", "spec/model.rb"]) {
       expect(isTestPath(path), path).toBe(true);
     }
   });

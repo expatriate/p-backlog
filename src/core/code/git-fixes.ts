@@ -9,7 +9,7 @@ import type { FixCommit } from "./types";
 
 const AGENT_TRAILER = /^claude/i;
 
-export type FixCommitsRequest = { hashes: readonly string[]; mainCommit: string | null; shallow?: string; changes?: FixChangesCache; missing?: MissingFixes };
+export type FixCommitsRequest = { hashes: readonly string[]; mainCommit: string; shallow?: string; changes?: FixChangesCache; missing?: MissingFixes };
 
 export async function readFixCommits(git: GitRunner, repo: string, { hashes, mainCommit, shallow = "", changes = new Map(), missing }: FixCommitsRequest): Promise<Map<string, FixCommit> | null> {
   const fullHashes = await resolveFixCommits(git, repo, hashes, missing);
@@ -19,13 +19,13 @@ export async function readFixCommits(git: GitRunner, repo: string, { hashes, mai
 
 type FixHeader = { full: string; root: boolean; date: string; subject: string; byAgent: boolean };
 
-type FixBatch = { fullHashes: ReadonlyMap<string, string>; mainCommit: string | null; shallow: string; changes: FixChangesCache };
+type FixBatch = { fullHashes: ReadonlyMap<string, string>; mainCommit: string; shallow: string; changes: FixChangesCache };
 
 type LandingQuestion = { fix: FixHeader; mainCommit: string; landings: LandingDates | null };
 
 async function readFixBatch(git: GitRunner, repo: string, { fullHashes, mainCommit, shallow, changes }: FixBatch): Promise<Map<string, FixCommit> | null> {
   const commits = [...new Set(fullHashes.values())];
-  const [landings, details] = await Promise.all([mainCommit !== null && commits.length > 1 ? recentLandingDates(git, repo, mainCommit) : null, readFixDetails(git, repo, { commits, fullHashes, changes })]);
+  const [landings, details] = await Promise.all([commits.length > 1 ? recentLandingDates(git, repo, mainCommit) : null, readFixDetails(git, repo, { commits, fullHashes, changes })]);
   if (details === null) return null;
   const { headers, changedLines } = details;
   const candidates: SquashCandidate[] = [];
@@ -33,18 +33,18 @@ async function readFixBatch(git: GitRunner, repo: string, { fullHashes, mainComm
     await Promise.all(
       headers.map(async (header): Promise<[string, FixCommit]> => {
         const { lines, testLines, paths } = changedLines.get(header.full) ?? { lines: 0, testLines: 0, paths: [] };
-        const landedAt = mainCommit === null ? undefined : await landingDate(git, repo, { fix: header, mainCommit, landings });
-        if (mainCommit !== null && landedAt === undefined && header.subject && paths.length) candidates.push({ ...header, paths });
+        const landedAt = await landingDate(git, repo, { fix: header, mainCommit, landings });
+        if (landedAt === undefined && header.subject && paths.length) candidates.push({ ...header, paths });
         return [header.full, { date: header.date, byAgent: header.byAgent, lines, testLines, ...(landedAt === undefined ? {} : { landedAt }) }];
       }),
     ),
   );
-  const squashes = mainCommit === null ? null : await squashDates(git, repo, { tip: mainCommit, shallow }, candidates);
+  const squashes = await squashDates(git, repo, { tip: mainCommit, shallow }, candidates);
   return new Map(
     [...fullHashes].flatMap(([hash, full]): [string, FixCommit][] => {
       const commit = byFullHash.get(full);
       if (commit === undefined) return [];
-      const landedAt = squashes?.get(full);
+      const landedAt = squashes.get(full);
       return [[hash, landedAt ? { ...commit, landedAt } : commit]];
     }),
   );

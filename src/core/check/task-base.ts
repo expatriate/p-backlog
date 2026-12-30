@@ -1,8 +1,8 @@
-import { asGitRunner, cloneCompletenessOf, headAncestryOf, runGitOutcome, type CloneCompleteness, type GitOutcomeRunner, type HeadAncestry } from "../git/run";
+import { asGitRunner, cloneCompletenessOf, headAncestryOf, runGitOutcome, type CloneCompleteness, type GitOutcomeRunner, type HeadAncestry, type RepoGit } from "../git/run";
 import type { Task } from "../model/types";
 import { remembered } from "../remembered";
 import { landingState, type LandingCache, type LandingOf } from "./landed-content";
-import { diffsFrom, diffsSince, headCommitsAt, headLineOf, type CommitLookup, type DiffFrom, type FileDiff, type HeadAncestryOf, type HeadLine } from "./repo-facts";
+import { diffsFrom, diffsSince, renamesFrom, headCommitsAt, headLineOf, type CommitLookup, type DiffFrom, type FileDiff, type HeadAncestryOf, type HeadLine } from "./repo-facts";
 import { commitAtMark, reviewMark, type MarkCommits } from "./reviewed-task";
 
 type MarkLine = Exclude<HeadLine, "missing">;
@@ -13,6 +13,7 @@ export type TaskBases = {
   markCommit: (task: Task) => Promise<CommitLookup>;
   baseOf: (task: Task) => Promise<TaskBase>;
   diffSinceBase: (task: Task, path: string) => Promise<FileDiff | null>;
+  renamedSinceBase: (task: Task, path: string) => Promise<string | undefined>;
   diffFrom: DiffFrom;
   ancestry: HeadAncestryOf;
   landing: LandingOf;
@@ -81,7 +82,17 @@ export function taskBases(repo: string, marks: MarkCommits, gitOutcome: GitOutco
     }
   };
 
-  return { markCommit, baseOf, diffSinceBase, diffFrom, ancestry, landing, cloneCompleteness };
+  return { markCommit, baseOf, diffSinceBase, renamedSinceBase: renameLookup({ git, repo }, baseOf), diffFrom, ancestry, landing, cloneCompleteness };
+}
+
+function renameLookup(view: RepoGit, baseOf: TaskBases["baseOf"]): TaskBases["renamedSinceBase"] {
+  const renames = new Map<string, Promise<Map<string, string>>>();
+  return async (task, path) => {
+    const base = await baseOf(task);
+    if (base.kind !== "exact") return;
+    const moves = await remembered(renames, base.commit, () => renamesFrom(view, base.commit));
+    return moves.get(path);
+  };
 }
 
 export function markLineOf(base: TaskBase): MarkLine {

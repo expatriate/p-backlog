@@ -7,10 +7,12 @@ const LOCK_FILES = ["package-lock.json", "yarn.lock", "pnpm-lock.yaml"];
 const LOCK_EXCLUDES = LOCK_FILES.map((name) => `:!*${name}`);
 const NON_CODE_EXTENSIONS = [".md", ".mdx", ".svg"];
 export const CHURN_EXCLUDES = [...LOCK_EXCLUDES, ...NON_CODE_EXTENSIONS.map((ext) => `:!*${ext}`)];
+const NO_MATCHES_EXIT = 1;
+export const NUMSTAT = ["--numstat", "-M", "-z"] as const;
 const HEAD = "HEAD";
 export const MAIN_REFS = ["origin/HEAD", "main", "master"];
 
-export type RepoRefs = { shallow?: string; head: string | null; main: string | null };
+export type RepoRefs = { shallow: string; head: string; main: string } | { shallow?: never; head: null; main: null };
 
 export async function readRefs(git: GitRunner, repo: string, shallowFileContents?: string): Promise<RepoRefs> {
   const commits = (await resolveCommits(git, repo, [HEAD, ...MAIN_REFS])) ?? new Map<string, string>();
@@ -59,7 +61,7 @@ export async function readUnits(git: GitRunner, repo: string, since: Date, range
     "--diff-merges=first-parent",
     `--since=${since.toISOString()}`,
     `--format=tformat:${RECORD}%P${FIELD}%cI`,
-    "--numstat",
+    ...NUMSTAT,
     "--relative",
     "--",
     ".",
@@ -68,8 +70,8 @@ export async function readUnits(git: GitRunner, repo: string, since: Date, range
   if (output === null) return null;
   const { after } = range;
   const units = records(output).map((record) => {
-    const [header = "", ...rows] = record.split("\n");
-    return { ...parseHistoryHeader(header), rows: rows.filter((row) => row.trim() !== "") };
+    const { header, rows } = parseNumstat(record);
+    return { ...parseHistoryHeader(header), rows };
   });
   return {
     entries: units.filter(({ rows }) => rows.length > 0).map(({ date, rows }) => ({ date, lines: numstatLines(rows) })),
@@ -78,7 +80,7 @@ export async function readUnits(git: GitRunner, repo: string, since: Date, range
 }
 
 export async function readLines(git: GitRunner, repo: string, head: string): Promise<FileLines[] | null> {
-  const output = await git(repo, ["grep", "--no-color", "-I", "-c", "-z", "", head, "--", ".", ...LOCK_EXCLUDES]);
+  const output = await git(repo, ["grep", "--no-color", "-I", "-c", "-z", "", head, "--", ".", ...LOCK_EXCLUDES], undefined, NO_MATCHES_EXIT);
   return output === null ? null : parseLines(output, `${head}:`);
 }
 
@@ -101,18 +103,27 @@ export function records(output: string): string[] {
   return output.split(RECORD).filter((record) => record.trim() !== "");
 }
 
-export function numstatLines(rows: readonly string[]): number {
-  return sum(
-    rows
-      .filter((row) => row.trim() !== "")
-      .map(numstatRowLines)
-      .filter((lines) => !Number.isNaN(lines)),
-  );
+type NumstatRow = { path: string; lines: number };
+
+export function parseNumstat(record: string) {
+  const [header = "", ...fields] = record.split("\0");
+  const rows: NumstatRow[] = [];
+  for (let index = 0; index < fields.length; index++) {
+    const row = fields[index]?.match(/^\n?(\d+|-)\t(\d+|-)\t(.*)$/su);
+    if (!row) continue;
+    const [, added, deleted, name] = row;
+    let path = name;
+    if (path === "") {
+      index += 2;
+      path = fields[index];
+    }
+    if (path) rows.push({ path, lines: added === "-" ? 0 : Number(added) + Number(deleted) });
+  }
+  return { header, rows };
 }
 
-function numstatRowLines(row: string): number {
-  const [added = "", deleted = ""] = row.split("\t");
-  return Number(added) + Number(deleted);
+export function numstatLines(rows: readonly NumstatRow[]): number {
+  return sum(rows.map(({ lines }) => lines));
 }
 
 function parseLines(output: string, prefix: string): FileLines[] {
