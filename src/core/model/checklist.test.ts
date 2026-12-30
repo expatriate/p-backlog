@@ -12,6 +12,18 @@ describe("checklistItems", () => {
     ]);
   });
 
+  it("пропускает пустые пункты и сохраняет номер строки следующего пункта", () => {
+    const body = "- [ ]   \n- [x] \t\n- [ ] задача";
+    expect(checklistItems(body)).toEqual([{ line: 2, checked: false, text: "задача" }]);
+    expect(toggleChecklistItem(body, 0)).toBe(body);
+  });
+
+  it("сохраняет переключение пункта с подписью на следующей строке", () => {
+    const body = "- [ ] \n  продолжение\n- [x] готово";
+    expect(checklistItems(body)).toHaveLength(2);
+    expect(toggleChecklistItem(body, 0)).toBe("- [x] \n  продолжение\n- [x] готово");
+  });
+
   it("не считает пунктами строки внутри ~~~ блока", () => {
     expect(checklistItems("~~~\n- [ ] x\n~~~\n- [ ] y")).toEqual([{ line: 3, checked: false, text: "y" }]);
   });

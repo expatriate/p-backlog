@@ -1,12 +1,20 @@
 export type ChecklistItem = { line: number; checked: boolean; text: string };
 
-const ITEM = /^\s*[-*+]\s+\[(?<mark>[ xX])\]\s+(?<text>.*)$/;
+const ITEM = /^\s*[-*+]\s+\[(?<mark>[ xX])\](?:\s+(?<text>.*))?$/;
 const FENCE = /^\s{0,3}(?<fence>`{3,}|~{3,})/;
+
+const BLOCK_START = /^(?:[-*+](?:\s|$)|1[.)]\s|#{1,6}(?:\s|$)|>|[-*_]{3,}$)/;
+
+function continuedLabel(next: string | undefined): string {
+  const text = next?.trim() ?? "";
+  return FENCE.test(text) || BLOCK_START.test(text) ? "" : text;
+}
 
 export function checklistItems(body: string): ChecklistItem[] {
   const items: ChecklistItem[] = [];
   let openFence: string | null = null;
-  for (const [line, content] of body.split("\n").entries()) {
+  const lines = body.split("\n");
+  for (const [line, content] of lines.entries()) {
     const fence = FENCE.exec(content)?.groups?.fence;
     if (fence !== undefined) {
       if (openFence === null) openFence = fence;
@@ -15,7 +23,9 @@ export function checklistItems(body: string): ChecklistItem[] {
     }
     if (openFence !== null) continue;
     const groups = ITEM.exec(content)?.groups;
-    if (groups) items.push({ line, checked: groups.mark !== " ", text: groups.text ?? "" });
+    if (!groups) continue;
+    const text = groups.text?.trim() || continuedLabel(lines[line + 1]);
+    if (text) items.push({ line, checked: groups.mark !== " ", text });
   }
   return items;
 }
