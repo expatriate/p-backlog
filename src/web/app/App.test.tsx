@@ -29,6 +29,7 @@ describe("неизвестный адрес", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Страница не найдена" })).toBeDefined();
     expect(screen.getByRole("navigation", { name: "Навигация" })).toBeDefined();
+    expect(screen.getByRole("link", { name: "Задачи" }).getAttribute("aria-current")).toBeNull();
     await app.user.click(screen.getByRole("link", { name: "Вернуться к проектам" }));
     await waitFor(() => expect(app.route()).toBe("/"));
   });

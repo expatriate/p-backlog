@@ -62,6 +62,21 @@ describe("systemdManager", () => {
     expect(unitAtReload).toBe(systemdUnit(context));
   });
 
+  it("служба устанавливается и снимается в XDG_CONFIG_HOME, относительный путь игнорируется", async () => {
+    const home = await makeTempDir();
+    const config = join(home, "custom");
+    const context = contextFor(home);
+    context.env.XDG_CONFIG_HOME = config;
+    const manager = systemdManager(context);
+    await manager.install(SERVICE_PORT);
+    const unit = join(config, "systemd/user/p-backlog.service");
+    expect(await fileExists(unit)).toBe(true);
+    await manager.uninstall();
+    expect(await fileExists(unit)).toBe(false);
+    context.env.XDG_CONFIG_HOME = "relative";
+    expect(systemdManager(context).file).toBe(unitPath(home));
+  });
+
   it("отказ systemctl останавливает установку и возвращает его вывод и код, unit остаётся", async () => {
     const home = await makeTempDir();
     const fake = fakeExec((command) => (command.includes(" enable ") ? { code: 1, output: "Failed to connect to bus" } : { code: 0, output: "" }));

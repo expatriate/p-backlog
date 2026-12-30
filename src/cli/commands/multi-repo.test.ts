@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { rename, writeFile } from "node:fs/promises";
+import { rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { makeGraphDb } from "../../core/code-review-graph/testing/make-graph-db";
 import { projectGraphHealth } from "../../core/check/graph-health";
@@ -10,7 +11,7 @@ import { anchorOf } from "../../core/check/anchor";
 import type { CheckReport } from "../../core/check/check-backlog";
 import { JOURNAL_FILE, readJournal } from "../../core/store/journal";
 import { loadBacklog } from "../../core/store/load";
-import { gitAddWorktree, gitCommitAll, gitHead, gitShortHead, makeGitRepo, projectFile, taskFile, writeFiles } from "../../core/store/testing/temp-dirs";
+import { gitAddWorktree, gitCheckout, gitCommitAll, gitHead, gitShortHead, makeGitRepo, projectFile, taskFile, writeFiles } from "../../core/store/testing/temp-dirs";
 import { EXIT } from "../io";
 import { makeCliSandbox, type CliSandbox } from "../testing/cli-harness";
 
@@ -79,6 +80,89 @@ async function savedTask(root: string, id: string) {
 }
 
 describe("проект с двумя repos", () => {
+  it.skipIf(process.platform === "win32")("check сообщает об ошибке доступа к одноимённому файлу и в невыбранном repo", async () => {
+    const { run, root, web, api } = await twoRepoSandbox();
+    const source = "src/web.ts:2";
+    await writeFiles(root, { "spa/SPA-1.md": taskFile("SPA-1", { title: "Ретраи веба", source, anchor: anchorOf(WEB_CODE, source) ?? "" }) });
+    const broken = join(api, "src/web.ts");
+    await symlink(broken, broken);
+
+    expect((await run(["check", "--json"], { cwd: web })).err).toContain(broken);
+  });
+
+  it("new из linked worktree с удалённым файлом находит явно указанный исходник второго repo", async () => {
+    const { run, root, api, home } = await twoRepoSandbox();
+    const worktree = join(home, "projects/api-feature");
+    gitAddWorktree(api, worktree, "feature");
+    execFileSync("git", ["rm", "-q", "src/index.ts"], { cwd: worktree });
+    const source = "src/index.ts:2";
+
+    const created = await run(["new", "--category", "bug", "--title", "Веб", "--source", source], { cwd: worktree });
+    expect(created).toMatchObject({ code: EXIT.ok, err: "" });
+    expect((await savedTask(root, "SPA-1"))?.anchor).toBe(anchorOf(WEB_INDEX, source));
+  });
+
+  it("дубли по символу остаются в пределах своего repo, даже при одинаковом файле в соседнем графе", async () => {
+    const { run, web, api } = await twoRepoSandbox();
+    const graph = [{ path: "src/shared.ts", hash: createHash("sha256").update(SHARED_CODE).digest("hex"), symbols: [{ name: "settings", kind: "Function", from: 1, to: 3 }] }];
+    await makeGraphDb(web, graph);
+    await makeGraphDb(api, graph);
+    const args = ["new", "--category", "bug", "--title", "Таймаут подключения сбрасывается", "--force", "--source"];
+    await run([...args, "src/shared.ts:1"], { cwd: web });
+    await run([...args, "src/shared.ts:2"], { cwd: api });
+    await run([...args, "src/shared.ts:3"], { cwd: web });
+
+    expect((await checkFrom(run, web)).candidates).toMatchObject([{ kind: "duplicate", match: "symbol", task: { id: "SPA-3" }, other: { id: "SPA-1" } }]);
+  });
+
+  it("полная проверка сообщает об ошибке Git в соседнем каталоге без задач", async () => {
+    const { run, web, api } = await twoRepoSandbox();
+    await run(["new", "--category", "bug", "--title", "Ретраи веба", "--source", "src/web.ts:2"], { cwd: web });
+    await rename(join(api, ".git"), join(api, ".offline"));
+
+    expect((await checkFrom(run, web)).problems).toEqual([{ kind: "project-repo-not-git", projectId: "spa", repo: api }]);
+  });
+
+  it("сбой проверки коммита во втором repo не закрепляет старую задачу за первым repo", async () => {
+    const { run, web, api, root } = await twoRepoSandbox();
+    await run(["new", "--category", "bug", "--title", "Сборка веба", "--source", "package.json"], { cwd: web });
+    await withOriginIn(root, web, web);
+    await rename(join(api, ".git"), join(api, ".offline"));
+
+    expect((await run(["verify", "SPA-1"], { cwd: web })).code).toBe(EXIT.ok);
+    expect((await journalEvents(root)).find((event) => event.kind === "verified")).not.toHaveProperty("commit");
+  });
+
+  it("удаление файла старой задачи в linked worktree не подменяет его одноимённым файлом другого repo", async () => {
+    const { run, root, home, api } = await twoRepoSandbox();
+    const worktree = join(home, "projects/api-feature");
+    gitAddWorktree(api, worktree, "feature");
+    const source = "src/index.ts:2";
+    await writeFiles(root, { "spa/SPA-1.md": taskFile("SPA-1", { title: "Порт API", source, anchor: anchorOf(API_INDEX, source) ?? "" }) });
+    execFileSync("git", ["rm", "-q", "src/index.ts"], { cwd: worktree });
+
+    expect((await checkFrom(run, worktree)).candidates).toMatchObject([{ kind: "source-missing", task: { id: "SPA-1" }, path: "src/index.ts" }]);
+  });
+
+  it.each([true, false])("одноимённая невлитая ветка мелкого клона не скрывает правку задачи с origin из чужого repo, доступность второго repo %s", async (online) => {
+    const { run, root, web, api } = await twoRepoSandbox();
+    const upstream = api + "-upstream";
+    await rename(api, upstream);
+    execFileSync("git", ["clone", "--quiet", "--depth=1", pathToFileURL(upstream).href, api]);
+    await run(["new", "--category", "bug", "--title", "Таймаут API", "--source", "src/api.ts:2"], { cwd: api });
+    await withOriginIn(root, api, web);
+    if (!online) await rename(web, web + "-offline");
+    gitCheckout(api, "other", { create: true });
+    gitCheckout(api, "master");
+    await writeFiles(api, { "side.ts": "export const side = true;\n" });
+    gitCommitAll(api, "Отдельная правка", "2026-09-18T10:00:00Z");
+    gitCheckout(api, "other");
+    await writeFiles(api, { "src/api.ts": API_CODE.replace("timeout = 30", "timeout = 60") });
+    gitCommitAll(api, "Увеличить таймаут", "2026-09-18T11:00:00Z");
+
+    expect((await checkFrom(run, online ? web : api)).candidates).toMatchObject([{ kind: "source-changed", task: { id: "SPA-1" }, path: "src/api.ts" }]);
+  });
+
   it("new различает одноимённые задачи из разных repos и предупреждает о дубле того же repo", async () => {
     const { run, web, api } = await twoRepoSandbox();
     const args = ["new", "--category", "bug", "--title", "Таймаут подключения сбрасывается", "--source", "src/index.ts:2"];

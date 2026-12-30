@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { readFile, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { gitCheckout, gitCommitAll, gitMergeNoFastForward, gitRun, makeGitRepo, makeTempDir, writeFiles } from "../store/testing/temp-dirs";
 import { countingGit } from "../git/testing/counting-git";
 import { presenceOffDisk } from "./candidates";
-import { collectRepoFacts, diffsSince } from "./repo-facts";
+import { branchesOf, collectRepoFacts, diffsSince } from "./repo-facts";
 
 const marksSince = (iso: string, paths: readonly string[]) => new Map(paths.map((path) => [path, Date.parse(iso)]));
 
@@ -24,6 +25,39 @@ describe("collectRepoFacts", () => {
     const facts = await collectRepoFacts(repo, new Map());
 
     expect(facts).toMatchObject({ history: "unsafe-repo", trustCommand: expect.stringMatching(/^git config --global --add safe\.directory /) });
+  });
+
+  it("ошибка конфигурации Git оставляет отсутствующие файлы непроверенными", async () => {
+    const home = await makeTempDir();
+    const repo = await makeGitRepo(home, "spa");
+    const globalConfig = join(home, "gitconfig");
+    await writeFile(globalConfig, "[broken\n");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", globalConfig);
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+
+    const facts = await collectRepoFacts(repo, marksSince("2026-09-11T00:00:00Z", ["src/feature.ts"]));
+
+    expect(facts.history).toBe("unreadable");
+    expect(presenceOffDisk("src/feature.ts", branchesOf(facts))).toBe("unchecked");
+  });
+
+  it("граница неглубокого клона не делает нетронутый файл изменённым", async () => {
+    const home = await makeTempDir();
+    const origin = await makeGitRepo(home, "origin");
+    await writeFiles(origin, { "a.ts": "a\n" });
+    gitCommitAll(origin, "Начало", "2026-09-10T10:00:00+03:00");
+    await writeFiles(origin, { "b.ts": "b\n" });
+    gitCommitAll(origin, "Граница", "2026-09-12T10:00:00+03:00");
+    await writeFiles(origin, { "b.ts": "b2\n" });
+    gitCommitAll(origin, "Правка b", "2026-09-13T10:00:00+03:00");
+    const repo = join(home, "spa");
+    execFileSync("git", ["clone", "-q", "--depth=2", pathToFileURL(origin).href, repo]);
+
+    const facts = await collectRepoFacts(repo, marksSince("2026-09-11T00:00:00Z", ["a.ts", "b.ts"]));
+
+    expect(facts.commits.map(({ files }) => files)).toEqual([[{ path: "b.ts" }]]);
   });
 
   it("собирает коммиты после даты с файлами и переименованиями, незакоммиченные правки и существующие файлы", async () => {
@@ -67,7 +101,7 @@ describe("collectRepoFacts", () => {
 
     expect(facts.commits.map(({ files }) => files)).toEqual([[{ path: "src/a.ts" }]]);
     expect([...facts.dirtyModifiedAt.keys()]).toEqual(["src/a.ts"]);
-    expect(facts.branches).toEqual({ kind: "read", committedHere: new Set(["src/gone.ts"]), onBranchTips: new Set(["src/gone.ts"]) });
+    expect(branchesOf(facts)).toEqual({ kind: "read", committedHere: new Set(["src/gone.ts"]), onBranchTips: new Set(["src/gone.ts"]) });
   });
 
   it.skipIf(process.platform === "win32")("изменённая ссылка, ведущая сама на себя, — незакоммиченная правка со своим временем, а не сбой сбора фактов (ссылки на Windows требуют прав)", async () => {
@@ -122,7 +156,7 @@ describe("collectRepoFacts", () => {
 
     expect(facts.history).toBe("read");
     expect(facts.commits.map(({ subject }) => subject)).toEqual(["Поправить a"]);
-    expect(facts.branches).toEqual({ kind: "unreadable" });
+    expect(branchesOf(facts)).toEqual({ kind: "unreadable" });
   });
 
   async function laneBehindMaster() {
@@ -177,7 +211,7 @@ describe("collectRepoFacts", () => {
 
     const facts = await collectRepoFacts(repo, marksSince("2026-09-09T00:00:00Z", ["src/gone.ts"]));
 
-    expect(presenceOffDisk("src/gone.ts", facts.branches)).toBe("missing");
+    expect(presenceOffDisk("src/gone.ts", branchesOf(facts))).toBe("missing");
   });
 
   it("файл есть только на вершине ветки origin — он живёт в другой ветке, а не пропал", async () => {
@@ -191,7 +225,7 @@ describe("collectRepoFacts", () => {
 
     const facts = await collectRepoFacts(repo, marksSince("2026-09-09T00:00:00Z", ["src/feat.ts"]));
 
-    expect(presenceOffDisk("src/feat.ts", facts.branches)).toBe("present");
+    expect(presenceOffDisk("src/feat.ts", branchesOf(facts))).toBe("present");
   });
 
   it("каталог без git: только существование файлов", async () => {
@@ -205,7 +239,6 @@ describe("collectRepoFacts", () => {
       commits: [],
       renames: [],
       dirtyModifiedAt: new Map(),
-      branches: { kind: "no-repo" },
       existing: new Set(["src/a.ts"]),
       texts: new Map([["src/a.ts", ""]]),
       unreadable: new Map(),
@@ -218,7 +251,7 @@ describe("collectRepoFacts", () => {
 
     const facts = await collectRepoFacts(repo, marksSince("2026-09-11T00:00:00Z", ["src/a.ts", "src/b.ts"]));
 
-    expect({ history: facts.history, commits: facts.commits, renames: facts.renames, branches: facts.branches }).toEqual({
+    expect({ history: facts.history, commits: facts.commits, renames: facts.renames, branches: branchesOf(facts) }).toEqual({
       history: "read",
       commits: [],
       renames: [],
@@ -382,6 +415,7 @@ describe("diffsSince", () => {
     gitCommitAll(repo, "Начало", "2026-09-10T10:00:00+03:00");
     await writeFile(join(repo, "src/upload.ts"), "два\n");
     gitCommitAll(repo, "Правка", "2026-09-12T10:00:00+03:00");
+    await writeFile(join(repo, "HEAD"), "file");
     const counting = countingGit();
     const diffOf = diffsSince(repo, counting.git);
     const since = new Date("2026-09-11T00:00:00+03:00");

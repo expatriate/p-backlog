@@ -29,13 +29,13 @@ export async function writeSettings(root: string, settings: Settings, onError: P
 
 export type SettledLanguage = { language: Language; invalidSettingsFile: boolean; saveFailure: string | null };
 
-type LanguageSource = "settings" | "unset" | "invalid-settings";
+type LanguageSource = "settings" | "unset" | "invalid-settings" | "temporary";
 
 const LANGUAGE_OF_BACKLOGS_BEFORE_SETTINGS: Language = "ru";
 
 export async function settleLanguage(root: string, env: NodeJS.ProcessEnv, onError: PathErrorHandler): Promise<SettledLanguage> {
   const { language, source } = await decideLanguage(root, env);
-  const saveFailure = source === "unset" ? await saveLanguageOrFailure(root, language, onError) : null;
+  const saveFailure = source === "unset" || source === "temporary" ? await saveLanguageOrFailure(root, source === "temporary" ? { language, temporary: true } : { language }, onError) : null;
   return { language, invalidSettingsFile: source === "invalid-settings", saveFailure };
 }
 
@@ -50,13 +50,19 @@ export async function readLanguageOrLocale(root: string, env: NodeJS.ProcessEnv,
 
 async function decideLanguage(root: string, env: NodeJS.ProcessEnv): Promise<{ language: Language; source: LanguageSource }> {
   const file = await readSettingsFile(root);
-  if (!file.found) return { language: (await hasProjects(root)) ? LANGUAGE_OF_BACKLOGS_BEFORE_SETTINGS : localeLanguage(env), source: "unset" };
+  if (!file.found || (file.valid && file.settings.temporary)) {
+    if (!file.found && (await hasProjects(root))) return { language: LANGUAGE_OF_BACKLOGS_BEFORE_SETTINGS, source: "unset" };
+    const locale = messageLocale(env);
+    const temporary = /^(C|POSIX)(?:[.@]|$)/i.test(locale);
+    if (temporary && file.found) return { language: file.settings.language, source: "settings" };
+    return { language: languageFromLocale(locale), source: temporary ? "temporary" : "unset" };
+  }
   return file.valid ? { language: file.settings.language, source: "settings" } : { language: localeLanguage(env), source: "invalid-settings" };
 }
 
-async function saveLanguageOrFailure(root: string, language: Language, onError: PathErrorHandler): Promise<string | null> {
+async function saveLanguageOrFailure(root: string, settings: Settings, onError: PathErrorHandler): Promise<string | null> {
   try {
-    await writeSettings(root, { language }, onError);
+    await writeSettings(root, settings, onError);
     return null;
   } catch (error) {
     return errorText(error);
@@ -64,7 +70,11 @@ async function saveLanguageOrFailure(root: string, language: Language, onError: 
 }
 
 export function localeLanguage(env: NodeJS.ProcessEnv): Language {
-  return languageFromLocale(env.LC_ALL || env.LANG || Intl.DateTimeFormat().resolvedOptions().locale);
+  return languageFromLocale(messageLocale(env));
+}
+
+function messageLocale(env: NodeJS.ProcessEnv): string {
+  return env.LC_ALL || env.LC_MESSAGES || env.LANG || Intl.DateTimeFormat().resolvedOptions().locale;
 }
 
 async function hasProjects(root: string): Promise<boolean> {

@@ -40,7 +40,7 @@ export type GrainPeriods = { weeks: ReportPeriod; days: ReportPeriod };
 export type ReportHead = { taskCount: number; backlogSince: string | null; journalSince: string | null; invalidJournalLines: number; unknownJournalLines: number; unparsedTasks: number };
 
 export type StatsReport = ReportHead & {
-  periods: GrainPeriods;
+  periods: GrainPeriods & { totals: ReportPeriod };
   totals: StatsTotals;
   weeks: FlowPeriod[];
   days: FlowPeriod[];

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate, RouterProvider, type Location, type RouteObject, type RouterProviderProps } from "react-router";
 import { listPath, ROUTE_PATTERNS, statsTabSegment } from "../../core/api/web-paths";
 import { useMessages } from "../i18n";
@@ -8,6 +8,7 @@ import { loadStatsPage, STATS_TABS } from "../stats/stats-tabs";
 import { statsRouteAt } from "../stats/use-stats-tab";
 import { focusDropped } from "../ui/focus-dropped";
 import { PageHeading, PageMessage } from "../ui/Page";
+import { TemporaryStorage } from "../ui/use-stored-value";
 import { useDocumentTitle } from "../ui/use-document-title";
 import styles from "./App.module.css";
 import { useBacklogApi } from "./backlog-api";
@@ -44,6 +45,7 @@ export const routes: RouteObject[] = [
 ];
 
 export function AppRouter({ router }: Pick<RouterProviderProps, "router">) {
+  const [temporary] = useState(() => new Map<string, string>());
   const { client } = useBacklogApi();
   const queryClient = useQueryClient();
   const preload = useCallback(
@@ -68,7 +70,9 @@ export function AppRouter({ router }: Pick<RouterProviderProps, "router">) {
   );
   return (
     <LanguageLoader>
-      <RouterProvider router={router} />
+      <TemporaryStorage value={temporary}>
+        <RouterProvider router={router} />
+      </TemporaryStorage>
     </LanguageLoader>
   );
 }
@@ -84,9 +88,9 @@ function CrashScreen() {
 }
 
 function NotFoundPage() {
-  const { app, list } = useMessages();
+  const { app } = useMessages();
   const heading = useRef<HTMLHeadingElement>(null);
-  useDocumentTitle(list.docTitle(app.notFoundTitle));
+  useDocumentTitle(app.docTitle(app.notFoundTitle));
   useEffect(() => {
     if (focusDropped()) heading.current?.focus();
   }, []);

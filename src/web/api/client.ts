@@ -27,7 +27,7 @@ export class ApiError extends Error {
   }
 }
 
-export type Cancellable = { signal?: AbortSignal | undefined };
+type Cancellable = { signal?: AbortSignal | undefined };
 
 type RequestOptions = Omit<RequestInit, "signal"> & Cancellable;
 
@@ -73,7 +73,7 @@ export function createApiClient(apiFetch: ApiFetch, { readMs, writeMs }: Respons
     const startedAt = Date.now();
     const timeoutMs = (init.method ?? "GET") === "GET" ? readMs : writeMs;
     const deadline = AbortSignal.timeout(timeoutMs);
-    const signal = init.signal ? abortedByEither(init.signal, deadline) : deadline;
+    const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
     const response = await apiFetch(path, { ...init, signal }).catch((error: unknown) => {
       throw unansweredError(error);
     });
@@ -106,15 +106,6 @@ export function createApiClient(apiFetch: ApiFetch, { readMs, writeMs }: Respons
     setLanguage: (language) => request<SettingsResponse>("/api/settings", jsonInit("PATCH", { language })),
     writeDeadline: () => AbortSignal.timeout(writeMs),
   };
-}
-
-function abortedByEither(first: AbortSignal, second: AbortSignal): AbortSignal {
-  const either = new AbortController();
-  for (const signal of [first, second]) {
-    if (signal.aborted) either.abort(signal.reason);
-    else signal.addEventListener("abort", () => either.abort(signal.reason), { once: true });
-  }
-  return either.signal;
 }
 
 function unreachable(): ApiError {

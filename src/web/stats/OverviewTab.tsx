@@ -1,8 +1,9 @@
 import { formatWhole } from "../../core/i18n/format";
 import { useParams } from "react-router";
 import type { Language } from "../../core/i18n/language";
-import { formatSigned } from "../../core/stats/format";
-import type { StatsReport, StatsTotals } from "../../core/api/contract";
+import { usePeriodCaption } from "./period-caption";
+import { wholeFormatter } from "./value-format";
+import type { ReportPeriod, StatsReport, StatsTotals } from "../../core/api/contract";
 import { listPath } from "../../core/api/web-paths";
 import { useStatsReport } from "../app/queries";
 import { useLanguage, useMessages } from "../i18n";
@@ -27,7 +28,7 @@ export function OverviewTab() {
 function Overview({ report, taskListPath }: { report: StatsReport; taskListPath: string }) {
   return (
     <>
-      <Totals totals={report.totals} />
+      <Totals totals={report.totals} period={report.periods.totals} />
       <FlowPanel weeks={report.weeks} days={report.days} windows={report.periods} />
       <div className={layout.pair}>
         <IntakePanel weeks={report.weeks} days={report.days} windows={report.periods} backlogSince={report.backlogSince} />
@@ -41,9 +42,11 @@ function Overview({ report, taskListPath }: { report: StatsReport; taskListPath:
   );
 }
 
-function Totals({ totals }: { totals: StatsTotals }) {
+function Totals({ totals, period }: { totals: StatsTotals; period: ReportPeriod }) {
   const { stats } = useMessages();
   const language = useLanguage();
+  const caption = usePeriodCaption();
+  const whole = wholeFormatter(language);
   const net = totals.createdLastWeek - totals.closedLastWeek;
   return (
     <Figures columns={2}>
@@ -51,14 +54,15 @@ function Totals({ totals }: { totals: StatsTotals }) {
         label={stats.tasksToday}
         value={
           <>
-            <ToneText tone={totals.createdToday > 0 ? "growth" : undefined}>+{totals.createdToday}</ToneText> <ToneText tone={totals.closedToday > 0 ? "decline" : undefined}>−{totals.closedToday}</ToneText>
+            <ToneText tone={totals.createdToday > 0 ? "growth" : undefined}>+{whole(totals.createdToday)}</ToneText>{" "}
+            <ToneText tone={totals.closedToday > 0 ? "decline" : undefined}>−{whole(totals.closedToday)}</ToneText>
           </>
         }
         note={stats.createdAndClosed}
       />
       <Figure
-        label={stats.thisWeek}
-        value={formatSigned(net)}
+        label={caption.labelled(stats.rollingWeek, period)}
+        value={net > 0 ? "+" + whole(net) : whole(net)}
         tone={netTone(net)}
         note={stats.weekNote(totals.createdLastWeek, totals.closedLastWeek)}
         trend={trendOf(stats, language, net, totals.previous?.net)}

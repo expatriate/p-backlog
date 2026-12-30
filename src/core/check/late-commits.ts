@@ -1,10 +1,10 @@
-import { asGitRunner, commitHashOf, objectIds, runGitOutcome, type CommitHash, type GitOutcomeRunner, type GitRunner } from "../git/run";
+import { asGitRunner, commitHashOf, objectIds, runGitOutcome, type CommitHash, type GitOutcomeRunner, type RepoGit } from "../git/run";
 import type { Task } from "../model/types";
 import { sourcePath } from "../model/source";
 import { namesCommitsSinceMark, type AnchorStates, type KnownCommits } from "./candidates";
 import { isInsideRepo, mainlineCommitsOff, type Commit, type CommitLookup, type RepoFacts } from "./repo-facts";
 import { reviewMark, type MarkCommits } from "./reviewed-task";
-import { changesSinceMark, commitsTouchingUntil, type LateCommits } from "./source-commits";
+import { changesSinceMark, commitsTouching, type LateCommits } from "./source-commits";
 import { taskBases, type TaskBases } from "./task-base";
 
 export type LateCommitsQuestion = {
@@ -28,7 +28,7 @@ type EditedSource = MarkedSource & { markCommit: CommitHash };
 
 type Arrival = { taskId: string; commits: Commit[] | null };
 
-type RepoHistory = { repo: string; git: GitRunner; bases: TaskBases };
+type RepoHistory = RepoGit & { bases: TaskBases };
 
 const NO_LATE_COMMITS: LateCommits = new Map();
 
@@ -72,9 +72,13 @@ async function lookedUpSources({ tasks, facts, anchors, knownCommits }: LateComm
     tasks.map(async (task) => {
       if (task.source === undefined || !namesCommitsSinceMark(task, anchors)) return [];
       const path = sourcePath(task.source);
-      if (!facts.existing.has(path) || !isInsideRepo(path) || changedByDate(task, path, facts, knownCommits)) return [];
-      const lookup = await bases.markCommit(task);
-      return lookup.kind === "none" ? [] : [{ task, path, mark: reviewMark(task), lookup }];
+      if (facts.unreadable.has(path) || !facts.existing.has(path) || !isInsideRepo(path) || changedByDate(task, path, facts, knownCommits)) return [];
+      const found = await bases.markCommit(task);
+      const lookup: CommitLookup = found.kind === "found" && path.includes("\n") ? { kind: "unknown" } : found;
+      const mark = reviewMark(task);
+      if (lookup.kind !== "none") return [{ task, path, mark, lookup }];
+      const boundary = facts.shallowUntil?.get(path);
+      return boundary !== undefined && boundary > mark ? [{ task, path, mark, lookup: { kind: "unknown" as const } }] : [];
     }),
   );
   return sourcesByTask.flat();
@@ -100,7 +104,7 @@ async function editedSinceMarkCommit({ repo, git }: RepoHistory, sources: readon
   });
 }
 
-async function arrivedAfter({ repo, git }: RepoHistory, markCommit: CommitHash, sources: readonly EditedSource[]): Promise<Arrival[]> {
-  const arrived = await mainlineCommitsOff(repo, markCommit, [...new Set(sources.map(({ path }) => path))], git);
-  return sources.map(({ task, path, mark }) => ({ taskId: task.id, commits: arrived === null ? null : commitsTouchingUntil(arrived, path, mark) }));
+async function arrivedAfter(view: RepoHistory, markCommit: CommitHash, sources: readonly EditedSource[]): Promise<Arrival[]> {
+  const arrived = await mainlineCommitsOff(view, markCommit, [...new Set(sources.map(({ path }) => path))]);
+  return sources.map(({ task, path, mark }) => ({ taskId: task.id, commits: arrived === null ? null : commitsTouching(arrived, path, { until: mark }) }));
 }

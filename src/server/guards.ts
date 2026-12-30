@@ -11,7 +11,7 @@ const REQUEST_BODY_LIMIT_MEBIBYTES = 1;
 const MUTATING_METHODS: ReadonlySet<string> = new Set(["POST", "PATCH", "PUT", "DELETE"]);
 
 export function localHosts(port: number): ReadonlySet<string> {
-  return new Set(LOOPBACK_HOSTS.map((host) => `${host}:${port}`));
+  return new Set(LOOPBACK_HOSTS.map((host) => new URL(`http://${host}:${port}`).host));
 }
 
 export function allowLocalHostsOnly(allowedHosts: ReadonlySet<string>, readLanguage: () => Promise<Language>): MiddlewareHandler {
@@ -28,7 +28,7 @@ export function allowLocalHostsOnly(allowedHosts: ReadonlySet<string>, readLangu
 
 export function requireJsonBody(readLanguage: () => Promise<Language>): MiddlewareHandler {
   return async (c, next) => {
-    if (MUTATING_METHODS.has(c.req.method) && !c.req.header("content-type")?.startsWith("application/json")) {
+    if (MUTATING_METHODS.has(c.req.method) && c.req.header("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json") {
       const messages = serverMessages(await readLanguage());
       return errorResponse(c, 415, messages.jsonContentTypeExpected);
     }

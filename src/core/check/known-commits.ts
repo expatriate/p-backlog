@@ -1,9 +1,9 @@
-import { literalPathspecs, outputLines, runGit, type GitRunner } from "../git/run";
+import { literalPathspecs, outputLines, asGitRunner, runGitOutcome, type GitOutcomeRunner, type GitRunner } from "../git/run";
 import type { Task } from "../model/types";
 import { remembered } from "../remembered";
 import { judgedByCommits, type AnchorStates, type KnownCommits } from "./candidates";
 import { reviewMark } from "./reviewed-task";
-import { commitsTouchingSince } from "./source-commits";
+import { commitsTouching } from "./source-commits";
 import { commitsCarryingContent } from "./landed-content";
 import { sourcePath } from "../model/source";
 import { FACTS_HISTORY_OPTIONS, type Commit, type RepoFacts } from "./repo-facts";
@@ -11,7 +11,7 @@ import type { TaskBases } from "./task-base";
 
 const MERGE_PARENTS = 2;
 
-export type KnownCommitsQuestion = { repo: string; tasks: readonly Task[]; facts: RepoFacts; anchors: AnchorStates; git?: GitRunner; bases: TaskBases };
+export type KnownCommitsQuestion = { repo: string; tasks: readonly Task[]; facts: RepoFacts; anchors: AnchorStates; git?: GitOutcomeRunner; bases: TaskBases };
 
 type MarkSite = { commit: string; path: string };
 
@@ -22,18 +22,18 @@ type MarkCopies = {
   copiesOf: (site: MarkSite) => Promise<ReadonlySet<string>>;
 };
 
-export async function commitsKnownAtMark({ repo, tasks, facts, anchors, git = runGit, bases }: KnownCommitsQuestion): Promise<KnownCommits> {
+export async function commitsKnownAtMark({ repo, tasks, facts, anchors, git = runGitOutcome, bases }: KnownCommitsQuestion): Promise<KnownCommits> {
   const asked = await Promise.all(
     tasks.map(async (task): Promise<MarkQuestion[]> => {
       if (task.source === undefined || !judgedByCommits(task, anchors)) return [];
       const path = sourcePath(task.source);
-      const changes = commitsTouchingSince(facts.commits, path, reviewMark(task));
+      const changes = commitsTouching(facts.commits, path, { after: reviewMark(task) });
       const lookup = changes.length === 0 ? null : await bases.markCommit(task);
       return lookup?.kind === "found" ? [{ taskId: task.id, site: { commit: lookup.commit, path }, changes }] : [];
     }),
   );
   const questions = asked.flat();
-  const copies = markCopies(repo, git);
+  const copies = markCopies(repo, asGitRunner(git));
   const answers = await Promise.all(
     questions.map(async ({ taskId, site, changes }) => {
       const known = await Promise.all(changes.map(async (commit) => ((await isKnownAtMark(copies, commit, site)) ? [commit.sha] : [])));

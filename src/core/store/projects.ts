@@ -1,6 +1,7 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { PathErrorHandler } from "../errors";
+import { maxNumberWithPrefix } from "../model/ids";
 import { parseProjectFile, serializeProject } from "../model/project-file";
 import type { Problem } from "../model/problems";
 import type { ParseResult, Project } from "../model/types";
@@ -25,10 +26,10 @@ export async function setProjectActive(root: string, id: string, active: boolean
   return editProjectFile({ id, path: join(dir, PROJECT_FILE) }, onError, (project) => (project.active === active ? project : { ...project, active }));
 }
 
-export function reserveIssuedUpTo(project: Pick<Project, "id" | "path">, number: number, onError: PathErrorHandler): Promise<ProjectWriteResult> {
+export function reserveIssuedUpTo(project: Pick<Project, "id" | "path">, ids: readonly string[], onError: PathErrorHandler): Promise<ProjectWriteResult> {
   return editProjectFile(project, onError, (current) => {
-    const issuedUpTo = Math.max(current.issuedUpTo ?? 0, number);
-    return issuedUpTo === current.issuedUpTo ? current : { ...current, issuedUpTo };
+    const issuedUpTo = maxNumberWithPrefix(ids, current.prefix);
+    return issuedUpTo <= (current.issuedUpTo ?? 0) ? current : { ...current, issuedUpTo };
   });
 }
 

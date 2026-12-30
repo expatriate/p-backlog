@@ -4,10 +4,11 @@ import { mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Project } from "../model/types";
-import { cachedRepoRoots, lookupProjectForDir, lookupProjectForRecordedDir, readGitRoots, type DirGitRoots, type ProjectLookup, type RepoContext, type WorktreeTenure } from "./resolve-project";
+import { cachedRepoRoots, lookupProjectForDir, recordedProjectLookup, readGitRoots, type DirGitRoots, type ProjectLookup, type RepoContext, type WorktreeTenure } from "./resolve-project";
 import { failOnPathError } from "./testing/path-errors";
 import { gitAddWorktree, gitCommitAll, makeGitRepo, makeTempDir, writeFiles } from "./testing/temp-dirs";
 
+const projectIdOf = (lookup: ProjectLookup) => ("project" in lookup ? lookup.project.id : null);
 const contextIn = (home: string): RepoContext => ({ home, onUnreadable: failOnPathError });
 
 const projectForRoots = (projects: readonly Project[], dir: string, dirRoots: DirGitRoots, context: RepoContext) => {
@@ -101,13 +102,50 @@ describe("lookupProjectForDir", () => {
     expect(projectForDir([project("spa", [join(home, "spa")])], neighbour, contextIn(home))).toBeUndefined();
   });
 
+  it.each(["", ".", "src"])("запись с cwd %j не приписывается проекту сервера", async (cwd) => {
+    const context = contextIn(await makeTempDir());
+    const known = { projects: [project("server", [process.cwd()])], errors: [] };
+    const owner = await recordedProjectLookup(known, { lookupRepoRoot: cachedRepoRoots(context), worktreeRepos: {} }, context)(cwd);
+
+    expect("project" in owner(Date.now())).toBe(false);
+  });
+
   it.each([[""], ["."], ["src"]])("относительный путь %j в repos не покрывает каталог, из которого запущен процесс", async (repo) => {
     const context = contextIn(await makeTempDir());
     const known = { projects: [project("relative", [repo])], errors: [] };
-    const recorded = await lookupProjectForRecordedDir(known, join(process.cwd(), "src", "deleted-lane-dir"), { lookupRepoRoot: cachedRepoRoots(context), worktreeRepos: {} }, context);
+    const recorded = await recordedProjectLookup(known, { lookupRepoRoot: cachedRepoRoots(context), worktreeRepos: {} }, context)(join(process.cwd(), "src", "deleted-lane-dir"));
 
     expect(projectForDir(known.projects, process.cwd(), context)).toBeUndefined();
     expect("project" in recorded(Date.now())).toBe(false);
+  });
+
+  it("сохранённый владелец удалённой линии важнее охватывающего каталога", async () => {
+    const home = await makeTempDir();
+    const context = contextIn(home);
+    const lane = join(home, "projects/lanes/old");
+    const main = join(home, "spa");
+    const known = { projects: [project("work", [join(home, "projects")]), project("spa", [main])], errors: [] };
+    const lookup = recordedProjectLookup(known, { lookupRepoRoot: cachedRepoRoots(context), worktreeRepos: { [lane]: [{ main, since: 0 }] } }, context);
+    expect(projectIdOf((await lookup(join(lane, "src")))(Date.now()))).toBe("spa");
+  });
+
+  it.each(["", "vendor/inner"])("явная привязка удалённого каталога линии %s важнее её основного репозитория", async (suffix) => {
+    const home = await makeTempDir();
+    const context = contextIn(home);
+    const lane = join(home, "lane");
+    const main = join(home, "main");
+    const dir = join(lane, suffix);
+    const known = { projects: [project("explicit", [dir]), project("main", [main])], errors: [] };
+    const lookup = recordedProjectLookup(known, { lookupRepoRoot: cachedRepoRoots(context), worktreeRepos: { [lane]: [{ main, since: 0 }] } }, context);
+    expect(projectIdOf((await lookup(join(dir, "src")))(Date.now()))).toBe("explicit");
+  });
+
+  it("ошибка в project.md не отдаёт удалённый каталог родительскому проекту", async () => {
+    const home = await makeTempDir();
+    const context = contextIn(home);
+    const broken = { projectId: "spa", fileKind: "project" as const, path: join(home, "spa/project.md"), claimedRepos: [], hiddenTasks: [], problems: [] };
+    const lookup = recordedProjectLookup({ projects: [project("work", [home])], errors: [broken] }, { lookupRepoRoot: cachedRepoRoots(context), worktreeRepos: {} }, context);
+    expect((await lookup(join(home, "spa/src")))(Date.now())).toEqual({ broken: [broken] });
   });
 
   describe("линия другого репозитория, занявшая путь удалённой линии", () => {
@@ -120,11 +158,9 @@ describe("lookupProjectForDir", () => {
       gitAddWorktree(ops, lane, "stats");
       const context = contextIn(home);
       const known = { projects: [project("spa", [spa]), project("ops", [ops])], errors: [] };
-      const lookupAt = (worktreeRepos: Record<string, WorktreeTenure[]>) => lookupProjectForRecordedDir(known, join(lane, "deleted"), { lookupRepoRoot: cachedRepoRoots(context), worktreeRepos }, context);
+      const lookupAt = (worktreeRepos: Record<string, WorktreeTenure[]>) => recordedProjectLookup(known, { lookupRepoRoot: cachedRepoRoots(context), worktreeRepos }, context)(join(lane, "deleted"));
       return { spa, ops, lane, lookupAt };
     }
-
-    const projectIdOf = (lookup: ProjectLookup) => ("project" in lookup ? lookup.project.id : null);
 
     it("важнее запомненного репозитория линии, пока её саму не запомнили", async () => {
       const { spa, lane, lookupAt } = await opsLaneOverSpaLane();

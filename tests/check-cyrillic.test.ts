@@ -7,7 +7,7 @@ const run = (cwd: string) => runCheckScript("check-cyrillic.mjs", cwd);
 
 async function rootWithCleanFilesAnd(files: Record<string, string>) {
   const root = await makeTempDir();
-  await writeFiles(root, { "scripts/gate.mjs": "export {};\n", "src/plain.ts": "export {};\n", ...files });
+  await writeFiles(root, { ".git": "gitdir: /Users/Иван/project/.git/worktrees/test\n", "scripts/gate.mjs": "export {};\n", "src/plain.ts": "export {};\n", ...files });
   return root;
 }
 
@@ -29,6 +29,16 @@ describe("check-cyrillic", () => {
     expect(result.status).toBe(1);
     expect(result.stdout).toContain(`${join("src", "x.module.css")}:1`);
     expect(result.stdout).toContain(`${join("src", "x.json")}:1`);
+  });
+
+  it("проверяет скрипты, конфиги и workflow независимо от расширения, пропускает документацию и тестовые данные", async () => {
+    const paths = ["scripts/run.sh", "scripts/tool.cjs", "src/job.mts", "vite.config.ts", ".github/workflows/test.yml"];
+    const root = await rootWithCleanFilesAnd({ ...Object.fromEntries(paths.map((path) => [path, "текст"])), "README.ru.md": "текст", "src/testing/input": "текст" });
+
+    const result = run(root);
+
+    expect(result.status).toBe(1);
+    expect(result.stdout.trim().split("\n").sort()).toEqual(paths.map((path) => `${join(path)}:1`).sort());
   });
 
   it("та же кириллица в messages.ru.ts и в тесте — код 0", async () => {

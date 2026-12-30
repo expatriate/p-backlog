@@ -89,13 +89,30 @@ describe("backlog take", () => {
     await utimes(join(root, "spa", "SPA-2.md"), SANDBOX_NOW, SANDBOX_NOW);
 
     const resumed = await run(["take", "--next"]);
-    await utimes(join(root, "spa", "SPA-1.md"), SANDBOX_NOW, SANDBOX_NOW);
     const next = await run(["take", "--next"]);
 
     expect(resumed.code).toBe(EXIT.ok);
     expect(resumed.out).toContain("SPA-1 · Начатая и брошенная");
     expect(resumed.err).toContain("SPA-1");
     expect(next.out).toContain("SPA-3 · Новая срочная");
+  });
+
+  it("две сессии не получают одну брошенную задачу", async () => {
+    const { run, root } = await makeCliSandbox();
+    await run(["new", "--category", "bug", "--title", "Брошенная", "--source", "src/a.ts:1"]);
+    await run(["take", "SPA-1"]);
+    const old = new Date("2026-01-01");
+    await utimes(join(root, "spa", "SPA-1.md"), old, old);
+    const results = await Promise.all([run(["take", "--next"]), run(["take", "--next"])]);
+    expect(results.filter((result) => result.out.includes("SPA-1"))).toHaveLength(1);
+    expect((await run(["take", "--path", "src"])).code).toBe(EXIT.notFound);
+  });
+
+  it("пустой --path не захватывает все задачи", async () => {
+    const { run, root } = await makeCliSandbox();
+    await run(["new", "--category", "bug", "--title", "Первая", "--source", "src/a.ts:1"]);
+    expect((await run(["take", "--path", ""])).code).toBe(EXIT.invalid);
+    expect(await statusOf(root, "SPA-1")).toBe("backlog");
   });
 
   it("--next без задач в очереди — «не найдено», даже если уже взятая задача ждёт блокер", async () => {

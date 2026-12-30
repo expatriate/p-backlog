@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { invokesBacklog } from "./shell-commands";
+import { invokesBacklog, invokesOnlyBacklog } from "./shell-commands";
 
 describe("начало heredoc", () => {
   it("тело не считается командой при любой записи маркера, после перенаправления и при двух heredoc в одной строке", () => {
@@ -32,6 +32,16 @@ describe("начало heredoc", () => {
 });
 
 describe("вызов backlog", () => {
+  it("отличает вызов через оболочку от аргумента и смешанного вывода", () => {
+    expect(invokesOnlyBacklog("bash -c 'backlog list' 2>/dev/null")).toBe(true);
+    expect(invokesOnlyBacklog("bash -c 'echo ok' -c backlog")).toBe(false);
+    expect(invokesOnlyBacklog("bash -c 'constructor foo'")).toBe(false);
+    expect(invokesBacklog("bash -c 'git diff && backlog list'")).toBe(true);
+    expect(invokesOnlyBacklog("bash -c 'git diff && backlog list'")).toBe(false);
+    expect(invokesBacklog("bash -c 'echo backlog list'")).toBe(false);
+    expect(invokesBacklog("'backlog list'")).toBe(false);
+  });
+
   it("узнаётся после присваиваний окружения, а пути и похожие слова — нет", () => {
     expect(["BACKLOG_DIR=/tmp/x backlog list", "cd x; FOO=1 BAR=2 backlog show PB-1", "backlog", "git status && backlog check --json"].map(invokesBacklog)).toEqual([true, true, true, true]);
     expect(["ls backlog/", "cat ~/backlog/p/PB-1.md", "backlog-web start", "echo backlogs"].map(invokesBacklog)).toEqual([false, false, false, false]);
@@ -54,6 +64,10 @@ describe("вызов backlog", () => {
       "sudo -E backlog list",
       "./node_modules/.bin/backlog list",
       "backlog.cmd list",
+      '"/usr/local/bin/backlog" list',
+      "'backlog' list",
+      "C:\\bin\\backlog.cmd list",
+      '"C:\\Program Files\\backlog.cmd" list',
       "npx p-backlog@latest stats",
       "npx --package=p-backlog backlog list",
       "npx -p p-backlog backlog list",

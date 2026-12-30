@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { chmod, link, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { hasAnyErrorCode, type PathErrorHandler } from "../errors";
-import { listDir, onWindows, readBytesOrNull, retryWhileBlockedOnWindows, statOrNull, withFile } from "./fs-utils";
+import { listDir, lstatOrNull, onWindows, readBytesOrNull, retryWhileBlockedOnWindows, statOrNull, withFile } from "./fs-utils";
+
+import { withWriteLock } from "./file-lock";
 
 export type AfterPublish = { onErrorAfterPublish: PathErrorHandler };
 
@@ -42,8 +44,26 @@ async function replaceFile(temporary: string, path: string, prepareRename: () =>
   });
 }
 
+const LINK_UNSUPPORTED_CODES = ["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EPERM", "EINVAL"];
+
 export async function createFileAtomic(path: string, content: string, options: AfterPublish): Promise<void> {
-  await viaTemporaryFile(path, content, (temporary) => link(temporary, path), { ...options, durable: true });
+  await viaTemporaryFile(path, content, (temporary) => publishNewFile(temporary, path, options), { ...options, durable: true });
+}
+
+async function publishNewFile(temporary: string, path: string, { onErrorAfterPublish }: AfterPublish): Promise<void> {
+  try {
+    await link(temporary, path);
+  } catch (error) {
+    if (!hasAnyErrorCode(error, LINK_UNSUPPORTED_CODES)) throw error;
+    await withWriteLock(
+      path,
+      async () => {
+        if (await lstatOrNull(path)) throw Object.assign(new Error(path), { code: "EEXIST" });
+        await replaceFile(temporary, path);
+      },
+      { onErrorAfterPublish },
+    );
+  }
 }
 
 const TEMPORARY_FILE = /^\..+\.[0-9a-f-]{36}\.tmp$/;

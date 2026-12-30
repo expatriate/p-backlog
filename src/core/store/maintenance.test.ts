@@ -1,3 +1,4 @@
+import "./testing/mock-lock-release";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -10,12 +11,12 @@ import { runMaintenance, type MaintenancePlan } from "./maintenance";
 import { issuedUpToOnDisk } from "./projects";
 import { PROJECT_FILE } from "./paths";
 import { failingEvery } from "./testing/fs-failures";
-import { failingLockRelease } from "./testing/locks";
+import { lockPathOf, failingLockRelease } from "./testing/locks";
 import { makeTempDir, projectFile, writeFiles } from "./testing/temp-dirs";
 
 vi.mock("./fs-utils", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./fs-utils")>();
-  return { ...actual, withFile: vi.fn(actual.withFile), readTextOrNull: vi.fn(actual.readTextOrNull) };
+  return { ...actual, withFile: vi.fn(actual.withFile) };
 });
 
 const NOW = new Date("2026-09-27T12:00:00+03:00");
@@ -57,7 +58,7 @@ describe("обслуживание бэклога", () => {
 
     await failingLockRelease(join(run.dir, locked), run.maintain);
 
-    expect(run.warnings).toEqual([`${join(run.dir, locked)}: injected EIO`]);
+    expect(run.warnings).toEqual([`${lockPathOf(join(run.dir, locked))}: injected EIO`]);
     await expectCompactedAndStamped(run);
   });
 });

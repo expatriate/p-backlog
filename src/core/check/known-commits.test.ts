@@ -35,7 +35,7 @@ async function changedCommitSubjects(repo: string, origin: TaskOrigin, source = 
   const facts = await collectRepoFacts(repo, new Map([[source, Date.parse(CREATED)]]));
   const anchors = anchorStates(tasks, facts);
   const known = await commitsKnownAtMark({ repo, tasks, facts, anchors, bases: taskBases(repo, marksAt(mark, origin)) });
-  return codeReview(tasks, { facts, late: new Map() }, known, anchors).candidates.flatMap((candidate) => (candidate.kind === "source-changed" ? candidate.commits.map((commit) => commit.subject) : []));
+  return codeReview(tasks, { facts, late: new Map(), knownCommits: known }, anchors).flatMap(({ candidate }) => (candidate?.kind === "source-changed" ? candidate.commits.map((commit) => commit.subject) : []));
 }
 
 async function featureEditingA(): Promise<{ repo: string; origin: TaskOrigin }> {
@@ -101,7 +101,7 @@ describe("коммиты, уже известные задаче при созд
       facts,
       anchors: anchorStates(tasks, facts),
       bases: taskBases(repo, { ...NO_MARK_COMMITS, origins: new Map(tasks.map((task) => [task.id, origin])) }),
-      git: counting.git,
+      git: counting.outcome,
     });
 
     expect(counting.processes()).toBe(merges.length + copiesQuestion.processes());

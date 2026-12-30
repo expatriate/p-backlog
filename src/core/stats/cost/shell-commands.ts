@@ -5,6 +5,8 @@ const XARGS_PLACEHOLDER = "{}";
 const PACKAGE_OPTION = "--package=";
 const BACKLOG_BIN = "backlog";
 const BACKLOG_PACKAGE = "p-backlog";
+const SHELL_PROGRAM = /(?:^|[\\/])(?:bash|zsh|sh|dash|ksh|fish|pwsh|powershell|cmd)(?:\.exe)?$/iu;
+const SHELL_SCRIPT_FLAG = /^(?:-[il]*c|-command|\/c)$/iu;
 const SHELL_KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{"]);
 const WRAPPERS = new Set(["time", "sudo", "env", "timeout", "xargs", "nice", "nohup", "exec", "command"]);
 const WRAPPER_VALUE_OPTIONS: Readonly<Record<string, readonly string[]>> = {
@@ -32,8 +34,16 @@ export function isSingleShellCommand(script: string): boolean {
   return simpleCommands(script).length === 1;
 }
 
-function isBacklogCommand(command: string): boolean {
-  const [program, ...args] = programWords(command.split(/\s+/));
+export function shellScript(program: string, args: readonly string[]): string | undefined {
+  if (!SHELL_PROGRAM.test(program)) return undefined;
+  for (const [index, arg] of args.entries()) {
+    if (SHELL_SCRIPT_FLAG.test(arg)) return args[index + 1];
+    if (arg === "--" || !/^[-/]/u.test(arg)) break;
+  }
+  return undefined;
+}
+
+function isBacklogCommand([program, ...args]: string[]): boolean {
   if (program === undefined) return false;
   const name = executableName(program);
   if (name === BACKLOG_BIN || (BIN_RUNNERS.has(name) && args[0] === BACKLOG_BIN)) return true;
@@ -71,7 +81,7 @@ function executableName(program: string): string {
 function packageRunnerArguments(name: string, args: readonly string[]): readonly string[] | null {
   if (PACKAGE_RUNNERS.has(name)) return args;
   const [subcommand, ...rest] = args;
-  return subcommand !== undefined && RUNNER_SUBCOMMANDS[name]?.includes(subcommand) === true ? rest : null;
+  return subcommand !== undefined && Object.hasOwn(RUNNER_SUBCOMMANDS, name) && RUNNER_SUBCOMMANDS[name]?.includes(subcommand) === true ? rest : null;
 }
 
 function runsBacklogPackage(args: readonly string[]): boolean {
@@ -94,39 +104,58 @@ const ARITHMETIC_START = "$((";
 const ARITHMETIC_END = "))";
 const COMMAND_SUBSTITUTION = "$(";
 
-type Context = { kind: "double" } | { kind: "group"; outer: string };
+type Command = { words: string[]; word: string };
 
-type Scan = { script: string; position: number; current: string; commands: string[]; contexts: Context[]; pendingHeredocs: string[] };
+type Context = { kind: "double" } | { kind: "group"; outer: Command };
+
+type Scan = { script: string; position: number; current: Command; commands: string[][]; contexts: Context[]; pendingHeredocs: string[] };
 
 type Step = (scan: Scan) => boolean;
 
-function simpleCommands(script: string): string[] {
-  const scan: Scan = { script, position: 0, current: "", commands: [], contexts: [], pendingHeredocs: [] };
+function emptyCommand(): Command {
+  return { words: [], word: "" };
+}
+
+function simpleCommands(script: string): string[][] {
+  const scan: Scan = { script, position: 0, current: emptyCommand(), commands: [], contexts: [], pendingHeredocs: [] };
   while (scan.position < script.length) {
     if (scan.contexts.at(-1)?.kind === "double") stepInDoubleQuotes(scan);
     else stepUnquoted(scan);
   }
   finishCommand(scan);
-  return scan.commands.filter((command) => command !== "");
+  return scan.commands.flatMap((words) => {
+    const [program, ...args] = words;
+    const nested = program === undefined ? undefined : shellScript(program, args);
+    return nested === undefined ? [words] : simpleCommands(nested);
+  });
 }
 
 function stepInDoubleQuotes(scan: Scan): void {
   const char = scan.script.charAt(scan.position);
-  if (char === "\\") scan.position += 2;
-  else if (char === '"') {
+  if (char === "\\") {
+    const escaped = scan.script.charAt(scan.position + 1);
+    if (!['"', "\\", "$", "`", "\n"].includes(escaped)) scan.current.word += char;
+    if (escaped !== "\n") scan.current.word += escaped;
+    scan.position += 2;
+  } else if (char === '"') {
     scan.contexts.pop();
     scan.position++;
-  } else if (!openSubstitution(scan)) scan.position++;
+  } else if (!openSubstitution(scan)) {
+    scan.current.word += char;
+    scan.position++;
+  }
 }
 
 function stepUnquoted(scan: Scan): void {
   if (UNQUOTED_STEPS.some((step) => step(scan))) return;
-  scan.current += scan.script.charAt(scan.position);
+  const char = scan.script.charAt(scan.position);
+  if (/\s/u.test(char)) finishWord(scan.current);
+  else scan.current.word += char;
   scan.position++;
 }
 
 const UNQUOTED_STEPS: readonly Step[] = [
-  skipSingleQuoted,
+  takeSingleQuoted,
   openDoubleQuotes,
   takeEscaped,
   skipArithmetic,
@@ -140,14 +169,20 @@ const UNQUOTED_STEPS: readonly Step[] = [
   splitAtSeparator,
 ];
 
+function finishWord(command: Command): void {
+  if (command.word) command.words.push(command.word);
+  command.word = "";
+}
+
 function finishCommand(scan: Scan): void {
-  scan.commands.push(scan.current.trim());
-  scan.current = "";
+  finishWord(scan.current);
+  if (scan.current.words.length) scan.commands.push(programWords(scan.current.words));
+  scan.current = emptyCommand();
 }
 
 function openGroup(scan: Scan, length: number): void {
   scan.contexts.push({ kind: "group", outer: scan.current });
-  scan.current = "";
+  scan.current = emptyCommand();
   scan.position += length;
 }
 
@@ -156,9 +191,10 @@ function skipTo(scan: Scan, end: number, afterEnd: number): true {
   return true;
 }
 
-function skipSingleQuoted(scan: Scan): boolean {
+function takeSingleQuoted(scan: Scan): boolean {
   if (scan.script.charAt(scan.position) !== "'") return false;
   const end = scan.script.indexOf("'", scan.position + 1);
+  if (end !== -1) scan.current.word += scan.script.slice(scan.position + 1, end);
   return skipTo(scan, end, end + 1);
 }
 
@@ -172,7 +208,8 @@ function openDoubleQuotes(scan: Scan): boolean {
 function takeEscaped(scan: Scan): boolean {
   if (scan.script.charAt(scan.position) !== "\\") return false;
   const escaped = scan.script.charAt(scan.position + 1);
-  if (escaped !== "\n") scan.current += escaped;
+  if (/^[A-Za-z]:/u.test(scan.current.word)) scan.current.word += "\\";
+  if (escaped !== "\n") scan.current.word += escaped;
   scan.position += 2;
   return true;
 }
@@ -184,14 +221,14 @@ function skipArithmetic(scan: Scan): boolean {
 }
 
 function skipComment(scan: Scan): boolean {
-  if (scan.script.charAt(scan.position) !== "#" || !/(^|\s)$/.test(scan.current)) return false;
+  if (scan.script.charAt(scan.position) !== "#" || scan.current.word !== "") return false;
   const end = scan.script.indexOf("\n", scan.position);
   return skipTo(scan, end, end);
 }
 
 function takeHereString(scan: Scan): boolean {
   if (!scan.script.startsWith(HERE_STRING, scan.position)) return false;
-  scan.current += HERE_STRING;
+  scan.current.word += HERE_STRING;
   scan.position += HERE_STRING.length;
   return true;
 }

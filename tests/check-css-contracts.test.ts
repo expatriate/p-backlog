@@ -6,6 +6,27 @@ import { runCheckScript } from "./check-script";
 const run = (cwd: string) => runCheckScript("check-css-contracts.mjs", cwd);
 
 describe("check-css-contracts", () => {
+  it("ловит переименование класса в импортированном модуле, включая обращения по ключу из объединения", async () => {
+    const root = await makeTempDir();
+    await writeFiles(root, {
+      "src/web/ui/Button.module.css": ".active { color: red } /* .removed {} */",
+      "src/web/ui/Panel.module.css": ".removed { color: blue }",
+      "src/web/Panel.tsx": [
+        'import button from "./ui/Button.module.css";',
+        'import styles from "./ui/Panel.module.css";',
+        'const valid = styles.removed + button["active"];',
+        "const invalid = button.removed;",
+        'const byKey = (key: "active" | "inactive") => button[key];',
+      ].join("\n"),
+    });
+
+    const result = run(root);
+
+    const panel = join("src", "web", "Panel.tsx");
+    expect(result.status).toBe(1);
+    expect(result.stdout.trim().split("\n")).toEqual([`${panel}:4: ./ui/Button.module.css does not export .removed`, `${panel}:5: ./ui/Button.module.css does not export .inactive`]);
+  });
+
   it("переменная, прочитанная в модуле и нигде не объявленная, — код 1, путь, строка и имя в выводе", async () => {
     const root = await makeTempDir();
     await writeFiles(root, {

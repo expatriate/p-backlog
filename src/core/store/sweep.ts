@@ -1,21 +1,22 @@
 import { dirname, join } from "node:path";
+import { groupBy } from "../collections";
 import type { PathErrorHandler } from "../errors";
 import { isClosed, type BacklogIndex } from "../model/graph";
-import { parseId } from "../model/ids";
 import type { StoreMessages } from "../messages/store-messages";
 import { epicDoneClosure, isExpired, planEpicClosing, planEpicReopening } from "../model/lifecycle";
 import { deletedEvent } from "../journal/events";
 import type { Problem } from "../model/problems";
+import { parseTaskFile } from "../model/task-file";
 import type { Project, Task } from "../model/types";
 import { runAndStamp, runWhenDue } from "./daily";
 import { withAvailableLocks } from "./file-lock";
 import { contentVersion, readTextOrNull, removeIfUnchanged } from "./fs-utils";
 import { removeTemporariesBefore } from "./atomic-write";
 import { appendingJournal, bufferedJournal, type JournalWriter } from "./journal";
-import { indexOfLoaded, loadBacklog, projectDirNames, type LoadedBacklog } from "./load";
+import { indexOfLoaded, loadBacklog, type LoadedBacklog } from "./load";
 import { reserveIssuedUpTo } from "./projects";
 import { referenceCleanup } from "./references";
-import { statusToReopen, updateTaskInIndex, type TaskChanges, type WriteOrigin } from "./update";
+import { prepareUpdate, readStatusToReopen, updateTaskInIndex, type TaskChanges, type WriteOrigin } from "./update";
 import type { WriteContext } from "./write-context";
 import type { UpdateTaskFailure } from "./write-result";
 import { DAY_MS } from "../model/dates";
@@ -65,7 +66,7 @@ export async function sweepClosed(root: string, writes: SweepWrites, messages: S
   const reserved = await reserveNumbers(projects, expired, writes.onError);
   const removable = expired.filter((task) => reserved.has(task.projectId));
   const removal = await removeWithReferences({ tasks, index }, removable, writes);
-  await removeAbandonedTemporaries(root, now);
+  await removeAbandonedTemporaries(root, projects, now);
   return {
     closedEpics: epics.closed,
     reopenedEpics: reopening.reopened,
@@ -75,9 +76,9 @@ export async function sweepClosed(root: string, writes: SweepWrites, messages: S
   };
 }
 
-async function removeAbandonedTemporaries(root: string, now: Date): Promise<void> {
+async function removeAbandonedTemporaries(root: string, projects: readonly Project[], now: Date): Promise<void> {
   const cutoff = new Date(now.getTime() - DAY_MS);
-  const projectDirs = (await projectDirNames(root)).map((name) => join(root, name));
+  const projectDirs = projects.map(({ id }) => join(root, id));
   for (const dir of [root, ...projectDirs]) await removeTemporariesBefore(dir, cutoff);
 }
 
@@ -91,15 +92,14 @@ async function removeWithReferences(remaining: IndexedTasks, removable: readonly
     return await withAvailableLocks(
       removable.map((task) => task.path),
       async (lockedPaths) => {
-        const locked = removable.filter((task) => lockedPaths.has(task.path));
-        const unchanged = await unchangedOnDisk(locked);
-        const updates = await repairRemainingTasks(remaining, { skipped: removable, removed: unchanged }, lockedWrites);
-        const removal = await removeLocked(
-          unchanged.filter((task) => !updates.stillReferenced.has(task.id)),
-          lockedWrites,
+        const conflicts = await busyOrChanged(removable, lockedPaths);
+        const candidates = excludeReferenced(
+          removable,
+          conflicts.flatMap((task) => [task.id, ...referencedIds(task)]),
         );
-        const untouched = removable.filter((task) => !unchanged.includes(task)).map(conflict);
-        return { deleted: removal.deleted, failures: [...updates.failures, ...untouched, ...removal.failures] };
+        const updates = await repairRemainingTasks(remaining, { skipped: removable, removed: candidates }, lockedWrites);
+        const removal = await removeLocked(excludeReferenced(candidates, updates.stillReferenced), lockedWrites);
+        return { deleted: removal.deleted, failures: [...updates.failures, ...conflicts.map(conflict), ...removal.failures] };
       },
       { onErrorAfterPublish: writes.onError },
     );
@@ -108,14 +108,30 @@ async function removeWithReferences(remaining: IndexedTasks, removable: readonly
   }
 }
 
-async function unchangedOnDisk(tasks: readonly Task[]): Promise<Task[]> {
+async function busyOrChanged(tasks: readonly Task[], lockedPaths: ReadonlySet<string>): Promise<Task[]> {
   const checked = await Promise.all(
     tasks.map(async (task) => {
       const text = await readTextOrNull(task.path);
-      return text === null || contentVersion(text) === task.version;
+      if (text === null) return null;
+      const version = contentVersion(text);
+      if (version === task.version) return lockedPaths.has(task.path) ? null : task;
+      const fresh = parseTaskFile(text, { path: task.path, projectId: task.projectId, version });
+      return fresh.ok && fresh.value.id === task.id ? fresh.value : task;
     }),
   );
-  return tasks.filter((_, position) => checked[position]);
+  return checked.filter((task) => task !== null);
+}
+
+function excludeReferenced(tasks: readonly Task[], retained: Iterable<string>): readonly Task[] {
+  const keep = new Set(retained);
+  if (keep.size === 0) return tasks;
+  const byId = groupBy(tasks, (task) => task.id);
+  for (const id of keep) {
+    for (const task of byId.get(id) ?? []) {
+      for (const reference of referencedIds(task)) keep.add(reference);
+    }
+  }
+  return tasks.filter((task) => !keep.has(task.id));
 }
 
 async function reopenEpicsWithOpenTasks(loaded: LoadedBacklog, writes: SweepWrites): Promise<ReopenStep> {
@@ -123,7 +139,7 @@ async function reopenEpicsWithOpenTasks(loaded: LoadedBacklog, writes: SweepWrit
   const reopened: string[] = [];
   const failures: SweepFailure[] = [];
   for (const { epic } of planEpicReopening(loaded.tasks)) {
-    const failure = await repairFailure(index, epic, { status: await statusToReopen(epic) }, writes);
+    const failure = await writeRepair(index, epic, { status: await readStatusToReopen(epic) }, writes);
     if (failure === null) reopened.push(epic.id);
     else failures.push(failure);
   }
@@ -149,14 +165,28 @@ async function closeCompletedEpics(loaded: LoadedBacklog, writes: SweepWrites, m
 type Removal = { skipped: readonly Task[]; removed: readonly Task[] };
 
 async function repairRemainingTasks({ tasks, index }: IndexedTasks, { skipped, removed }: Removal, writes: SweepWrites): Promise<UpdateStep> {
-  const skippedIds = new Set(skipped.map((task) => task.id));
-  const removedIds = new Set(removed.map((task) => task.id));
+  const skippedPaths = new Set(skipped.map((task) => task.path));
+  const proposed = new Set(removed.map((task) => task.id));
   const failures: SweepFailure[] = [];
   const stillReferenced = new Set<string>();
-  for (const task of tasks.filter((candidate) => !skippedIds.has(candidate.id))) {
+  const repairs: Task[] = [];
+  for (const task of tasks) {
+    if (skippedPaths.has(task.path)) continue;
+    const cleanup = referenceCleanup(task, (id) => proposed.has(id));
+    if (!cleanup && !lacksClosedDate(task)) continue;
+    const check = prepareUpdate(index, task, cleanup ?? {}, writes.now);
+    if (check.ok) {
+      repairs.push(task);
+      continue;
+    }
+    failures.push(sweepFailure(task.id, check));
+    for (const id of referencedIds(task)) stillReferenced.add(id);
+  }
+  const removedIds = new Set(excludeReferenced(removed, stillReferenced).map((task) => task.id));
+  for (const task of repairs) {
     const cleanup = referenceCleanup(task, (id) => removedIds.has(id));
     if (cleanup === null && !lacksClosedDate(task)) continue;
-    const failure = await repairFailure(index, task, cleanup ?? {}, writes);
+    const failure = await writeRepair(index, task, cleanup ?? {}, writes);
     if (failure === null) continue;
     failures.push(failure);
     for (const id of referencedIds(task)) if (removedIds.has(id)) stillReferenced.add(id);
@@ -164,7 +194,7 @@ async function repairRemainingTasks({ tasks, index }: IndexedTasks, { skipped, r
   return { failures, stillReferenced };
 }
 
-async function repairFailure(index: BacklogIndex, task: Task, changes: TaskChanges, writes: SweepWrites): Promise<SweepFailure | null> {
+async function writeRepair(index: BacklogIndex, task: Task, changes: TaskChanges, writes: SweepWrites): Promise<SweepFailure | null> {
   const result = await updateTaskInIndex(index, { id: task.id, changes, expectedVersion: task.version, ...writes, via: "sweep" });
   return result.ok ? null : sweepFailure(task.id, result);
 }
@@ -211,9 +241,10 @@ function lacksClosedDate(task: Task): boolean {
 
 async function reserveNumbers(projects: readonly Project[], expired: readonly Task[], onError: PathErrorHandler): Promise<Set<string>> {
   const reserved = new Set<string>();
+  const byProject = groupBy(expired, (task) => task.projectId);
   for (const project of projects) {
-    const numbers = expired.filter((task) => task.projectId === project.id).flatMap((task) => parseId(task.id)?.number ?? []);
-    if (numbers.length === 0 || (await reserveIssuedUpTo(project, Math.max(...numbers), onError)).ok) reserved.add(project.id);
+    const ids = byProject.get(project.id)?.map((task) => task.id) ?? [];
+    if (ids.length === 0 || (await reserveIssuedUpTo(project, ids, onError)).ok) reserved.add(project.id);
   }
   return reserved;
 }

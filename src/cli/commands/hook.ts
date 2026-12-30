@@ -1,6 +1,6 @@
 import { errorText, warnPathErrors } from "../../core/errors";
 import { parseArgs } from "node:util";
-import type { ReportedCandidate } from "../../core/check/candidates";
+import { CODE_STATE, type ReportedCandidate } from "../../core/check/candidates";
 import { checkBacklog } from "../../core/check/check-backlog";
 import { formatLocalDay } from "../../core/model/dates";
 import { FileBusyError } from "../../core/store/file-lock";
@@ -19,10 +19,9 @@ import { signalsToShow } from "../../core/model/signals-shown";
 import type { Signal } from "../../core/stats/types";
 import type { Project, Task } from "../../core/model/types";
 import { AGENT_SPECS, AGENTS, type Agent } from "../agents/agent";
-import { carriesSystemMessage, formatStopAnswer, parseStopEvent, type StopEvent } from "../agents/stop-event";
+import { stopProtocol, type StopEvent } from "../agents/stop-event";
 import { usageError, type CliCommand } from "../command";
 import { EXIT, parseChoice, parseCommandArgs, type CliIo, type ExitCode } from "../io";
-import { repoContext } from "../lookups";
 import { cliMessages } from "../messages";
 import { stopReason } from "../stop-reason";
 
@@ -57,16 +56,35 @@ async function runHook(args: string[], io: CliIo): Promise<ExitCode> {
   const { values, positionals } = parseCommandArgs(io.language, args, HOOK_OPTIONS);
   if (!isStopEvent(positionals)) throw usageError(hookCommand, io.language);
   const agent = values.agent === undefined ? DEFAULT_AGENT : parseChoice(io.language, values.agent, AGENTS, io.cli.optionLabel.agent);
-  const event = parseStopEvent(agent, await io.readStdin());
+  const protocol = stopProtocol(agent);
+  const event = protocol.parse(await io.readStdin());
   if (event === null || event.skip) return EXIT.ok;
 
+  const review = await reviewStopEvent(agent, event, io);
+  if (!review) return EXIT.ok;
+  const { project, tasks, candidates } = review;
+  const session = await sessionMemory(project, event.session, io);
+  const { blocking, lowCount } = hookCandidates(candidates, tasks, session.told);
+  const signals = protocol.carriesSystemMessage ? await freshSignals(project, tasks, lowChangedSignals(lowCount), io) : NO_SIGNALS;
+  const reason = blocking.length > 0 ? stopReason(io.language, project.id, blocking) : null;
+  const answer = protocol.format({
+    reason: reason?.text ?? null,
+    systemMessage: signals.fresh.length > 0 ? hookMessage(io.language, project.id, signals.fresh.map((signal) => io.core.signal(signal)).join("; ")) : null,
+  });
+  if (answer !== null) io.print(answer);
+  await signals.remember();
+  if (reason) await session.remember(reason.named.map(shownTask));
+  return EXIT.ok;
+}
+
+async function reviewStopEvent(agent: Agent, event: StopEvent, io: CliIo) {
   const loaded = await loadBacklog(io.backlogRoot);
-  const context = repoContext(io);
+  const context = { home: io.home, onUnreadable: io.repo.onUnreadable };
   const cwdRoots = readGitRoots(event.cwd, context.onUnreadable);
   const lookup = lookupProjectForDir(loaded, event.cwd, cwdRoots, context);
-  if (!("project" in lookup)) return EXIT.ok;
+  if (!("project" in lookup)) return null;
   const { project } = lookup;
-  if (!(await isFirstHookOfTurn(agent, event, io))) return EXIT.ok;
+  if (!(await isFirstHookOfTurn(agent, event, io))) return null;
   const { candidates } = await checkBacklog(io.backlogRoot, loaded, {
     projectIds: [project.id],
     mode: "changed",
@@ -77,31 +95,25 @@ async function runHook(args: string[], io: CliIo): Promise<ExitCode> {
     workingRoots: repoRootsOf(cwdRoots),
     model: event.model,
   });
-  const lowPriority = new Set(loaded.tasks.filter((task) => task.priority === "low").map((task) => task.id));
-  const pinpointed = candidates.filter((candidate) => !(candidate.kind === "source-changed" && candidate.method === "file"));
-  const worthTelling = pinpointed.filter((candidate) => !lowPriority.has(candidate.task.id));
-  const lowCount = pinpointed.length - worthTelling.length;
-  const session = await sessionMemory(project, event.session, io);
-  const blocking = worthTelling.filter((candidate) => !session.told.has(shownKey(shownTask(candidate))));
+  const tasks = loaded.tasks.filter((task) => task.projectId === project.id);
+  return { project, tasks, candidates };
+}
 
-  const signals = carriesSystemMessage(agent)
-    ? await freshSignals(
-        project,
-        loaded.tasks.filter((task) => task.projectId === project.id),
-        lowChangedSignals(lowCount),
-        io,
-      )
-    : NO_SIGNALS;
-  const reason = blocking.length > 0 ? stopReason(io.language, project.id, blocking) : null;
-  const answer = formatStopAnswer(agent, {
-    reason: reason?.text ?? null,
-    systemMessage: signals.fresh.length > 0 ? hookMessage(io.language, project.id, signals.fresh.map((signal) => io.core.signal(signal)).join("; ")) : null,
-  });
-  if (answer !== null) io.print(answer);
-  await signals.remember();
-  const named = new Set(reason?.namedTaskIds);
-  await session.remember(blocking.filter((candidate) => named.has(candidate.task.id)).map(shownTask));
-  return EXIT.ok;
+function hookCandidates(candidates: readonly ReportedCandidate[], tasks: readonly Task[], told: ReadonlySet<string>) {
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const blocking: ReportedCandidate[] = [];
+  let lowCount = 0;
+  for (const candidate of candidates) {
+    if (candidate.kind === "source-changed" && candidate.method === "file") continue;
+    const task = byId.get(candidate.task.id);
+    if (task?.priority === "low") {
+      lowCount++;
+      continue;
+    }
+    const current = candidate.kind === "source-missing" ? { ...candidate, [CODE_STATE]: JSON.stringify([candidate.kind, candidate.path, candidate.renamedTo, task?.verified]) } : candidate;
+    if (!told.has(shownKey(shownTask(current)))) blocking.push(current);
+  }
+  return { blocking, lowCount };
 }
 
 function writesOf(io: CliIo): WriteContext {
@@ -120,7 +132,7 @@ async function isFirstHookOfTurn(agent: Agent, event: StopEvent, io: CliIo): Pro
 }
 
 function shownTask(candidate: ReportedCandidate): ShownTask {
-  return { taskId: candidate.task.id, codeState: "codeState" in candidate ? candidate.codeState : undefined };
+  return { taskId: candidate.task.id, codeState: candidate[CODE_STATE] };
 }
 
 type SessionMemory = { told: ReadonlySet<string>; remember: (shown: readonly ShownTask[]) => Promise<void> };

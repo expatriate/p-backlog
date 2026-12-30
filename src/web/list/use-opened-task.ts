@@ -1,13 +1,13 @@
 import { useState } from "react";
 import type { Task } from "../../core/model/types";
 
-export function useSelectedTask(tasks: readonly Task[], taskId: string | undefined, loaded: boolean) {
+export function useOpenedTask(tasks: readonly Task[], taskId: string | undefined, loaded: boolean) {
   const liveTask = taskId === undefined ? undefined : tasks.find((task) => task.id === taskId);
-  const selectedTask = useLastFound(liveTask, taskId);
+  const openedTask = useLastFound(liveTask, taskId);
   return {
-    selectedTask,
+    openedTask,
     gone: liveTask === undefined,
-    missingTaskId: taskId !== undefined && loaded && selectedTask === undefined ? taskId : undefined,
+    missingTaskId: taskId !== undefined && loaded && openedTask === undefined ? taskId : undefined,
   };
 }
 

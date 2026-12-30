@@ -35,7 +35,7 @@ type TimeChartProps<Row> = ChartProps<Row> & { step: ChartStep; timeKey: string;
 export function PeriodChart<Row extends { start: string }>({ grain, ...chart }: ChartProps<Row> & { grain: Grain }) {
   const { stats } = useMessages();
   const language = useLanguage();
-  const tooltipTitle = (row: Row) => stats.periodOf(grain, formatDay(language, row.start));
+  const tooltipTitle = (row: Row) => stats.periodOf[grain](formatDay(language, row.start));
   return <TimeChart {...chart} step={grain} timeKey="start" tick={(day) => axisDay(language, day)} tooltipTitle={tooltipTitle} />;
 }
 

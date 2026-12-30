@@ -13,7 +13,7 @@ import { loadBacklog, unparsedTasks, type LoadedBacklog } from "../core/store/lo
 import { readRuns } from "../core/store/testing/runs";
 import { gitAddWorktree, gitCommitAll, gitShortHead, makeGitRepo, makeTempDir, projectFile, taskFile, writeFiles } from "../core/store/testing/temp-dirs";
 import { failOnPathError } from "../core/store/testing/path-errors";
-import type { UsageCache } from "../core/usage/usage-cache";
+import { readUsageCache, type UsageCache } from "../core/usage/usage-cache";
 import { createJournalSources } from "./journal-sources";
 import { createMemorySampler } from "./memory-sampler";
 import { createStatsApi, createStatsCodeSource } from "./stats-api";
@@ -577,7 +577,7 @@ describe("GET /api/stats/cost и /api/stats/memory", () => {
     const whileLaneAlive = await makeTestApp(files, { transcriptsDir });
     await whileLaneAlive.usage.scanOnce();
     execFileSync("git", ["worktree", "remove", "--force", lane], { cwd: repo });
-    const afterRestart = await makeTestApp({ ...files, ".usage-cache.json": await readFile(join(whileLaneAlive.root, ".usage-cache.json"), "utf8") }, { transcriptsDir });
+    const afterRestart = await makeTestApp({ ...files, ".worktree-history.json": await readFile(join(whileLaneAlive.root, ".worktree-history.json"), "utf8") }, { transcriptsDir });
     await writeListRuns(afterRestart.root, [laneSrc]);
     await afterRestart.usage.scanOnce();
 
@@ -605,7 +605,7 @@ describe("GET /api/stats/cost и /api/stats/memory", () => {
     await whileLaneAlive.usage.scanOnce();
     execFileSync("git", ["worktree", "remove", "--force", lane], { cwd: repo });
     const kept = async (name: string) => readFile(join(whileLaneAlive.root, name), "utf8");
-    const afterRestart = await makeTestApp({ ...files, ".usage-cache.json": await kept(".usage-cache.json"), ".runs.jsonl": await kept(".runs.jsonl") }, { transcriptsDir });
+    const afterRestart = await makeTestApp({ ...files, ".worktree-history.json": await kept(".worktree-history.json"), ".runs.jsonl": await kept(".runs.jsonl") }, { transcriptsDir });
     await afterRestart.usage.scanOnce();
 
     const spa = (await (await afterRestart.request("/api/stats/cost?project=spa")).json()) as CostReport;
@@ -638,7 +638,7 @@ describe("GET /api/stats/cost и /api/stats/memory", () => {
     await writeFiles(transcriptsDir, { "proj/api.jsonl": hookTurnIn(lane, "2026-09-17T09:00:00.000Z") });
     await scanner.usage.scanOnce();
     removeLane(api);
-    const afterRestart = await makeTestApp({ ...files, ".usage-cache.json": await readFile(join(scanner.root, ".usage-cache.json"), "utf8") }, { transcriptsDir });
+    const afterRestart = await makeTestApp({ ...files, ".worktree-history.json": await readFile(join(scanner.root, ".worktree-history.json"), "utf8") }, { transcriptsDir });
     await afterRestart.usage.scanOnce();
 
     const tokensOf = async (project: string) => ((await (await afterRestart.request(`/api/stats/cost?project=${project}`)).json()) as CostReport).totals.tokens;
@@ -659,7 +659,7 @@ describe("GET /api/stats/cost и /api/stats/memory", () => {
     const whileLaneAlive = await makeTestApp(files, { transcriptsDir });
     await whileLaneAlive.usage.scanOnce();
     execFileSync("git", ["worktree", "remove", "--force", lane], { cwd: repo });
-    const cache = JSON.parse(await readFile(join(whileLaneAlive.root, ".usage-cache.json"), "utf8")) as UsageCache;
+    const cache = await readUsageCache(whileLaneAlive.root);
     const cacheOf0141 = { ...cache, worktreeRepos: Object.fromEntries(Object.keys(cache.worktreeRepos).map((worktree) => [worktree, repo])) };
     const afterUpgrade = await makeTestApp({ ...files, ".usage-cache.json": JSON.stringify(cacheOf0141) }, { transcriptsDir });
     await afterUpgrade.usage.scanOnce();

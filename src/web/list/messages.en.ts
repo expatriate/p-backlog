@@ -4,8 +4,6 @@ import type { ListMessages } from "./messages.ru";
 const changedSummary = (done: number, total: number): string => `Changed ${done} of ${total}`;
 
 export const listEn: ListMessages = {
-  docTitle: (title) => `${title} — Backlog`,
-  taskDocTitle: (id, title) => `${id} · ${title} — Backlog`,
   projects: "Projects",
   autoClosed: "Closed by agent",
   autoClosedInProject: (projectName) => `Closed by agent · ${projectName}`,
@@ -22,6 +20,10 @@ export const listEn: ListMessages = {
   showAllStatuses: "Show all statuses",
   noMatches: "Nothing matches the filters.",
   resetFilters: "Reset filters",
+  boardCount: (n) => `${countEn(n, "task", "tasks")} on the board`,
+  sort: "Sort",
+  ascending: "ascending",
+  descending: "descending",
   taskCount: (n) => `${countEn(n, "task", "tasks")} in the list`,
 
   status: "Status",

@@ -42,7 +42,7 @@ async function runLanguage(positionals: string[], io: CliIo): Promise<ExitCode> 
 async function relinkSkill(agent: Agent, language: Language, io: CliIo): Promise<void> {
   const cli = cliMessages(language);
   const voice = agentVoice(agent, io);
-  const lookup = await agentPluginReportingFailure(agent, io, warnUnreadableSkipped(voice.warn, coreMessages(language)));
+  const lookup = await agentPluginReportingFailure(agent, { ...io, cli }, warnUnreadableSkipped(voice.warn, coreMessages(language)));
   if (lookup?.plugin) {
     const wanted = pluginToSwitchTo(lookup.plugin, language);
     if (wanted !== null) voice.print(cli.pluginLanguageHint(lookup.plugin, wanted));

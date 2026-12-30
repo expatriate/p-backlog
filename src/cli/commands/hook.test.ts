@@ -256,6 +256,22 @@ describe("backlog hook stop", () => {
     expect(JSON.parse(nextSession.out).decision).toBe("block");
   });
 
+  it("повторное удаление после восстановления и verify снова останавливает ту же сессию", async () => {
+    const { run, repo } = await changedTaskSandbox();
+    const file = join(repo, "src/a.ts");
+    const stop = async () => (await run(["hook", "stop"], { stdin: JSON.stringify({ session_id: "s", cwd: repo }) })).out;
+    const verify = (ms: number) => run(["verify", "SPA-1"], { now: new Date(Date.parse("2026-09-19T10:00:00Z") + ms) });
+    expect((await verify(10)).code).toBe(EXIT.ok);
+    await rm(file);
+    expect(await stop()).toContain("нет файла src/a.ts");
+    expect(await stop()).toBe("");
+    await writeFile(file, "2\n");
+    expect((await verify(500)).code).toBe(EXIT.ok);
+    await rm(file);
+    expect(await stop()).toContain("нет файла src/a.ts");
+    expect(await stop()).toBe("");
+  });
+
   it("задачу подтвердили, потом её код снова изменили — в той же сессии она называется снова, и снова один раз", async () => {
     const { run, repo } = await changedTaskSandbox();
     const event = JSON.stringify({ session_id: "s", cwd: repo, hook_event_name: "Stop", stop_hook_active: false });

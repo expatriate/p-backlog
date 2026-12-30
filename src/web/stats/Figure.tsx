@@ -37,12 +37,12 @@ export function ToneText({ tone, children }: { tone: FigureTone | undefined; chi
   return <span className={tone === undefined ? undefined : TONE_CLASSES[tone]}>{children}</span>;
 }
 
-export function FigureGroup({ period, children }: { period: string; children: ReactNode }) {
+export function FigureGroup({ periodLabel, children }: { periodLabel: string; children: ReactNode }) {
   const periodId = useId();
   return (
     <div role="group" aria-labelledby={periodId} className={styles.group}>
       <p id={periodId} className={caption.caption}>
-        {period}
+        {periodLabel}
       </p>
       <Figures columns={4}>{children}</Figures>
     </div>

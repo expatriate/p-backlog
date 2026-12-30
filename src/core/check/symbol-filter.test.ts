@@ -61,7 +61,7 @@ describe("filterBySymbol", () => {
     const repo = await repoWithChange({ inSymbol: false });
     const graph = openCodeGraph(repo);
 
-    expect(await filterBySymbol([candidate], context(task, diffsSince(repo), symbolLookup(graph, hashesOf(repo))))).toEqual({ kept: [], filtered: [{ task: "SPA-1", symbol: "uploadFile" }] });
+    expect(await filterBySymbol(candidate, context(task, diffsSince(repo), symbolLookup(graph, hashesOf(repo))))).toEqual({ filtered: { task: "SPA-1", symbol: "uploadFile" } });
     graph?.close();
   });
 
@@ -69,7 +69,7 @@ describe("filterBySymbol", () => {
     const repo = await repoWithChange({ inSymbol: true });
     const graph = openCodeGraph(repo);
 
-    expect((await filterBySymbol([candidate], context(task, diffsSince(repo), symbolLookup(graph, hashesOf(repo))))).kept).toEqual([{ ...candidate, method: "symbol" }]);
+    expect(await filterBySymbol(candidate, context(task, diffsSince(repo), symbolLookup(graph, hashesOf(repo))))).toEqual({ kept: { ...candidate, method: "symbol" } });
     graph?.close();
   });
 
@@ -100,14 +100,14 @@ describe("filterBySymbol", () => {
 
     const retryTask = { ...task, source: "src/upload.ts:6" };
 
-    expect((await filterBySymbol([candidate], context(retryTask, diffsSince(repo), symbolLookup(graph, hashesOf(repo))))).kept).toEqual([candidate]);
+    expect(await filterBySymbol(candidate, context(retryTask, diffsSince(repo), symbolLookup(graph, hashesOf(repo))))).toEqual({ kept: candidate });
     graph?.close();
   });
 
   it("без графа кандидат остаётся в том же сценарии", async () => {
     const repo = await repoWithChange({ inSymbol: false });
 
-    expect((await filterBySymbol([candidate], context(task, diffsSince(repo), symbolLookup(null, hashesOf(repo))))).kept).toEqual([candidate]);
+    expect(await filterBySymbol(candidate, context(task, diffsSince(repo), symbolLookup(null, hashesOf(repo))))).toEqual({ kept: candidate });
   });
 
   it("файл изменился после сборки графа — кандидат остаётся", async () => {
@@ -115,7 +115,7 @@ describe("filterBySymbol", () => {
     const graph = openCodeGraph(repo);
     await writeFile(join(repo, "src/upload.ts"), body("v3", "v3"));
 
-    expect((await filterBySymbol([candidate], context(task, diffsSince(repo), symbolLookup(graph, hashesOf(repo))))).kept).toEqual([candidate]);
+    expect(await filterBySymbol(candidate, context(task, diffsSince(repo), symbolLookup(graph, hashesOf(repo))))).toEqual({ kept: candidate });
     graph?.close();
   });
 
@@ -125,7 +125,7 @@ describe("filterBySymbol", () => {
     const spanning = makeTask({ id: "SPA-9", source: "src/upload.ts:2-6", created: "2026-09-11T10:00:00+03:00" });
     const spanningCandidate: Candidate = { kind: "source-changed", task: { id: "SPA-9", title: spanning.title }, path: "src/upload.ts", commits: [], uncommitted: false, method: "file" };
 
-    expect((await filterBySymbol([spanningCandidate], context(spanning, diffsSince(repo), symbolLookup(graph, hashesOf(repo))))).kept).toEqual([{ ...spanningCandidate, method: "symbol" }]);
+    expect(await filterBySymbol(spanningCandidate, context(spanning, diffsSince(repo), symbolLookup(graph, hashesOf(repo))))).toEqual({ kept: { ...spanningCandidate, method: "symbol" } });
     graph?.close();
   });
 
@@ -133,7 +133,7 @@ describe("filterBySymbol", () => {
     const repo = await repoWithChange({ inSymbol: false });
     const graph = openCodeGraph(`${repo}/`);
 
-    expect((await filterBySymbol([candidate], context(task, diffsSince(`${repo}/`), symbolLookup(graph, hashesOf(`${repo}/`))))).kept).toEqual([]);
+    expect(await filterBySymbol(candidate, context(task, diffsSince(`${repo}/`), symbolLookup(graph, hashesOf(`${repo}/`))))).toEqual({ filtered: { task: "SPA-1", symbol: "uploadFile" } });
     graph?.close();
   });
 
@@ -142,7 +142,7 @@ describe("filterBySymbol", () => {
     const graph = openCodeGraph(repo);
     const missing: Candidate = { kind: "source-missing", task: { id: "SPA-2", title: "Задача SPA-2" }, path: "src/gone.ts" };
 
-    expect((await filterBySymbol([missing], context(task, diffsSince(repo), symbolLookup(graph, hashesOf(repo))))).kept).toEqual([missing]);
+    expect(await filterBySymbol(missing, context(task, diffsSince(repo), symbolLookup(graph, hashesOf(repo))))).toEqual({ kept: missing });
     graph?.close();
   });
 });

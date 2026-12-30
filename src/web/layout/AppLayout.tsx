@@ -28,11 +28,12 @@ export function AppLayout() {
   const [compact = false, setCompact] = useStoredValue("p-backlog.sidebar-collapsed", sidebarPreference);
   useScrollbarActivity();
   const { search } = useLocation();
-  const { projectId } = useParams();
+  const { projectId, "*": unmatched } = useParams();
   const signals = useStatsReport("signals", projectId);
   const signalCount = signals.data?.signals.length ?? 0;
   const statsTab = useStatsTab();
   const onStats = statsTab !== undefined;
+  const onTasks = !onStats && unmatched === undefined;
   const statsLink = { onMouseEnter: preloadOverview, onFocus: preloadOverview, title: compact ? layout.statsNav : undefined };
   const scopePath = (id?: string) => (onStats ? statsTabPath(statsTab.key, id) : listPath(id));
   const scopeSearch = onStats ? "" : search;
@@ -46,7 +47,7 @@ export function AppLayout() {
         <SidebarHeader compact={compact} onToggle={() => setCompact((saved) => !saved)} />
         <ul className={rows.list} aria-label={layout.sectionsLabel}>
           <li>
-            <Link to={listPath(projectId)} className={sectionLinkClass} aria-current={onStats ? undefined : "page"} title={compact ? layout.tasksNav : undefined}>
+            <Link to={listPath(projectId)} className={sectionLinkClass} aria-current={onTasks ? "page" : undefined} title={compact ? layout.tasksNav : undefined}>
               {compact && <SectionIcon stats={false} />}
               <span className={compact ? "visually-hidden" : rows.name}>{layout.tasksNav}</span>
             </Link>
@@ -55,16 +56,7 @@ export function AppLayout() {
             <Link to={statsPath(projectId)} className={sectionLinkClass} aria-current={statsCurrent(statsTab)} {...statsLink}>
               {compact && <SectionIcon stats />}
               <span className={compact ? "visually-hidden" : rows.name}>{layout.statsNav}</span>
-              {signalCount > 0 && (
-                <>
-                  {!compact && (
-                    <span className={cx(rows.count, styles.signalCount)} aria-hidden="true">
-                      {signalCount}
-                    </span>
-                  )}
-                  <span className="visually-hidden">{layout.signalsHidden(signalCount)}</span>
-                </>
-              )}
+              <SignalCount count={signalCount} failed={signals.isError} compact={compact} />
             </Link>
           </li>
         </ul>
@@ -80,6 +72,21 @@ export function AppLayout() {
       </nav>
       <Outlet />
     </div>
+  );
+}
+
+function SignalCount({ count, failed, compact }: { count: number; failed: boolean; compact: boolean }) {
+  const { layout } = useMessages();
+  if (!failed && count === 0) return null;
+  return (
+    <>
+      {(!compact || failed) && (
+        <span className={cx(rows.count, styles.signalCount)} aria-hidden="true" title={failed ? layout.signalsUnavailable : undefined}>
+          {failed ? "!" : count}
+        </span>
+      )}
+      <span className="visually-hidden">{failed ? layout.signalsUnavailable : layout.signalsHidden(count)}</span>
+    </>
   );
 }
 

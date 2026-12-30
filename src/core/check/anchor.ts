@@ -12,7 +12,7 @@ const ANCHOR_FORMAT = /^([0-9a-f]+)@(\d+)-(\d+)(?:\/([0-9a-f]+))?$/;
 export function anchorOf(text: string, source: string): string | null {
   const span = sourceSpan(source);
   const lines = fileLines(text);
-  const window = span === null ? null : windowOf(span, lines.length);
+  const window = span === null ? null : lineWindow(span, lines.length);
   if (span === null || window === null) return null;
   return `${hashLines(lines.slice(window.from - 1, window.to))}@${window.from}-${window.to}/${hashLines(lines.slice(span.first - 1, span.last))}`;
 }
@@ -39,7 +39,7 @@ export function sourceRange(source: string | undefined): LineRange | null {
 
 export function anchorRange(source: string): LineRange | null {
   const span = sourceSpan(source);
-  return span === null ? null : withContext(span);
+  return span === null ? null : contextRange(span);
 }
 
 export function locateAnchor(text: string, source: string, anchor: string): string | null {
@@ -50,7 +50,7 @@ export function isAnchorFor(anchor: string, source: string): boolean {
   const parsed = parseAnchor(anchor);
   const span = sourceSpan(source);
   if (parsed === null || span === null) return false;
-  const { from, to } = withContext(span);
+  const { from, to } = contextRange(span);
   return parsed.from === from && parsed.to >= span.first && parsed.to <= to;
 }
 
@@ -111,13 +111,13 @@ function sourceSpan(source: string): SourceSpan | null {
   return match[2] === undefined ? { first, last: first, context: LINE_CONTEXT, isRange: false } : { first, last: Number(match[2]), context: 0, isRange: true };
 }
 
-function windowOf(span: SourceSpan, lineCount: number): LineRange | null {
+function lineWindow(span: SourceSpan, lineCount: number): LineRange | null {
   if (span.first > lineCount) return null;
-  const { from, to } = withContext(span);
+  const { from, to } = contextRange(span);
   return { from, to: Math.min(lineCount, to) };
 }
 
-function withContext(span: SourceSpan): LineRange {
+function contextRange(span: SourceSpan): LineRange {
   return { from: Math.max(1, span.first - span.context), to: span.last + span.context };
 }
 

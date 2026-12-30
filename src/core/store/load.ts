@@ -5,8 +5,8 @@ import { compareIds, ID_PATTERN, parseId } from "../model/ids";
 import { parseProjectFile, claimedReposOf } from "../model/project-file";
 import { parseTaskFile } from "../model/task-file";
 import type { NotLoadedTasks, ParseError, ParseResult, Project, ProjectFileError, Task, UnparsedFile } from "../model/types";
-import { contentVersion, listDir, listDirFollowingLinks, lstatOrNull, readBytesOrNull, statOrNull, type ListedEntry } from "./fs-utils";
-import { PROJECT_FILE } from "./paths";
+import { contentVersion, directoryTarget, listDir, listDirFollowingLinks, lstatOrNull, readBytesOrNull, statOrNull, type ListedEntry } from "./fs-utils";
+import { MARKDOWN_EXTENSION, PROJECT_FILE } from "./paths";
 import { documentOf, parseDocumentOrNull } from "./read-document";
 
 export type LoadedBacklog = { projects: Project[]; tasks: Task[]; errors: ParseError[] };
@@ -38,15 +38,28 @@ export function indexOfLoaded({ tasks, errors }: Pick<LoadedBacklog, "tasks" | "
 }
 
 function taskIdOfFile(path: string): string {
-  return basename(path, ".md");
+  return basename(path, MARKDOWN_EXTENSION);
 }
 
-async function projectEntries(root: string): Promise<ListedEntry[]> {
-  return (await listDirFollowingLinks(root)).filter((entry) => !entry.name.startsWith(".") && (entry.kind === "directory" || entry.kind === "link-unreachable"));
+async function projectEntries(root: string) {
+  const entries = (await listDirFollowingLinks(root)).filter(({ name }) => !name.startsWith("."));
+  const broken = entries.filter(({ kind }) => kind === "link-unreachable");
+  const directories = entries.filter(({ kind }) => kind === "directory");
+  if (!directories.some(({ linked }) => linked)) return { directories, broken };
+  const targets = await Promise.all(directories.map(async (entry) => ({ entry, path: await directoryTarget(join(root, entry.name)) })));
+  const unique = new Map<string, ListedEntry>();
+  for (const { entry, path } of targets) {
+    if (path === null) {
+      if (entry.linked) broken.push({ ...entry, kind: "link-unreachable" });
+      continue;
+    }
+    if (!entry.linked || !unique.has(path)) unique.set(path, entry);
+  }
+  return { directories: [...unique.values()], broken };
 }
 
 export async function projectDirNames(root: string): Promise<string[]> {
-  return (await projectEntries(root)).filter((entry) => entry.kind === "directory").map((entry) => entry.name);
+  return (await projectEntries(root)).directories.map((entry) => entry.name);
 }
 
 type SavedTask = { stamp: string; task: Task };
@@ -61,8 +74,9 @@ async function projectStamp(dir: string): Promise<string> {
 }
 
 export async function loadBacklog(root: string, cache?: BacklogCache): Promise<LoadedBacklog> {
+  const { directories, broken } = await projectEntries(root);
   const parts = await Promise.all(
-    (await projectEntries(root)).map(async (entry) => {
+    [...directories, ...broken].map(async (entry) => {
       if (!cache || entry.kind !== "directory") return loadProjectEntry(root, entry);
       const previous = cache.previous.get(entry.name);
       const stamp = cache.revalidateFiles ? undefined : await projectStamp(join(root, entry.name));
@@ -143,5 +157,5 @@ export async function taskIdsOnDisk(projectDir: string): Promise<Set<string>> {
 }
 
 export function isTaskFileName(name: string): boolean {
-  return name.endsWith(".md") && ID_PATTERN.test(name.slice(0, -".md".length));
+  return name.endsWith(MARKDOWN_EXTENSION) && ID_PATTERN.test(name.slice(0, -MARKDOWN_EXTENSION.length));
 }

@@ -4,7 +4,7 @@ import { dayStart, period, type Period } from "./period";
 import type { GrainPeriods, ReportPeriod } from "./types";
 import { statsPeriod } from "./weeks";
 
-function reportPeriod({ from, to }: Period): ReportPeriod {
+export function reportPeriod({ from, to }: Period): ReportPeriod {
   return { from: formatLocalIso(new Date(from)), to: formatLocalIso(new Date(to)) };
 }
 

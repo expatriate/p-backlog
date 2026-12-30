@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { onTestFinished } from "vitest";
 
@@ -13,8 +13,11 @@ export async function makeTempDir(): Promise<string> {
   return dir;
 }
 
-export function withForwardSlashes(path: string): string {
-  return path.split(sep).join("/");
+export function gitTrustCommand(repo: string): string {
+  const { stderr } = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: repo, encoding: "utf8" });
+  const command = /git config --global --add safe\.directory .+/.exec(stderr)?.[0];
+  if (!command) throw new Error(stderr);
+  return command;
 }
 
 export const ISOLATED_GIT_ENV = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" } as const;

@@ -1,16 +1,19 @@
+import { utimes } from "node:fs/promises";
+import { warnPathErrors } from "../../core/errors";
+import { withWriteLock } from "../../core/store/file-lock";
 import { resolve } from "node:path";
 import { isWithin, sourcePath } from "../../core/model/source";
 import { epicChildren, isClosed, openBlockers, type BacklogIndex } from "../../core/model/graph";
 import { isQueuedTask, isTakenTask, pickAbandonedTask, pickNextTask } from "../../core/model/query";
 import type { Project, Task } from "../../core/model/types";
-import { realpathOrNull, statOrNull } from "../../core/store/fs-utils";
+import { contentVersion, readTextOrNull, realpathOrNull, statOrNull } from "../../core/store/fs-utils";
 import { indexOfLoaded, loadBacklog, type LoadedBacklog } from "../../core/store/load";
 import { pathFromProjectRepo } from "../../core/store/resolve-project";
 import { formatJson, formatTaskRef } from "../format";
 import { applyAll } from "../apply-all";
 import { usageError, type CliCommand } from "../command";
 import { EXIT, UsageError, parseCommandArgs, type CliIo, type ExitCode } from "../io";
-import { cwdBelongsTo, cwdGitRoots, findProjectOrWarn, findTaskOrWarn, repoContext } from "../lookups";
+import { cwdBelongsTo, findProjectOrWarn, findTaskOrWarn } from "../lookups";
 import { cliMessages } from "../messages";
 import { indexWithWritten, type WrittenTask } from "../../core/store/write-result";
 import { taskWriter, type TaskWrite } from "../task-write";
@@ -60,6 +63,7 @@ type TakeMode = { kind: "path"; path: string } | { kind: "next" } | { kind: "id"
 function takeMode(io: CliIo, values: { path?: string | undefined; next: boolean }, positionals: string[]): TakeMode {
   const chosen = [values.path !== undefined && "--path", values.next && "--next", positionals.length > 0 && "ID"].filter((name) => name !== false);
   if (chosen.length > 1) throw new UsageError(io.cli.chooseOnlyOne(chosen.join(", ")));
+  if (values.path?.trim() === "") throw new UsageError(io.cli.pathEmpty);
   if (values.path !== undefined) return { kind: "path", path: values.path };
   if (values.next) return { kind: "next" };
   const [id] = positionals;
@@ -72,7 +76,7 @@ async function takeByPath(loaded: LoadedBacklog, io: CliIo, path: string, projec
   if (!project) return EXIT.notFound;
   const target = repoRelativePath(io, project, loaded, path);
   const index = indexOfLoaded(loaded);
-  const matching = target === null ? [] : loaded.tasks.filter((task) => task.projectId === project.id && isOpenTaskAt(task, target));
+  const matching = target === null ? [] : loaded.tasks.filter((task) => task.projectId === project.id && isQueuedTaskAt(task, target));
   const refusals = matching.map((task) => takeRefusal(io, task, index, { ignoreBlockers: false }));
   for (const line of refusals.flatMap((refusal) => refusal?.lines ?? [])) io.warn(line);
   const takeable = matching.filter((_, position) => refusals[position] === null);
@@ -93,16 +97,15 @@ async function takeByPath(loaded: LoadedBacklog, io: CliIo, path: string, projec
   return code;
 }
 
-function isOpenTaskAt(task: Task, path: string): boolean {
-  const workable = task.type === "task" && !isClosed(task.status) && task.status !== "blocked";
-  return workable && task.source !== undefined && (path === "" || isWithin(sourcePath(task.source), path));
+function isQueuedTaskAt(task: Task, path: string): boolean {
+  return isQueuedTask(task) && task.source !== undefined && (path === "" || isWithin(sourcePath(task.source), path));
 }
 
 function repoRelativePath(io: CliIo, project: Project, loaded: LoadedBacklog, path: string): string | null {
   const typed = sourcePath(path);
-  const roots = cwdGitRoots(io);
+  const roots = io.repo.workingRoots;
   if (roots === null || !cwdBelongsTo(project, loaded, io)) return typed;
-  return pathFromProjectRepo(project, roots, repoContext(io), resolve(realpathOrNull(io.cwd) ?? io.cwd, typed));
+  return pathFromProjectRepo(project, roots, io.repo, resolve(realpathOrNull(io.cwd) ?? io.cwd, typed));
 }
 
 type Taken = { code: ExitCode; taken: Task[]; index: BacklogIndex };
@@ -128,16 +131,35 @@ async function selectNext(loaded: LoadedBacklog, io: CliIo, projectId: string | 
   const project = findProjectOrWarn(loaded, io, projectId);
   if (!project) return { ok: false, exitCode: EXIT.notFound };
   const index = indexOfLoaded(loaded);
-  const abandoned = pickAbandonedTask(loaded.tasks, project.id, index, await lastTouched(loaded.tasks.filter(isTakenTask)), io.now());
-  if (abandoned) {
-    io.warn(io.cli.resumeAbandoned(abandoned.id));
-    return { ok: true, task: abandoned };
-  }
+  const touches = await lastTouched(loaded.tasks.filter((task) => task.projectId === project.id && isTakenTask(task)));
+  const abandoned = pickAbandonedTask(loaded.tasks, project.id, index, touches, io.now());
+  if (abandoned) return resumeAbandoned(abandoned, touches.get(abandoned.id), io);
   const task = pickNextTask(loaded.tasks, project.id, index);
   if (task) return { ok: true, task };
   io.warn(io.cli.noTakeableInProject(project.id));
   const blocked = loaded.tasks.some((candidate) => candidate.projectId === project.id && isQueuedTask(candidate) && openBlockers(candidate, index).length > 0);
   return { ok: false, exitCode: blocked ? EXIT.refused : EXIT.notFound };
+}
+
+async function resumeAbandoned(abandoned: Task, expectedMtime: number | undefined, io: CliIo): Promise<Selection> {
+  const claimed = await withWriteLock(
+    abandoned.path,
+    async () => {
+      const file = await statOrNull(abandoned.path);
+      if (!file || file.mtimeMs !== expectedMtime) return false;
+      const text = await readTextOrNull(abandoned.path);
+      if (text === null || contentVersion(text) !== abandoned.version) return false;
+      await utimes(abandoned.path, file.atime, io.now());
+      return true;
+    },
+    { onErrorAfterPublish: warnPathErrors(io.warn) },
+  );
+  if (!claimed) {
+    io.warn(io.cli.fileConflict(abandoned.id));
+    return { ok: false, exitCode: EXIT.invalid };
+  }
+  io.warn(io.cli.resumeAbandoned(abandoned.id));
+  return { ok: true, task: abandoned };
 }
 
 async function lastTouched(tasks: readonly Task[]): Promise<Map<string, number>> {

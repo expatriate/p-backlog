@@ -1,6 +1,6 @@
 {
   "name": "p-backlog",
-  "version": "0.14.29",
+  "version": "0.14.30",
   "description": "Local Markdown backlog for Claude Code, Codex, and Cursor. File review findings, recheck tasks as code changes, and use the web app or Orca panel to manage work.",
   "keywords": [
     "claude-code",
@@ -93,6 +93,7 @@
     "jscpd": "^5.4.0",
     "jsdom": "^30.1.0",
     "knip": "^6.37.0",
+    "lightningcss": "^1.33.0",
     "prettier": "3.9.9",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",

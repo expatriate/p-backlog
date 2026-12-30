@@ -1,5 +1,5 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { portNumber } from "../../core/server-address";
 import { fileExists } from "../../core/store/fs-utils";
 import type { CliEnv } from "../io";
@@ -47,7 +47,9 @@ async function systemctlSteps(exec: CliEnv["exec"], steps: readonly (readonly st
 }
 
 export function systemdManager(context: ServiceContext): ServiceManager {
-  const file = join(context.home, ".config/systemd/user", UNIT);
+  const configHome = context.env.XDG_CONFIG_HOME;
+  const config = configHome && isAbsolute(configHome) ? configHome : join(context.home, ".config");
+  const file = join(config, "systemd/user", UNIT);
   return {
     file,
     logsHint: `journalctl --user -u ${SERVICE_NAME}`,

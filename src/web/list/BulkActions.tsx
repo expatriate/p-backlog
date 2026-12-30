@@ -4,7 +4,7 @@ import { compareIds } from "../../core/model/ids";
 import { PRIORITIES, type Priority, type Task } from "../../core/model/types";
 import { useAllTasks } from "../app/all-tasks";
 import { batchRequestOf } from "../app/batch-chunks";
-import { useBatchTasks } from "../app/queries";
+import { useBatchTasks } from "../app/task-saves";
 import { ActionFailure } from "../app/RequestFailure";
 import { useMessages } from "../i18n";
 import { Button } from "../ui/Button";

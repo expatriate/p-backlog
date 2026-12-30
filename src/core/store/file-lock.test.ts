@@ -1,12 +1,14 @@
 import { readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { createdEvent } from "../journal/events";
 import { HOUR_MS, SECOND_MS } from "../model/dates";
+import { makeTask } from "../model/testing/make-task";
 import { FileBusyError, withAvailableLocks, withWriteLock } from "./file-lock";
-import { BLOCKED_RETRIES_TOTAL_MS } from "./fs-utils";
+import { appendJournal, readJournal } from "./journal";
 import { failingEvery, failingOnce } from "./testing/fs-failures";
 import { SHORT_LOCK_WAIT } from "./testing/lock-wait";
-import { withLockFailingOnPathError } from "./testing/locks";
+import { lockPathOf, withLockFailingOnPathError } from "./testing/locks";
 import { asIfOnWindows } from "./testing/platform";
 import { makeTempDir } from "./testing/temp-dirs";
 import { failOnPathError } from "./testing/path-errors";
@@ -15,6 +17,24 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return { ...actual, readFile: vi.fn(actual.readFile), rm: vi.fn(actual.rm), writeFile: vi.fn(actual.writeFile) };
 });
+
+vi.mock("node:timers/promises", async (importOriginal) => {
+  const timers = await importOriginal<typeof import("node:timers/promises")>();
+  return {
+    ...timers,
+    setTimeout: async (ms: number) => {
+      if (!vi.isFakeTimers()) return timers.setTimeout(ms);
+      vi.setSystemTime(Date.now() + ms);
+    },
+  };
+});
+
+function skipRetryDelays() {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
 
 const lockOf = (dir: string) => join(dir, ".SPA-1.md.lock");
 const endingWith = (name: string) => (target: unknown) => String(target).endsWith(name);
@@ -39,12 +59,25 @@ describe("блокировка файла", () => {
     expect(await withLockFailingOnPathError(path, async () => "вторая", SHORT_LOCK_WAIT)).toBe("вторая");
   });
 
-  it("на Windows свою блокировку, которую так и не дали удалить, снятие оставляет брошенной: результат записи не подменяется ошибкой", { timeout: BLOCKED_RETRIES_TOTAL_MS + 10 * SECOND_MS }, async () => {
+  it("на Windows сообщает о брошенной блокировке и сохраняет результат записи", async () => {
+    skipRetryDelays();
     const path = join(await makeTempDir(), "SPA-1.md");
+    const errors: unknown[] = [];
+    const write = () => withWriteLock(path, async () => "записано", { onErrorAfterPublish: (target, error) => errors.push({ target, error }) });
 
-    const result = await asIfOnWindows(() => failingEvery(rm, endingWith(".SPA-1.md.lock"), () => withLockFailingOnPathError(path, async () => "записано"), { code: "EBUSY" }));
+    const result = await asIfOnWindows(() => failingEvery(rm, endingWith(".SPA-1.md.lock"), write, { code: "EBUSY" }));
 
     expect(result).toBe("записано");
+    expect(errors).toMatchObject([{ target: lockPathOf(path), error: { code: "EBUSY" } }]);
+  });
+
+  it("на Windows событие попадает в журнал один раз, даже если доступ к блокировке так и не появился", async () => {
+    skipRetryDelays();
+    const dir = await makeTempDir();
+    const event = createdEvent(makeTask({ id: "SPA-1" }), new Date(), "cli");
+    await asIfOnWindows(() => failingEvery(writeFile, endingWith(".journal.jsonl.lock"), () => appendJournal(dir, [event], failOnPathError), { code: "EPERM" }));
+
+    expect((await readJournal(dir, "spa")).events).toEqual([event]);
   });
 
   it("сбой снятия одной блокировки набора после действия не подменяет его результат и не оставляет висеть остальные, сбой — в onError", async () => {
@@ -52,10 +85,10 @@ describe("блокировка файла", () => {
     const paths = ["T-1.md", "T-2.md"].map((name) => join(dir, name));
     const reported: string[] = [];
 
-    const result = await failingOnce(readFile, endingWith(".T-1.md.lock"), () => withAvailableLocks(paths, async () => "записано", { onErrorAfterPublish: (path) => reported.push(path) }));
+    const result = await failingOnce(rm, endingWith(".T-1.md.lock"), () => withAvailableLocks(paths, async () => "записано", { onErrorAfterPublish: (path) => reported.push(path) }));
 
     expect(result).toBe("записано");
-    expect(reported).toEqual([join(dir, "T-1.md")]);
+    expect(reported).toEqual([lockPathOf(join(dir, "T-1.md"))]);
     expect(await withLockFailingOnPathError(join(dir, "T-2.md"), async () => "свободен", SHORT_LOCK_WAIT)).toBe("свободен");
   });
 
@@ -66,10 +99,10 @@ describe("блокировка файла", () => {
       throw new Error("injected write");
     };
 
-    const outcome = failingOnce(readFile, endingWith(".SPA-1.md.lock"), () => withWriteLock(path, failingWrite, { onErrorAfterPublish: (target) => reported.push(target) }));
+    const outcome = failingOnce(rm, endingWith(".SPA-1.md.lock"), () => withWriteLock(path, failingWrite, { onErrorAfterPublish: (target) => reported.push(target) }));
 
     await expect(outcome).rejects.toThrow("injected write");
-    expect(reported).toEqual([path]);
+    expect(reported).toEqual([lockPathOf(path)]);
   });
 
   it.each(["успех", "ошибка"])("уведомляет обо всех сбоях снятия, когда сам обработчик падает, исход записи — %s", async (outcome) => {
@@ -86,13 +119,14 @@ describe("блокировка файла", () => {
       throw reportError;
     };
 
-    const result = failingEvery(readFile, endingWith(".lock"), () => withAvailableLocks(paths, write, { onErrorAfterPublish }));
+    const result = failingEvery(rm, endingWith(".lock"), () => withAvailableLocks(paths, write, { onErrorAfterPublish }));
 
     await expect(result).rejects.toBe(writeError ?? reportError);
-    expect(reported).toEqual(paths);
+    expect(reported).toEqual(paths.map(lockPathOf));
   });
 
   it("на Windows постоянный отказ в создании блокировки по истечении предела выдаётся как есть, а не как «занято»", async () => {
+    skipRetryDelays();
     const path = join(await makeTempDir(), "SPA-1.md");
 
     const attempt = asIfOnWindows(() => failingEvery(writeFile, endingWith(".SPA-1.md.lock"), () => withLockFailingOnPathError(path, async () => "записано", WAIT_OUTLASTING_BRIEF_REFUSALS), { code: "EPERM" }));
@@ -101,6 +135,7 @@ describe("блокировка файла", () => {
   });
 
   it("на Windows постоянный отказ в чтении чужой блокировки по истечении предела выдаётся как есть, а не как «занято»", async () => {
+    skipRetryDelays();
     const dir = await makeTempDir();
     await writeFile(lockOf(dir), "другой процесс");
 
@@ -112,6 +147,7 @@ describe("блокировка файла", () => {
   });
 
   it("на Windows блокировку, в которой постоянно отказано, набор пропускает, как занятую, — остальные файлы набора всё равно берутся", async () => {
+    skipRetryDelays();
     const dir = await makeTempDir();
     const refused = join(dir, "T-1.md");
     const free = join(dir, "T-2.md");
@@ -126,6 +162,7 @@ describe("блокировка файла", () => {
   });
 
   it("на Windows живая чужая блокировка, которую лишь под конец ожидания на миг не дали прочитать, — это «занято», а не отказ доступа", async () => {
+    skipRetryDelays();
     const dir = await makeTempDir();
     await writeFile(lockOf(dir), "другой процесс");
     const readsRefusedAfter = Date.now() + WAIT_OUTLASTING_BRIEF_REFUSALS.waitLimitMs - 200;
@@ -156,6 +193,7 @@ describe("блокировка файла", () => {
     { blocked: ".SPA-1.md.lock.break", staleBreaker: false },
     { blocked: ".SPA-1.md.lock.break", staleBreaker: true },
   ])("на Windows брошенная блокировка снимается, даже если $blocked на миг не дали удалить (чужой устаревший .lock.break: $staleBreaker)", async ({ blocked, staleBreaker }) => {
+    skipRetryDelays();
     const dir = await makeTempDir();
     const lock = await writeAbandonedLock(dir);
     if (staleBreaker) await writeAbandoned(`${lock}.break`);
@@ -240,12 +278,21 @@ describe("блокировка файла", () => {
     expect(await readFile(lock, "utf8")).toBe("12345");
   });
 
+  it("расхождение часов с файловой системой не даёт перехватить живую блокировку", async () => {
+    const path = join(await makeTempDir(), "SPA-1.md");
+    skipRetryDelays();
+    vi.setSystemTime(Date.now() + HOUR_MS);
+    await withLockFailingOnPathError(path, async () => {
+      await expect(withLockFailingOnPathError(path, async () => "перехвачено", SHORT_LOCK_WAIT)).rejects.toThrow(FileBusyError);
+    });
+  });
+
   it("долгая работа под блокировкой продлевает её: ожидающий не считает её брошенной", async () => {
     const dir = await makeTempDir();
     const path = join(dir, "SPA-1.md");
     const lock = lockOf(dir);
     const longAgo = anHourAgo();
-    vi.useFakeTimers({ toFake: ["setInterval"] });
+    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
     try {
       await withLockFailingOnPathError(path, async () => {
         await utimes(lock, longAgo, longAgo);

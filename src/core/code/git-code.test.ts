@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { gitCheckout, gitCommitAll, gitMergeNoFastForward, gitMergeSquash, gitShortHead, makeGitRepo, makeTempDir, writeFiles } from "../store/testing/temp-dirs";
+import { gitCheckout, gitCommitAll, gitHead, gitMergeNoFastForward, gitMergeSquash, gitShortHead, makeGitRepo, makeTempDir, writeFiles } from "../store/testing/temp-dirs";
 import { CHURN_DAYS } from "./code-window";
 import { readRefs } from "./git-code";
 import { readFixCommits } from "./git-fixes";
@@ -45,8 +45,14 @@ async function fixOnBranch(): Promise<{ repo: string; fix: string }> {
   return { repo, fix };
 }
 
+async function mainOf(repo: string) {
+  const { main } = await readRefs(runGit, repo);
+  if (!main) throw new Error("Нет основной ветки");
+  return main;
+}
+
 const landedAt = async (repo: string, fix: string) => {
-  const commit = (await readFixCommits(runGit, repo, { hashes: [fix], mainCommit: (await readRefs(runGit, repo)).main }))?.get(fix);
+  const commit = (await readFixCommits(runGit, repo, { hashes: [fix], mainCommit: await mainOf(repo) }))?.get(fix);
   return commit?.landedAt === undefined ? undefined : Date.parse(commit.landedAt);
 };
 
@@ -71,7 +77,7 @@ describe("когда исправление попало в основную в�
     gitCommitAll(repo, "fix: next (#10)", squashDate);
 
     const counting = countingGit();
-    const dates = await readFixCommits(counting.git, repo, { hashes: [fix, direct, next], mainCommit: (await readRefs(runGit, repo)).main });
+    const dates = await readFixCommits(counting.git, repo, { hashes: [fix, direct, next], mainCommit: await mainOf(repo) });
     expect(dates?.get(fix)?.landedAt).toBe(MERGE_DATE);
     expect(dates?.get(direct)?.landedAt).toBe("2026-09-12T10:00:00+03:00");
     expect(dates?.get(next)?.landedAt).toBe(squashDate);
@@ -92,7 +98,7 @@ describe("когда исправление попало в основную в�
     await writeFiles(repo, { "src/a.ts": "ещё" });
     gitCommitAll(repo, "fix: таймаут загрузки (#11)", "2026-09-17T10:00:00+03:00");
 
-    const mainCommit = (await readRefs(runGit, repo)).main;
+    const mainCommit = await mainOf(repo);
     const dates = await readFixCommits(runGit, repo, { hashes: [other, fix], mainCommit });
 
     expect(dates?.get(fix)?.landedAt).toBe(MERGE_DATE);
@@ -109,7 +115,7 @@ describe("когда исправление попало в основную в�
     gitCheckout(repo, "master");
     gitMergeSquash(repo, "fix");
     gitCommitAll(repo, "batch\n\n-   fix: leading space (#202)", MERGE_DATE);
-    const dates = await readFixCommits(runGit, repo, { hashes: [fix, indented], mainCommit: (await readRefs(runGit, repo)).main });
+    const dates = await readFixCommits(runGit, repo, { hashes: [fix, indented], mainCommit: await mainOf(repo) });
     expect(dates?.get(indented)?.landedAt).toBe(MERGE_DATE);
     expect(dates?.get(fix)?.landedAt).toBeUndefined();
   });
@@ -193,11 +199,11 @@ describe("чтение git для вкладки «Код»", () => {
   it("коммит исправления: дата и агент по трейлеру без учёта регистра, неизвестный хеш — null", async () => {
     const repo = await sampleRepo();
 
-    const commit = (await readFixCommits(runGit, repo, { hashes: [gitShortHead(repo)], mainCommit: null }))?.get(gitShortHead(repo));
+    const commit = (await readFixCommits(runGit, repo, { hashes: [gitShortHead(repo)], mainCommit: gitHead(repo) }))?.get(gitShortHead(repo));
 
     expect(commit?.byAgent).toBe(true);
     expect(Date.parse(commit?.date ?? "")).toBe(Date.parse("2026-09-10T10:00:00+03:00"));
-    expect((await readFixCommits(runGit, repo, { hashes: ["deadbee"], mainCommit: null }))?.get("deadbee")).toBeUndefined();
+    expect((await readFixCommits(runGit, repo, { hashes: ["deadbee"], mainCommit: gitHead(repo) }))?.get("deadbee")).toBeUndefined();
   });
 
   it("репозиторий — поддиректория: пути коммитов и строк относительны ей", async () => {
@@ -247,10 +253,25 @@ describe("чтение git для вкладки «Код»", () => {
     expect(code?.units).toEqual([{ date: "2026-09-12T10:00:00+03:00", lines: 4 }]);
   });
 
+  it("переименование в тест считает только новые строки даже при отключённом diff.renames", async () => {
+    const repo = await sampleRepo();
+    execFileSync("git", ["-C", repo, "config", "diff.renames", "false"]);
+    execFileSync("git", ["-C", repo, "mv", "src/a.ts", "src/a.test.ts"]);
+    await writeFiles(repo, { "src/a.test.ts": "one\ntwo\nthree\nfour\n" });
+    gitCommitAll(repo, "Перенос", FIX_DATE);
+
+    const activity = await readCode(repo, new Date(FIX_DATE), { kind: "activity" });
+    const hash = gitShortHead(repo);
+    const fixes = await readFixCommits(runGit, repo, { hashes: [hash], mainCommit: gitHead(repo) });
+
+    expect(activity?.units).toEqual([{ date: FIX_DATE, lines: 1 }]);
+    expect(fixes?.get(hash)).toMatchObject({ lines: 1, testLines: 1 });
+  });
+
   it("размер коммита исправления", async () => {
     const repo = await sampleRepo();
 
-    const commit = (await readFixCommits(runGit, repo, { hashes: [gitShortHead(repo)], mainCommit: null }))?.get(gitShortHead(repo));
+    const commit = (await readFixCommits(runGit, repo, { hashes: [gitShortHead(repo)], mainCommit: gitHead(repo) }))?.get(gitShortHead(repo));
 
     expect(commit?.lines).toBe(2);
   });
@@ -262,7 +283,7 @@ describe("чтение git для вкладки «Код»", () => {
     await writeFiles(repo, { "src/a.ts": "one\ntwo\nthree\n", "src/a.test.ts": "a\nb\nc\n" });
     gitCommitAll(repo, "fix: with test", "2026-09-10T10:00:00+03:00");
 
-    const commit = (await readFixCommits(runGit, repo, { hashes: [gitShortHead(repo)], mainCommit: null }))?.get(gitShortHead(repo));
+    const commit = (await readFixCommits(runGit, repo, { hashes: [gitShortHead(repo)], mainCommit: gitHead(repo) }))?.get(gitShortHead(repo));
 
     expect(commit).toMatchObject({ lines: 5, testLines: 3 });
   });
@@ -274,7 +295,7 @@ describe("чтение git для вкладки «Код»", () => {
     await writeFiles(repo, { "package-lock.json": "{\n}\n" });
     gitCommitAll(repo, "fix: lockfile only", "2026-09-10T10:00:00+03:00");
 
-    const commit = (await readFixCommits(runGit, repo, { hashes: [gitShortHead(repo)], mainCommit: null }))?.get(gitShortHead(repo));
+    const commit = (await readFixCommits(runGit, repo, { hashes: [gitShortHead(repo)], mainCommit: gitHead(repo) }))?.get(gitShortHead(repo));
 
     expect(Date.parse(commit?.date ?? "")).toBe(Date.parse("2026-09-10T10:00:00+03:00"));
     expect(commit?.lines).toBe(0);
@@ -315,18 +336,18 @@ describe("чтение git для вкладки «Код»", () => {
       return (await runGit(repo, ["rev-parse", "HEAD"]))?.trim() ?? "";
     };
 
-    expect((await readRefs(runGit, repo)).main).toBe(head);
+    expect(await mainOf(repo)).toBe(head);
 
     const onMain = await commitOn("main", "a\nmain\n");
     execFileSync("git", ["-C", repo, "checkout", "-q", "master"]);
-    expect((await readRefs(runGit, repo)).main).toBe(onMain);
+    expect(await mainOf(repo)).toBe(onMain);
 
     const onWork = await commitOn("work", "a\nwork\n");
     execFileSync("git", ["-C", repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/work"]);
-    expect((await readRefs(runGit, repo)).main).toBe(onWork);
+    expect(await mainOf(repo)).toBe(onWork);
 
     execFileSync("git", ["-C", repo, "checkout", "-q", "--detach"]);
-    expect((await readRefs(runGit, repo)).main).toBe(onWork);
+    expect(await mainOf(repo)).toBe(onWork);
   });
 
   it("в батче есть чужой хеш — свои коммиты всё равно находятся", async () => {
@@ -338,7 +359,7 @@ describe("чтение git для вкладки «Код»", () => {
     gitCommitAll(repo, "second", "2026-09-11T10:00:00+03:00");
     const second = gitShortHead(repo);
 
-    const commits = await readFixCommits(runGit, repo, { hashes: [first, "deadbee", second, "0123456789abcdef"], mainCommit: null });
+    const commits = await readFixCommits(runGit, repo, { hashes: [first, "deadbee", second, "0123456789abcdef"], mainCommit: gitHead(repo) });
 
     expect([...(commits?.keys() ?? [])].sort()).toEqual([first, second].sort());
     expect(commits?.get(second)?.lines).toBe(1);
@@ -350,7 +371,7 @@ describe("чтение git для вкладки «Код»", () => {
     const alien = Array.from({ length: 20 }, (_, index) => `dead${String(index).padStart(3, "0")}`);
     const counting = countingGit();
 
-    const commits = await readFixCommits(counting.git, repo, { hashes: [own, ...alien], mainCommit: null });
+    const commits = await readFixCommits(counting.git, repo, { hashes: [own, ...alien], mainCommit: gitHead(repo) });
 
     expect([...(commits?.keys() ?? [])]).toEqual([own]);
     expect(counting.processes()).toBeLessThanOrEqual(3);

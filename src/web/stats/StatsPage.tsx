@@ -1,4 +1,5 @@
 import { useRef, type RefObject } from "react";
+import type { Signal } from "../../core/api/contract";
 import { statsTabPath } from "../../core/api/web-paths";
 import { Link, Outlet, useParams } from "react-router";
 import { useProjects, useStatsReport } from "../app/queries";
@@ -18,36 +19,42 @@ export function StatsPage() {
   const { projectId } = useParams();
   const projects = useProjects();
   const signals = useStatsReport("signals", projectId);
-  const { app, core, stats } = useMessages();
+  const { app, core, stats, layout } = useMessages();
   const scopeName = projectId === undefined ? stats.projects : projectNameOf(projects.data, projectId);
   const heading = stats.heading(scopeName);
   const active = useStatsTab() ?? STATS_TABS[0];
   const pending = usePendingStatsTab(projectId);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
-  const docTitle = stats.docTitle(active.key === "overview" ? heading : `${stats.tabs[active.key]} · ${heading}`);
+  const docTitle = app.docTitle(active.key === "overview" ? heading : `${stats.tabs[active.key]} · ${heading}`);
 
   useDocumentTitle(docTitle);
 
   const alerts = signals.data?.signals ?? [];
+  const showAlerts = signals.isError || alerts.length > 0;
 
   return (
     <main id="content" tabIndex={-1} className={styles.page} data-quiet-scrollbar aria-busy={pending !== undefined || undefined}>
       <div className={styles.body}>
         <PageHeading ref={headingRef}>{heading}</PageHeading>
         {projectId === undefined && projects.data !== undefined && <p className={styles.scopeNote}>{scopeNote(projects.data, app)}</p>}
-        {alerts.length > 0 && (
-          <Notice as="div" className={styles.signals} role="status" aria-labelledby="stats-signals-heading">
-            <strong id="stats-signals-heading" className={styles.signalsTitle}>
-              {stats.alerts}
-            </strong>
-            <ul>
-              {alerts.map((signal) => (
-                <li key={signal.kind}>{core.signal(signal)}</li>
-              ))}
-            </ul>
-          </Notice>
-        )}
+        <Notice as="div" className={styles.signals} role="status" shown={showAlerts} aria-labelledby={showAlerts ? "stats-signals-heading" : undefined}>
+          {showAlerts && (
+            <>
+              <strong id="stats-signals-heading" className={styles.signalsTitle}>
+                {stats.alerts}
+              </strong>
+              {signals.isError && <p>{layout.signalsUnavailable}</p>}
+              {alerts.length > 0 && (
+                <ul>
+                  {alerts.map((signal) => (
+                    <li key={signalKey(signal)}>{core.signal(signal)}</li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </Notice>
         <nav className={styles.tabs} aria-label={stats.tabsLabel}>
           {STATS_TABS.map((tab) => (
             <Link
@@ -64,4 +71,8 @@ export function StatsPage() {
       </div>
     </main>
   );
+}
+
+function signalKey(signal: Signal): string {
+  return signal.kind === "noisy-check" ? `${signal.kind}:${signal.params.evidence}:${signal.params.method}` : signal.kind;
 }

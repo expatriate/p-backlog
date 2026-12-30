@@ -1,11 +1,12 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router";
+import { formatWhole } from "../../core/i18n/format";
 import type { ProjectView } from "../../core/api/contract";
 import { useProjects } from "../app/queries";
 import { RequestFailure } from "../app/RequestFailure";
 import { useFailureKeptWhileRefetching } from "../app/use-failure-kept-while-refetching";
 import { scopeNote } from "../app/scope";
-import { useMessages } from "../i18n";
+import { useLanguage, useMessages } from "../i18n";
 import { NO_VALUE } from "../labels";
 import { cx } from "../ui/cx";
 import { IconButton } from "../ui/IconButton";
@@ -78,13 +79,14 @@ export function ProjectsScope({ projectId, scopePath, search }: ProjectsScopePro
 
 function ScopeOpenCount({ count }: { count: number | undefined }) {
   const { layout } = useMessages();
+  const language = useLanguage();
   return (
     <span className={rows.count}>
       {count === undefined ? (
         NO_VALUE
       ) : (
         <>
-          <span className={styles.number}>{count}</span> {layout.taskWord(count)}
+          <span className={styles.number}>{formatWhole(language, count)}</span> {layout.taskWord(count)}
         </>
       )}
     </span>
@@ -107,15 +109,23 @@ function ProjectList({ projects, scopePath, search, onDeleted }: ProjectListProp
 type ProjectRowProps = { to: string; search: string; project: ProjectView; onDeleted: () => void };
 
 function ProjectRow({ to, search, project, onDeleted }: ProjectRowProps) {
+  const { layout } = useMessages();
+  const language = useLanguage();
+  const countId = useId();
   return (
     <li className={cx(rows.item, styles.row, !project.active && rows.muted)}>
       <ProjectCheckbox project={project} />
-      <NavLink to={{ pathname: to, search }} aria-current="true" className={cx(styles.rowLink)}>
+      <NavLink aria-describedby={countId} to={{ pathname: to, search }} aria-current="true" className={cx(styles.rowLink)}>
         <span className={rows.name} title={project.name}>
           {project.name}
         </span>
       </NavLink>
-      <span className={rows.count}>{project.openTasks}</span>
+      <span className={rows.count} aria-hidden="true">
+        {formatWhole(language, project.openTasks)}
+      </span>
+      <span id={countId} hidden>
+        {layout.openTasks(project.openTasks)}
+      </span>
       <ProjectDeleteButton project={project} taskCount={project.taskCount} onDeleted={onDeleted} />
     </li>
   );

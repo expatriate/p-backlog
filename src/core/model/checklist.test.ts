@@ -24,6 +24,11 @@ describe("checklistItems", () => {
     expect(toggleChecklistItem(body, 0)).toBe("- [x] \n  продолжение\n- [x] готово");
   });
 
+  it("инлайн-код в тройных кавычках не открывает и не закрывает блок кода", () => {
+    const body = ["```code``` текст", "- [ ] шаг", "```md", "```code``` текст", "- [ ] пример", "```", "- [x] готово"].join("\n");
+    expect(checklistItems(body).map((item) => item.text)).toEqual(["шаг", "готово"]);
+  });
+
   it("не считает пунктами строки внутри ~~~ блока", () => {
     expect(checklistItems("~~~\n- [ ] x\n~~~\n- [ ] y")).toEqual([{ line: 3, checked: false, text: "y" }]);
   });

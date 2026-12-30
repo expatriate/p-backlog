@@ -14,7 +14,16 @@ export function ProjectCheckbox({ project }: { project: Project }) {
   return (
     <>
       <label className={styles.checkbox}>
-        <input type="checkbox" checked={project.active} aria-label={layout.checkboxLabel(project.name)} onChange={(event) => setActive.mutate({ id: project.id, active: event.target.checked })} />
+        <input
+          type="checkbox"
+          checked={setActive.isPending ? setActive.variables.active : project.active}
+          aria-busy={setActive.isPending || undefined}
+          aria-disabled={setActive.isPending || undefined}
+          aria-label={layout.checkboxLabel(project.name)}
+          onChange={(event) => {
+            if (!setActive.isPending) setActive.mutate({ id: project.id, active: event.target.checked });
+          }}
+        />
       </label>
       <ActionFailure className={styles.error} action={layout.setActiveFailed(setActive.variables?.active ?? false)} error={setActive.error} />
     </>
@@ -31,10 +40,25 @@ export function ProjectDeleteButton({ project, taskCount, onDeleted }: ProjectDe
 
   return (
     <>
-      <IconButton ref={deleteButton} label={layout.deleteButtonLabel(project.name)} tone="danger" className={styles.delete} title={layout.deleteButtonTitle} onClick={() => setConfirming(true)}>
-        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.2h5.8l.6-8.2" />
-        </svg>
+      <IconButton
+        ref={deleteButton}
+        label={layout.deleteButtonLabel(project.name)}
+        aria-busy={deleteProject.isPending || undefined}
+        aria-disabled={deleteProject.isPending || undefined}
+        tone="danger"
+        className={styles.delete}
+        title={deleteProject.isPending ? layout.deletingProject(project.name) : layout.deleteButtonTitle}
+        onClick={() => {
+          if (!deleteProject.isPending) setConfirming(true);
+        }}
+      >
+        {deleteProject.isPending ? (
+          "…"
+        ) : (
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.2h5.8l.6-8.2" />
+          </svg>
+        )}
       </IconButton>
       <ActionFailure className={styles.error} action={layout.deleteFailed} error={deleteProject.error} />
       <ConfirmDialog

@@ -1,12 +1,21 @@
 export const ID_PATTERN = /^[A-Z][A-Z0-9]{0,9}-[1-9]\d*$/;
 export const PREFIX_PATTERN = /^[A-Z][A-Z0-9]{0,9}$/;
 
-export type ParsedId = { prefix: string; number: number };
+type ParsedId = { prefix: string; number: number };
 
 export function parseId(id: string): ParsedId | null {
   if (!ID_PATTERN.test(id)) return null;
   const separator = id.lastIndexOf("-");
   return { prefix: id.slice(0, separator), number: Number(id.slice(separator + 1)) };
+}
+
+export function maxNumberWithPrefix(ids: Iterable<string>, prefix: string): number {
+  let highest = 0;
+  for (const id of ids) {
+    const parsed = parseId(id);
+    if (parsed?.prefix === prefix) highest = Math.max(highest, parsed.number);
+  }
+  return highest;
 }
 
 export function formatId(prefix: string, number: number): string {

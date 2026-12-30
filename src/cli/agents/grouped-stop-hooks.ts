@@ -33,14 +33,16 @@ type StopGroup = z.infer<typeof stopGroupSchema>;
 
 type GroupedConfig = z.infer<typeof groupedConfigSchema>;
 
-type StopHookSlots = { lists: unknown[][]; append: (hook: object) => void };
+type StopHookSlots = { lists: unknown[][]; append: (hook: object) => void; removeEmpty?: () => void };
 
 function refreshOurHook(lists: unknown[][], hook: object, { isOurs, isCurrent }: OurHook): "exists" | "updated" | "missing" {
   const ours = lists.flatMap((list) => list.flatMap((entry, index) => (isOurs(entry) ? [{ list, index, entry }] : [])));
-  if (ours.some(({ entry }) => isCurrent(entry))) return "exists";
-  const stale = ours[0];
-  if (stale === undefined) return "missing";
-  stale.list[stale.index] = { ...(stale.entry as object), ...hook };
+  const current = ours.find(({ entry }) => isCurrent(entry));
+  if (current && ours.length === 1) return "exists";
+  const keep = current ?? ours[0];
+  if (!keep) return "missing";
+  if (!current) keep.list[keep.index] = { ...(keep.entry as object), shell: undefined, ...hook };
+  for (const slot of ours.toReversed()) if (slot !== keep) slot.list.splice(slot.index, 1);
   return "updated";
 }
 
@@ -51,6 +53,7 @@ export async function addStopHookIn<T>(file: ConfigFile, schema: z.ZodType<T>, s
   const refreshed = refreshOurHook(slots.lists, hook, ourHook);
   if (refreshed === "exists") return "exists";
   if (refreshed === "missing") slots.append(hook);
+  else slots.removeEmpty?.();
   const written = await writeJsonConfig(file, read.config);
   if (isFailure(written)) return written;
   return refreshed === "missing" ? "added" : "updated";
@@ -69,10 +72,17 @@ export function addGroupedStopHook(file: ConfigFile, hook: object, ourHook: OurH
 }
 
 function groupedSlots(config: GroupedConfig): StopHookSlots {
-  config.hooks ??= {};
-  config.hooks.Stop ??= [];
-  const stopGroups = config.hooks.Stop;
-  return { lists: stopGroups.flatMap((group) => (group.hooks === undefined ? [] : [group.hooks])), append: (hook) => stopGroups.push({ hooks: [hook] }) };
+  const hooks = (config.hooks ??= {});
+  const stopGroups = (hooks.Stop ??= []);
+  const lists = stopGroups.flatMap((group) => (group.hooks?.length ? [group.hooks] : []));
+  return {
+    lists,
+    append: (hook) => stopGroups.push({ hooks: [hook] }),
+    removeEmpty: () => {
+      const removed = new Set(lists.filter((list) => list.length === 0));
+      hooks.Stop = stopGroups.filter((group) => !group.hooks || !removed.has(group.hooks));
+    },
+  };
 }
 
 export function removeGroupedStopHook(file: ConfigFile, isOurs: IsOurHook): Promise<HookRemoveResult> {

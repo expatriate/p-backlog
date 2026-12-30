@@ -3,8 +3,9 @@ import { build } from "esbuild";
 import globals from "globals";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
+import duplicateCheck from "./.jscpd.json" with { type: "json" };
 
-const TESTS = ["src/**/*.test.ts", "src/**/*.test.tsx", "src/**/testing/**"];
+const TESTS = duplicateCheck.ignore;
 const SOURCES = ["src/**/*.ts", "src/**/*.tsx"];
 const WEB_ROOT = "src/web";
 const WEB = [`${WEB_ROOT}/**/*.ts`, `${WEB_ROOT}/**/*.tsx`];
@@ -105,8 +106,8 @@ export default tseslint.config(
     },
   },
   {
-    files: [...SOURCES, "tests/**/*.ts"],
-    languageOptions: { parserOptions: { projectService: true } },
+    files: [...SOURCES, "tests/**/*.ts", "scripts/**/*.ts", "*.config.{ts,js,mjs}"],
+    languageOptions: { parserOptions: { projectService: { allowDefaultProject: ["*.config.js", "*.config.mjs"] } } },
     rules: {
       "@typescript-eslint/no-floating-promises": "error",
       "@typescript-eslint/no-misused-promises": "error",

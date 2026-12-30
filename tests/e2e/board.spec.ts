@@ -15,7 +15,7 @@ function column(page: Page, status: string): Locator {
 }
 
 async function openBoardWith(page: Page, path: string, titles: readonly string[]): Promise<void> {
-  await rm(projectDir, { recursive: true, force: true });
+  await rm(projectDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   await writeServedProject(page.request, projectDir, {
     prefix: "BRD",
     tasks: titles.map((title, index) => ({ id: `BRD-${index + 1}`, fields: { title, status: "backlog", created: createdInOrder(index) } })),
@@ -108,6 +108,21 @@ test("сервер отказал — карточка возвращается 
   await expect(page.getByRole("alert").filter({ hasText: "Не удалось перенести BRD-1" })).toContainText(DISK_ERROR);
   await expect(column(page, "в беклоге").getByRole("link", { name: "Не сохранится" })).toBeVisible();
   expect(await statusOnDisk("BRD-1")).toBe("backlog");
+});
+
+test("после отказа переноса с клавиатуры фокус возвращается на карточку", async ({ page }) => {
+  const held: PromiseWithResolvers<void> = Promise.withResolvers();
+  await routeTaskPatch(page, "BRD-1", async (route) => {
+    await held.promise;
+    await failWithDiskError(route);
+  });
+  await openBoardWith(page, "/p/board?view=board", ["Вернуть фокус"]);
+  const original = column(page, "в беклоге").getByRole("link", { name: "Вернуть фокус" });
+  await moveRightWithKeyboard(page, original, "BRD-1");
+  await expect(column(page, "в работе").getByRole("link", { name: "Вернуть фокус" })).toBeVisible();
+  held.resolve();
+
+  await expect(original).toBeFocused();
 });
 
 test("ошибка переноса уходит вместе с уведомлением, а не висит над колонками до следующего переноса", async ({ page }) => {

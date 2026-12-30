@@ -5,7 +5,7 @@ import { epicDoneClosure, planEpicClosing, planEpicReopening, type Closure } fro
 import type { Task, TaskStatus } from "../model/types";
 import { indexOfLoaded, type LoadedBacklog } from "../store/load";
 import { referenceCleanup } from "../store/references";
-import { statusToReopen, updateTaskInIndex, type TaskChanges } from "../store/update";
+import { readStatusToReopen, updateTaskInIndex, type TaskChanges } from "../store/update";
 import type { WriteContext } from "../store/write-context";
 import type { UpdateTaskFailure } from "../store/write-result";
 import type { AnchorPlan } from "./candidates";
@@ -72,7 +72,7 @@ async function epicStatusFixes(loaded: LoadedBacklog, inScope: (projectId: strin
   ]);
   const reopenable = planEpicReopening(loaded.tasks).filter(({ epic }) => inScope(epic.projectId));
   const reopening = await Promise.all(
-    reopenable.map(async ({ epic, childIds }): Promise<[string, EpicStatusFix]> => [epic.id, { status: await statusToReopen(epic), done: { kind: "epic-reopened", taskId: epic.id, childIds } }]),
+    reopenable.map(async ({ epic, childIds }): Promise<[string, EpicStatusFix]> => [epic.id, { status: await readStatusToReopen(epic), done: { kind: "epic-reopened", taskId: epic.id, childIds } }]),
   );
   return new Map([...closing, ...reopening]);
 }

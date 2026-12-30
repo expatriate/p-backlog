@@ -8,6 +8,7 @@ import { Button } from "../ui/Button";
 import { cx } from "../ui/cx";
 import type { SaveOutcome } from "../ui/save-outcome";
 import { useRestoreFocus } from "../ui/use-restore-focus";
+import { usePendingValue } from "./use-pending-value";
 import type { BodyEditorView } from "./use-task-saving";
 import styles from "./TaskBody.module.css";
 
@@ -16,15 +17,14 @@ export type TaskBodyProps = {
   editor: BodyEditorView;
   onEdit: (draft: string) => void;
   onCloseEditor: () => void;
-  onToggleLine: (line: number) => void;
-  onSave: (body: string) => Promise<SaveOutcome>;
+  onCheck: (item: ChecklistItem, checked: boolean) => Promise<SaveOutcome>;
 };
 
-type Checklist = { items: ChecklistItem[]; onToggleLine: (line: number) => void };
+type Checklist = { items: ChecklistItem[]; onCheck: TaskBodyProps["onCheck"] };
 
 const EDITOR_ROWS = 16;
 
-const ChecklistContext = createContext<Checklist>({ items: [], onToggleLine: () => undefined });
+const ChecklistContext = createContext<Checklist>({ items: [], onCheck: () => Promise.resolve({ kind: "failed" }) });
 
 const InsideCodeBlock = createContext(false);
 
@@ -33,19 +33,28 @@ const MARKDOWN_COMPONENTS: Components = { a: MarkdownLink, table: MarkdownTable,
 const MARKDOWN_BLOCK_TYPES = new Set<ReactElement["type"]>(["p", "ul", "ol", "blockquote", "hr", "h1", "h2", "h3", "h4", "h5", "h6", MarkdownPre, MarkdownTable]);
 
 const WEB_PATH = /^\/(?!\/)/;
+const SERVER_PATH = /^\/(?:api|assets)(?:[/?#]|$)|^\/[^?#]*\.[\w-]+(?:[?#]|$)/;
 const HTTP_URL = /^https?:/i;
 const ANCHOR_OR_MAILTO = /^(#|mailto:)/i;
 
-export function TaskBody({ body, editor, onEdit, onCloseEditor, onToggleLine, onSave }: TaskBodyProps) {
+export function TaskBody({ body, editor, onEdit, onCloseEditor, onCheck }: TaskBodyProps) {
   const { ui, task: taskMessages } = useMessages();
   const items = useMemo(() => checklistItems(body), [body]);
   const markdown = useMemo(
     () => (
-      <Markdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        remarkRehypeOptions={{
+          footnoteLabel: taskMessages.footnotes,
+          footnoteLabelProperties: { className: ["visually-hidden"] },
+          footnoteBackLabel: (index, repeat) => taskMessages.footnoteBack(String(index + 1) + (repeat > 1 ? "-" + repeat : "")),
+        }}
+        components={MARKDOWN_COMPONENTS}
+      >
         {body}
       </Markdown>
     ),
-    [body],
+    [body, taskMessages],
   );
   const editButton = useRef<HTMLButtonElement>(null);
   const editorBox = useRef<HTMLDivElement>(null);
@@ -56,17 +65,16 @@ export function TaskBody({ body, editor, onEdit, onCloseEditor, onToggleLine, on
     onCloseEditor();
   };
 
-  const save = async (text: string) => {
-    if ((await onSave(text)).kind === "saved") closeEditor();
-  };
-
   if (editor.phase !== "closed") {
+    const save = async () => {
+      if ((await editor.save()).kind === "saved") restoreFocusOnClose();
+    };
     const saving = editor.phase === "saving";
     return (
       <div ref={editorBox} className={styles.editor}>
-        <textarea autoFocus value={editor.text} readOnly={saving} rows={EDITOR_ROWS} aria-label={taskMessages.description} onChange={(event) => onEdit(event.target.value)} />
+        <textarea autoFocus value={editor.text} aria-busy={saving} rows={EDITOR_ROWS} aria-label={taskMessages.description} onChange={(event) => onEdit(event.target.value)} />
         <div className={styles.editorActions}>
-          <Button variant="primary" busy={saving} onClick={() => void save(editor.text)}>
+          <Button variant="primary" busy={saving} onClick={() => void save()}>
             {saving ? taskMessages.saving : taskMessages.save}
           </Button>
           <Button busy={saving} onClick={closeEditor}>
@@ -80,7 +88,7 @@ export function TaskBody({ body, editor, onEdit, onCloseEditor, onToggleLine, on
   return (
     <div className={styles.body}>
       <div className={styles.markdown}>
-        <ChecklistContext value={{ items, onToggleLine }}>{markdown}</ChecklistContext>
+        <ChecklistContext value={{ items, onCheck }}>{markdown}</ChecklistContext>
       </div>
       <Button ref={editButton} className={styles.edit} onClick={() => onEdit(body)}>
         {taskMessages.editDescription}
@@ -91,7 +99,7 @@ export function TaskBody({ body, editor, onEdit, onCloseEditor, onToggleLine, on
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- node must not reach the DOM as an attribute
 function MarkdownLink({ node, href = "", ...props }: ComponentProps<"a"> & ExtraProps) {
-  if (WEB_PATH.test(href)) return <Link {...props} to={href} />;
+  if (WEB_PATH.test(href)) return SERVER_PATH.test(href) ? <a {...props} href={href} /> : <Link {...props} to={href} />;
   if (HTTP_URL.test(href)) return <a {...props} href={href} target="_blank" rel="noreferrer" />;
   if (ANCHOR_OR_MAILTO.test(href)) return <a {...props} href={href} />;
   return <>{props.children}</>;
@@ -130,16 +138,25 @@ function MarkdownCode({ className, children }: ComponentProps<"code">) {
   return <code className={cx(!inBlock && "inline-code", className)}>{children}</code>;
 }
 
-function MarkdownItem({ node, children }: ComponentProps<"li"> & ExtraProps) {
-  const { items, onToggleLine } = useContext(ChecklistContext);
+function MarkdownItem({ node, children, id }: ComponentProps<"li"> & ExtraProps) {
+  const { items, onCheck } = useContext(ChecklistContext);
   const line = (node?.position?.start.line ?? 0) - 1;
   const item = items.find((candidate) => candidate.line === line);
-  if (!item) return <li>{children}</li>;
+  if (!item) return <li id={id}>{children}</li>;
+  return (
+    <ChecklistRow key={item.line + ":" + item.text} item={item} onCheck={onCheck}>
+      {children}
+    </ChecklistRow>
+  );
+}
+
+function ChecklistRow({ item, onCheck, children }: { item: ChecklistItem; onCheck: TaskBodyProps["onCheck"]; children: ReactNode }) {
+  const mark = usePendingValue(item.checked, (checked) => onCheck(item, checked));
   const { label, continuation } = checkItemParts(children);
   return (
     <li className={styles.checkItem}>
       <label>
-        <input type="checkbox" checked={item.checked} aria-label={hasMarkdownContent(label) ? undefined : item.text} onChange={() => onToggleLine(item.line)} />
+        <input type="checkbox" checked={mark.value} aria-label={hasMarkdownContent(label) ? undefined : item.text} onChange={(event) => void mark.change(event.target.checked)} />
         <span>{label}</span>
       </label>
       {hasMarkdownContent(continuation) && <div className={styles.continuation}>{continuation}</div>}

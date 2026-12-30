@@ -1,4 +1,4 @@
-import type { Candidate } from "../core/check/candidates";
+import type { ReportedCandidate } from "../core/check/candidates";
 import type { Language } from "../core/i18n/language";
 import { hookMessage } from "../core/hook-signature";
 import { briefEvidence } from "./candidate-format";
@@ -6,9 +6,9 @@ import { cliMessages, type CliMessages } from "./messages";
 
 export const STOP_REASON_LIMIT = 500;
 
-export type StopReason = { text: string; namedTaskIds: readonly string[] };
+export type StopReason = { text: string; named: readonly ReportedCandidate[] };
 
-export function stopReason(language: Language, projectId: string, candidates: readonly Candidate[]): StopReason {
+export function stopReason(language: Language, projectId: string, candidates: readonly ReportedCandidate[]): StopReason {
   const cli = cliMessages(language);
   const text = (named: readonly NamedCandidate[]) =>
     compose(
@@ -20,15 +20,15 @@ export function stopReason(language: Language, projectId: string, candidates: re
     );
   const named: NamedCandidate[] = [];
   for (const candidate of candidates) {
-    const next = { id: candidate.task.id, item: briefEvidence(cli, candidate) };
+    const next = { candidate, item: briefEvidence(cli, candidate) };
     if (text([...named, next]).length <= STOP_REASON_LIMIT) named.push(next);
   }
   const [first] = candidates;
-  if (named.length === 0 && first !== undefined) named.push({ id: first.task.id, item: first.task.id });
-  return { text: text(named), namedTaskIds: named.map(({ id }) => id) };
+  if (named.length === 0 && first !== undefined) named.push({ candidate: first, item: first.task.id });
+  return { text: text(named), named: named.map(({ candidate }) => candidate) };
 }
 
-type NamedCandidate = { id: string; item: string };
+type NamedCandidate = { candidate: ReportedCandidate; item: string };
 
 function compose(language: Language, cli: CliMessages, projectId: string, shown: readonly string[], hidden: number): string {
   const more = hidden > 0 ? cli.stopReasonMore(hidden) : "";

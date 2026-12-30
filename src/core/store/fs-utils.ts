@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto";
 import { constants, readFileSync, realpathSync, type Dirent, type Stats } from "node:fs";
-import { access, lstat, open, readdir, readFile, readlink, rm, stat, type FileHandle } from "node:fs/promises";
+import { access, lstat, open, readdir, readFile, readlink, realpath, rm, stat, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { hasAnyErrorCode, hasErrorCode, type PathErrorHandler } from "../errors";
-import { sum } from "../numbers";
 
 export function contentVersion(text: string): string {
   return createHash("sha1").update(text).digest("hex");
@@ -138,7 +137,7 @@ type RemovalOutcome = "removed" | "already-gone" | "changed";
 export async function removeIfUnchanged(path: string, version: string): Promise<RemovalOutcome> {
   const text = await readTextOrNull(path);
   if (text === null) return "already-gone";
-  if (contentVersion(text) !== version) return "changed";
+  if (contentVersion(text) !== version || (await lstatOrNull(path))?.isSymbolicLink()) return "changed";
   await rm(path, { force: true });
   return "removed";
 }
@@ -155,13 +154,17 @@ export async function listDir(path: string, { recursive = false }: { recursive?:
 
 type EntryKind = "file" | "directory" | "link-unreachable" | "other";
 
-export type ListedEntry = { name: string; kind: EntryKind };
+export type ListedEntry = { name: string; kind: EntryKind; linked: boolean };
 
 export async function listDirFollowingLinks(path: string): Promise<ListedEntry[]> {
-  return Promise.all((await listDir(path)).map(async (entry) => ({ name: entry.name, kind: await kindFollowingLink(entry) })));
+  return Promise.all((await listDir(path)).map(async (entry) => ({ name: entry.name, kind: await kindFollowingLink(entry), linked: entry.isSymbolicLink() })));
 }
 
 const UNREACHABLE_LINK_CODES = [...NO_FILE_CODES, "ELOOP", "EACCES", "EPERM"];
+
+export function directoryTarget(path: string): Promise<string | null> {
+  return nullWhenMissing(realpath(path), UNREACHABLE_LINK_CODES);
+}
 
 async function kindFollowingLink(entry: Dirent): Promise<EntryKind> {
   if (!entry.isSymbolicLink()) return kindOf(entry);
@@ -183,7 +186,6 @@ function kindOf(entry: Dirent | Stats): EntryKind {
 
 const BLOCKED_RETRY_DELAYS_MS = [10, 20, 40, 80, 160, 320, 640, 1000, 1000, 1000, 1000];
 
-export const BLOCKED_RETRIES_TOTAL_MS = sum(BLOCKED_RETRY_DELAYS_MS);
 const BLOCKED_CODES = ["EPERM", "EACCES", "EBUSY"];
 
 // Windows refuses to rename over or unlink a file while another handle (a watcher's read, antivirus) keeps it open.

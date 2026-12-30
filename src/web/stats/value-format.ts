@@ -16,7 +16,7 @@ export function exactly(text: string): string {
 }
 
 export function wholeFormatter(language: Language): (value: number) => string {
-  return (value) => formatWhole(language, value);
+  return (value) => formatWhole(language, value).replace(/^-/, "−");
 }
 
 export function costValue(language: Language, cost: number | null): string {

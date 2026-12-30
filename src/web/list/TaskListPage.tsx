@@ -20,7 +20,7 @@ import { SavedViews } from "./SavedViews";
 import { Toolbar } from "./Toolbar";
 import { TaskTable } from "./TaskTable";
 import { useSeenTasks } from "./use-seen-tasks";
-import { useSelectedTask } from "./use-selected-task";
+import { useOpenedTask } from "./use-opened-task";
 import { useTaskSelection } from "./use-task-selection";
 import { useTaskListView, type TaskListView } from "./use-task-list-view";
 import { withTagToggled } from "./filter-toggle";
@@ -31,7 +31,7 @@ import styles from "./TaskListPage.module.css";
 const COUNT_ANNOUNCE_DELAY_MS = 500;
 
 export function TaskListPage() {
-  const { list } = useMessages();
+  const { app, list } = useMessages();
   const { projectId, taskId } = useParams();
   const [search, setSearch] = useSearchParams();
   const navigate = useNavigate();
@@ -41,8 +41,9 @@ export function TaskListPage() {
   const listView = useListViewSearch(params, searchKey, setSearch);
   const { layout, onBoard } = listView;
   const listing = useTaskListView(params, projectId);
-  const { selectedTask, gone, missingTaskId } = useSelectedTask(listing.all.tasks, taskId, listing.tasksLoaded);
+  const { openedTask, gone, missingTaskId } = useOpenedTask(listing.all.tasks, taskId, listing.tasksLoaded);
   const { isNew, markSeen } = useSeenTasks(listing.tasksLoaded ? listing.all.tasks : undefined);
+  const boardTasks = useMemo(() => (onBoard ? listing.table.tasks.filter((task) => task.type === "task") : undefined), [onBoard, listing.table.tasks]);
   const visibleIds = useMemo(() => listing.table.tasks.map((task) => task.id), [listing.table.tasks]);
   const loadedIds = useMemo(() => new Set(listing.all.tasks.map((task) => task.id)), [listing.all.tasks]);
   const listAddress = listPath(projectId);
@@ -51,11 +52,11 @@ export function TaskListPage() {
   const keyboardHints = useKeyboardHints();
 
   useEffect(() => {
-    if (selectedTask !== undefined) markSeen(selectedTask);
-  }, [selectedTask, markSeen]);
+    if (openedTask !== undefined) markSeen(openedTask);
+  }, [openedTask, markSeen]);
 
   const viewTitle = viewTitleFor(list, listing.projectName, params.filter.onlyAutoClosed === true);
-  useDocumentTitle(selectedTask === undefined ? list.docTitle(viewTitle) : list.taskDocTitle(selectedTask.id, selectedTask.title));
+  useDocumentTitle(app.docTitle(openedTask === undefined ? viewTitle : `${openedTask.id} · ${openedTask.title}`));
 
   const setParams = (next: ListParams) => setSearch(withLayout(writeListParams(next), layout), { replace: true });
   const heading = useRef<HTMLHeadingElement>(null);
@@ -76,12 +77,12 @@ export function TaskListPage() {
           {listing.content === "table" && keyboardHints && <KeysHint id={keysHintId} onBoard={onBoard} />}
 
           <div className={onBoard ? styles.boardWrap : styles.tableWrap}>
-            <ListStatus view={listing} filter={params.filter} onFilterChange={(filter) => setParams({ ...params, filter })} statusFocus={statusFocus} />
-            {onBoard && (listing.content === "table" || listing.content === "empty") && <TaskBoard tasks={listing.table.tasks} statuses={params.filter.statuses} openedId={selectedTask?.id} />}
+            <ListStatus boardCount={boardTasks?.length} view={listing} filter={params.filter} onFilterChange={(filter) => setParams({ ...params, filter })} statusFocus={statusFocus} />
+            {boardTasks && (listing.content === "table" || listing.content === "empty") && <TaskBoard tasks={boardTasks} statuses={params.filter.statuses} openedId={openedTask?.id} />}
             {listing.content === "table" && !onBoard && (
               <TaskTable
                 {...listing.table}
-                openedId={selectedTask?.id}
+                openedId={openedTask?.id}
                 onSort={(key) => setParams({ ...params, sort: pickSortKey(listing.table.sort, key) })}
                 isNew={isNew}
                 selectedTags={params.filter.tags ?? []}
@@ -94,7 +95,7 @@ export function TaskListPage() {
           {!onBoard && <ListFooter key={listAddress} selection={selection} ref={footer} />}
         </div>
 
-        {selectedTask && <TaskPanel key={selectedTask.id} task={selectedTask} onClose={() => void navigate({ pathname: listAddress, search: searchKey })} gone={gone} />}
+        {openedTask && <TaskPanel key={openedTask.id} task={openedTask} onClose={() => void navigate({ pathname: listAddress, search: searchKey })} gone={gone} />}
       </main>
     </AllTasksProvider>
   );
@@ -179,14 +180,15 @@ function ParseErrorsNote({ parseErrors }: { parseErrors: TasksResponse["errors"]
 
 type ListStatusProps = {
   view: TaskListView;
+  boardCount: number | undefined;
   filter: ListParams["filter"];
   onFilterChange: (filter: ListParams["filter"]) => void;
   statusFocus: ReturnType<typeof useStatusFocus>;
 };
 
-function ListStatus({ view: { content, settled, request, empty, table }, filter, onFilterChange, statusFocus: { status, keepFocus } }: ListStatusProps) {
+function ListStatus({ boardCount, view: { content, settled, request, empty, table }, filter, onFilterChange, statusFocus: { status, keepFocus } }: ListStatusProps) {
   const { list } = useMessages();
-  const shownCount = table.tasks.length;
+  const shownCount = boardCount ?? table.tasks.length;
   const announcedCount = useSettledValue(settled ? shownCount : null, COUNT_ANNOUNCE_DELAY_MS) ?? shownCount;
   const retry = () => {
     keepFocus();
@@ -203,7 +205,7 @@ function ListStatus({ view: { content, settled, request, empty, table }, filter,
       {content === "unknownProject" && <p>{list.unknownProject}</p>}
       {content === "unparsedProject" && <p>{list.unparsedProject}</p>}
       {content === "empty" && <EmptyList {...empty} filter={filter} onFilterChange={changeFilter} />}
-      {settled && <p>{list.taskCount(announcedCount)}</p>}
+      {settled && <p>{boardCount === undefined ? list.taskCount(announcedCount) : list.boardCount(announcedCount)}</p>}
     </PageHint>
   );
 }

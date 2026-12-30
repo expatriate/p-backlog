@@ -41,9 +41,9 @@ export function SidePanel({ label, heading, onClose, className, children }: Side
     };
     document.addEventListener("pointerdown", closeOnOutsidePointer);
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       if (event.target instanceof HTMLElement && event.target.closest(FORM_FIELDS)) {
-        drawer?.focus();
+        if (drawer?.contains(event.target)) drawer.focus();
         return;
       }
       close.current();

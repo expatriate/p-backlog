@@ -35,7 +35,8 @@ import { createJournalSources } from "./journal-sources";
 import { serverMessages, type ServerMessages } from "./messages";
 import { createTtlCache } from "./ttl-cache";
 import { createRevisions } from "./revisions";
-import { createChangeHub, createSnapshotCache, type ChangeHub, type IndexedBacklog } from "./snapshot-cache";
+import { createChangeHub, type ChangeHub } from "./change-hub";
+import { createSnapshotCache, type IndexedBacklog } from "./snapshot-cache";
 import { createStatsApi, type GraphHealthOf, type StatsServices } from "./stats-api";
 
 export type ApiOptions = { root: string; readLanguage: () => Promise<Language>; changes: ChangeFeed; now: () => Date; home: string; statsServices: StatsServices };

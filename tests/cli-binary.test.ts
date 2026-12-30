@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vites
 import { freePort } from "../src/cli/testing/free-port";
 import { HOOK_STOP_COMMAND, HOOK_STOP_EVENT } from "../src/core/hook-signature";
 import { readRuns } from "../src/core/store/testing/runs";
-import { makeGitRepo, makeTempDir } from "../src/core/store/testing/temp-dirs";
+import { gitCommitAll, makeGitRepo, makeTempDir, writeFiles } from "../src/core/store/testing/temp-dirs";
 import { isolatedHomeEnv } from "./isolated-process";
 
 const buildDir = join(import.meta.dirname, "../dist", `test-${process.pid}`);
@@ -14,11 +14,29 @@ const cli = join(buildDir, "cli.js");
 const PROCESS_SPAWNING_TEST_TIMEOUT_MS = 20_000;
 
 beforeAll(() => {
-  execFileSync("node", ["scripts/build-node.mjs", "--outdir", buildDir], { cwd: join(import.meta.dirname, "..") });
+  execFileSync(process.execPath, ["scripts/build-node.mjs", "--outdir", buildDir], { cwd: join(import.meta.dirname, "..") });
 }, 60_000);
 afterAll(() => rm(buildDir, { recursive: true, force: true }));
 
 describe("собранный бинарник backlog", { timeout: PROCESS_SPAWNING_TEST_TIMEOUT_MS }, () => {
+  it("не выводит ExperimentalWarning SQLite ни до загрузки графа кода, ни при проверке задачи с исходником", async () => {
+    const home = await makeTempDir();
+    const env = { ...isolatedHomeEnv(home), LC_ALL: "en_US.UTF-8" };
+    const repo = await makeGitRepo(home, "demo-app");
+    await writeFiles(repo, { "src/a.ts": "1\n" });
+    gitCommitAll(repo, "init", new Date().toISOString());
+    const run = (args: string[], input?: string) => {
+      const result = spawnSync(process.execPath, [cli, ...args], { cwd: repo, env, input, encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).not.toContain("ExperimentalWarning");
+      return result.stdout;
+    };
+
+    expect(JSON.parse(run(["list", "--all-projects", "--json"]))).toEqual([]);
+    expect(run(["new", "--category", "bug", "--title", "Task with source", "--source", "src/a.ts:1"], "Body\n")).toMatch(/^DA-1 /);
+    expect(JSON.parse(run(["check", "--all-projects", "--json"]))).toMatchObject({ problems: [], candidates: [] });
+  });
+
   it("создаёт задачу из stdin, показывает её и меняет статус", async () => {
     const home = await makeTempDir();
     const repo = await makeGitRepo(home, "demo-app");

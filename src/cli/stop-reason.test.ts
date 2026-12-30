@@ -24,21 +24,22 @@ describe("stopReason", () => {
   it("укладывается в лимит Claude Code и говорит, сколько задач не поместилось", () => {
     const candidates = Array.from({ length: 30 }, (_, index) => changed(`SPA-${index + 1}`, `src/features/module-${index}/very-long-file-name.ts`));
 
-    const { text: reason, namedTaskIds } = stopReason("ru", "spa", candidates);
+    const { text: reason, named } = stopReason("ru", "spa", candidates);
 
     expect(reason.length).toBeLessThanOrEqual(STOP_REASON_LIMIT);
     expect(reason).toMatch(/SPA-1 \(изменён .*; SPA-\d+ \(изменён [^)]+\) и ещё \d+\. Перепроверь/);
     const namedInText = reason.match(/SPA-\d+(?= \()/g) ?? [];
     expect(reason).toContain(`и ещё ${30 - namedInText.length}.`);
-    expect(namedTaskIds).toEqual(namedInText);
+    expect(named.map((candidate) => candidate.task.id)).toEqual(namedInText);
   });
 
   it("задача со слишком длинной уликой не прячет короткие, а если не влезает ничего, названа хотя бы первая", () => {
     const huge = changed("SPA-1", `src/${"x".repeat(STOP_REASON_LIMIT)}.ts`);
 
-    expect(stopReason("ru", "spa", [huge, changed("SPA-2", "src/a.ts")]).namedTaskIds).toEqual(["SPA-2"]);
+    const small = changed("SPA-2", "src/a.ts");
+    expect(stopReason("ru", "spa", [huge, small]).named).toEqual([small]);
     const alone = stopReason("ru", "spa", [huge]);
-    expect(alone.namedTaskIds).toEqual(["SPA-1"]);
+    expect(alone.named).toEqual([huge]);
     expect(alone.text).toContain("— SPA-1. Перепроверь");
   });
 

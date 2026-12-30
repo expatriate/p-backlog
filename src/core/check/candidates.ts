@@ -2,9 +2,10 @@ import type { CheckMethod, DuplicateMatch } from "../journal/events";
 import type { Task } from "../model/types";
 import { anchorOf, findIntactLines, findMoved, isAnchorFor, windowMatches } from "./anchor";
 import type { CheckFix } from "./findings";
-import type { BranchHistory, Commit, RepoFacts } from "./repo-facts";
+import { branchesOf, type BranchHistory, type Commit, type RepoFacts } from "./repo-facts";
+import type { TaskBases } from "./task-base";
 import { reviewMark } from "./reviewed-task";
-import { changesSinceMark, commitsAfter, type SourceHistory } from "./source-commits";
+import { changesSinceMark, type SourceHistory } from "./source-commits";
 import { hasLines, isWithin, lineSuffix, sourcePath } from "../model/source";
 
 export type TaskRef = { id: string; title: string };
@@ -17,13 +18,15 @@ export type MissingSource = { kind: "source-missing"; task: TaskRef; path: strin
 
 export type Candidate = MissingSource | SourceChange | { kind: "duplicate"; task: TaskRef; other: TaskRef; match: DuplicateMatch };
 
-export type ChangeContext = { source?: string; problem?: string; snippet?: string; codeState?: string; diff?: string; diffOmittedLines?: number };
+export type ChangeContext = { source?: string; problem?: string; snippet?: string; diff?: string; diffOmittedLines?: number };
 
-export type ReportedCandidate = Candidate | (SourceChange & ChangeContext);
+export const CODE_STATE = Symbol("codeState");
+
+export type ReportedCandidate = (Candidate | (SourceChange & ChangeContext)) & { [CODE_STATE]?: string };
 
 export type AnchorPlan = { id: string; changes: { source?: string; anchor: string }; moved?: CheckFix };
 
-export type CodeReview = { candidates: Candidate[]; plans: AnchorPlan[] };
+export type CodeReview = { task: Task; candidate: Candidate | undefined; plan: AnchorPlan | undefined };
 
 export type KnownCommits = ReadonlyMap<string, ReadonlySet<string>>;
 
@@ -41,40 +44,45 @@ export function anchorStates(tasks: readonly Task[], facts: RepoFacts): AnchorSt
   return new Map(tasks.map((task) => [task.id, anchorState(task, facts)]));
 }
 
-export function codeReview(tasks: readonly Task[], history: SourceHistory, knownCommits: KnownCommits, anchors: AnchorStates): CodeReview {
-  const reviewed = tasks.map((task) => ({ task, anchor: anchors.get(task.id) ?? anchorState(task, history.facts) }));
-  const candidates = reviewed.flatMap(({ task, anchor }) => codeCandidate(task, anchor, history, knownCommits.get(task.id)));
-  const plans = reviewed.flatMap(({ task, anchor }) => anchorPlan(task, anchor, history.facts));
-  return { candidates, plans };
+export function codeReview(tasks: readonly Task[], history: SourceHistory, anchors: AnchorStates): CodeReview[] {
+  return tasks.map((task) => {
+    const anchor = anchors.get(task.id) ?? anchorState(task, history.facts);
+    return { task, candidate: codeCandidate(task, anchor, history), plan: anchorPlan(task, anchor, history.facts) };
+  });
 }
 
-function codeCandidate(task: Task, anchor: AnchorState, history: SourceHistory, knownCommits: ReadonlySet<string> = new Set()): Candidate[] {
-  if (task.source === undefined) return [];
-  const { facts } = history;
+function codeCandidate(task: Task, anchor: AnchorState, history: SourceHistory): Candidate | undefined {
+  if (task.source === undefined) return;
+  const { facts, knownCommits } = history;
   const path = sourcePath(task.source);
-  if (!facts.existing.has(path)) {
-    const missing = missingSourceCandidate(task, path, facts);
-    return missing === undefined ? [] : [missing];
-  }
-  if (anchor.kind === "same" || anchor.kind === "moved") return [];
+  if (!facts.existing.has(path)) return missingSourceCandidate(task, path, facts);
+  if (anchor.kind === "same" || anchor.kind === "moved") return;
   const { commits: changed, uncommitted } = changesSinceMark(history, task, path);
-  const commits = changed.filter((commit) => !knownCommits.has(commit.sha));
-  if (anchor.kind === "none" && commits.length === 0 && !uncommitted) return [];
+  const known = knownCommits?.get(task.id);
+  const commits = changed.filter((commit) => !known?.has(commit.sha));
+  if (anchor.kind === "none" && commits.length === 0 && !uncommitted) return;
   const method: CheckMethod = anchor.kind === "changed" ? "anchor" : "file";
-  return [{ kind: "source-changed", task: taskRef(task), path, commits: commits.slice(0, MAX_COMMITS).map(commitRef), uncommitted, method }];
+  return { kind: "source-changed", task: taskRef(task), path, commits: commits.slice(0, MAX_COMMITS).map(commitRef), uncommitted, method };
 }
 
 export function missingSourceCandidate(task: Task, path: string, facts: RepoFacts): MissingSource | undefined {
-  if (facts.existing.has(path) || presenceOffDisk(path, facts.branches) !== "missing") return undefined;
+  if (facts.existing.has(path) || presenceOffDisk(path, branchesOf(facts)) !== "missing") return undefined;
   return { kind: "source-missing", task: taskRef(task), path, renamedTo: followRenames(path, facts.renames, reviewMark(task)) };
 }
 
-function anchorPlan(task: Task, anchor: AnchorState, facts: RepoFacts): AnchorPlan[] {
-  if (task.source === undefined) return [];
-  if (anchor.kind === "moved") return [anchor.source === task.source ? { id: task.id, changes: { anchor: anchor.anchor } } : movedPlan(task.id, task.source, anchor)];
+export async function resolveRename(task: Task, candidate: MissingSource, bases: TaskBases, facts: RepoFacts): Promise<MissingSource> {
+  const branches = branchesOf(facts);
+  if (candidate.renamedTo || branches.kind !== "read" || !branches.committedHere.has(candidate.path)) return candidate;
+  const renamedTo = await bases.renamedSinceBase(task, candidate.path);
+  return { ...candidate, renamedTo };
+}
+
+function anchorPlan(task: Task, anchor: AnchorState, facts: RepoFacts): AnchorPlan | undefined {
+  if (task.source === undefined) return;
+  if (anchor.kind === "moved") return anchor.source === task.source ? { id: task.id, changes: { anchor: anchor.anchor } } : movedPlan(task.id, task.source, anchor);
   const text = facts.texts.get(sourcePath(task.source));
   const fresh = text === undefined ? null : anchorOf(text, task.source);
-  return fresh === null || fresh === task.anchor ? [] : [{ id: task.id, changes: { anchor: fresh } }];
+  return fresh === null || fresh === task.anchor ? undefined : { id: task.id, changes: { anchor: fresh } };
 }
 
 export function renamePlan(task: Task, renamedTo: string, text: string): AnchorPlan | null {
@@ -107,13 +115,13 @@ function anchorState(task: Task, facts: RepoFacts): AnchorState {
 }
 
 export function anchorHolds(task: AnchoredTask, text: string | null): boolean {
-  const state = anchorStateIn(task, text ?? undefined);
+  const state = anchorStateIn(task, text);
   return state.kind === "same" || state.kind === "moved";
 }
 
-function anchorStateIn(task: AnchoredTask, text: string | undefined): AnchorState {
+function anchorStateIn(task: AnchoredTask, text: string | null | undefined): AnchorState {
   if (task.anchor === undefined || task.source === undefined || !hasLines(task.source) || !isAnchorFor(task.anchor, task.source)) return { kind: "none" };
-  if (text === undefined) return { kind: "none" };
+  if (text === null || text === undefined) return { kind: "none" };
   if (windowMatches(text, task.source, task.anchor)) return { kind: "same", source: task.source, anchor: task.anchor };
   const moved = findMoved(text, task.source, task.anchor) ?? findIntactLines(text, task.source, task.anchor);
   const movedAnchor = moved === null ? null : anchorOf(text, moved);
@@ -143,7 +151,8 @@ export function committedIn(files: ReadonlySet<string>, path: string): boolean {
 
 function followRenames(path: string, commits: readonly Commit[], mark: number): string | undefined {
   let current = path;
-  for (const commit of commitsAfter(commits, mark).toReversed()) {
+  for (const commit of commits.toReversed()) {
+    if (Date.parse(commit.date) <= mark) continue;
     const move = commit.files.find((file) => file.renamedFrom === current);
     if (move) current = move.path;
   }

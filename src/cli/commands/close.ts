@@ -7,7 +7,7 @@ import { indexOfLoaded, loadBacklog, type LoadedBacklog } from "../../core/store
 import { indexWithWritten } from "../../core/store/write-result";
 import { usageError, type CliCommand } from "../command";
 import { EXIT, parseChoice, UsageError, parseCommandArgs, type CliIo, type ExitCode } from "../io";
-import { projectOf, findTaskOrWarn, repoLookup } from "../lookups";
+import { projectOf, findTaskOrWarn } from "../lookups";
 import { cliMessages, type CliMessages } from "../messages";
 import { deletionWhen } from "../format";
 import { taskWriter } from "../task-write";
@@ -81,8 +81,12 @@ function originalProblem(cli: CliMessages, task: Task, original: Task): string |
 
 async function fixCommitFound(loaded: LoadedBacklog, task: Task, reason: string, io: CliIo): Promise<boolean> {
   const project = projectOf(loaded, task);
-  const checkouts = project === undefined ? [] : await projectCheckouts(project, repoLookup(io));
+  const checkouts = project === undefined ? [] : await projectCheckouts(project, io.repo);
   if (checkouts.length === 0) return true;
-  for (const sha of reasonHashes(reason)) for (const { path } of checkouts) if (await hasCommit(path, sha)) return true;
+  for (const sha of reasonHashes(reason)) {
+    for (const { path } of checkouts) {
+      if (await hasCommit(path, sha)) return true;
+    }
+  }
   return false;
 }

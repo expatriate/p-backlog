@@ -1,12 +1,14 @@
-import { runGit, type GitRunner } from "../run";
+import { asGitRunner, runGitOutcome, type GitOutcomeRunner, type GitRunner } from "../run";
 
-export function countingGit(): { git: GitRunner; processes: () => number; reset: () => void } {
+export function countingGit(): { git: GitRunner; outcome: GitOutcomeRunner; processes: () => number; reset: () => void } {
   let processes = 0;
+  const outcome: GitOutcomeRunner = (...args) => {
+    processes++;
+    return runGitOutcome(...args);
+  };
   return {
-    git: (repo, args, input) => {
-      processes++;
-      return runGit(repo, args, input);
-    },
+    git: asGitRunner(outcome),
+    outcome,
     processes: () => processes,
     reset: () => {
       processes = 0;

@@ -27,20 +27,22 @@ function renderChart(series: SeriesEntry<Row>[]) {
   );
 }
 
-const tickLabels = (container: HTMLElement) => [...container.querySelectorAll(".recharts-yAxis-tick-labels")].map((axis) => axis.textContent);
+function axisLabels(chart: HTMLElement, side: "left" | "right") {
+  const middle = Number(chart.getAttribute("width")) / 2;
+  return [...chart.querySelectorAll("text")].filter((tick) => (side === "right" ? Number(tick.getAttribute("x")) > middle : Number(tick.getAttribute("x")) < middle)).map((tick) => tick.textContent);
+}
 
 beforeEach(() => {
-  const measured = HTMLElement.prototype.getBoundingClientRect;
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    return this.classList.contains("recharts-responsive-container") ? new DOMRect(0, 0, 360, 220) : measured.call(this);
-  });
+  vi.spyOn(HTMLDivElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 360, 220));
 });
 
 describe("серии графика по периодам", () => {
   it("линейная серия рисуется рядом со столбцами", () => {
-    const { container } = renderChart([CREATED, OPEN]);
+    renderChart([CREATED, OPEN]);
 
-    expect(container.querySelectorAll(".recharts-line-curve")).toHaveLength(1);
+    const chart = screen.getByRole("application");
+    expect(chart.querySelector('path[stroke="var(--chart-line-bright)"][d]')).not.toBeNull();
+    expect(chart.querySelectorAll('path[fill="var(--chart-bar-neutral)"][d]')).toHaveLength(ROWS.length);
   });
 });
 
@@ -63,25 +65,26 @@ describe("оси значений графика", () => {
   it("ось «решено» точности подписана компактно, как оси остальных счётчиков", () => {
     const periods: AccuracyPeriod[] = [{ start: "2026-09-14", decided: 1200, precision: 0.5 }];
 
-    const { container } = render(
+    render(
       <TestMessagesProvider>
         <AccuracyChart periods={periods} grain="week" />
       </TestMessagesProvider>,
     );
 
-    expect(tickLabels(container)[0]).toContain(`1,2${NBSP}тыс.`);
+    expect(axisLabels(screen.getByRole("application"), "left")).toContain(`1,2${NBSP}тыс.`);
   });
 
   it("серия справа без настроек правой оси рисует видимую правую ось с компактными подписями", () => {
-    const { container } = renderChart([CREATED, OPEN]);
+    renderChart([CREATED, OPEN]);
 
-    expect(tickLabels(container)).toHaveLength(2);
-    expect(tickLabels(container)[1]).toContain(`8${NBSP}тыс.`);
+    expect(axisLabels(screen.getByRole("application"), "right")).toContain(`8${NBSP}тыс.`);
   });
 
   it("у графика с двумя осями есть сетка внутри области, а не только верхняя и нижняя граница", () => {
-    const { container } = renderChart([CREATED, OPEN]);
+    renderChart([CREATED, OPEN]);
 
-    expect(container.querySelectorAll(".recharts-cartesian-grid-horizontal line").length).toBeGreaterThan(2);
+    const lines = [...screen.getByRole("application").querySelectorAll("line")];
+    const horizontal = lines.filter((line) => line.getAttribute("y1") === line.getAttribute("y2") && line.getAttribute("x1") !== line.getAttribute("x2"));
+    expect(new Set(horizontal.map((line) => line.getAttribute("y1"))).size).toBeGreaterThan(2);
   });
 });

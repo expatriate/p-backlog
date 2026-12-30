@@ -8,6 +8,7 @@ import { useMessages } from "../i18n";
 import { FieldError, useFieldError } from "../ui/FieldError";
 import type { SaveOutcome } from "../ui/save-outcome";
 import type { Draft } from "../ui/use-draft";
+import { usePendingValue } from "./use-pending-value";
 import { parseTagInput } from "./tag-input";
 import styles from "./TaskFields.module.css";
 
@@ -42,8 +43,8 @@ export function TaskFields({ task, epicListId, onChange, tags, epic, probability
   return (
     <>
       <div className={styles.grid}>
-        <ChoiceSelect label={taskMessages.statusField} value={task.status} choices={TASK_STATUSES} labelFor={core.statusLabel} onChange={(status) => void onChange({ status })} />
-        <ChoiceSelect label={taskMessages.priorityField} value={task.priority} choices={PRIORITIES} labelFor={core.priorityLabel} onChange={(priority) => void onChange({ priority })} />
+        <ChoiceSelect label={taskMessages.statusField} value={task.status} choices={TASK_STATUSES} labelFor={core.statusLabel} onChange={(status) => onChange({ status })} />
+        <ChoiceSelect label={taskMessages.priorityField} value={task.priority} choices={PRIORITIES} labelFor={core.priorityLabel} onChange={(priority) => onChange({ priority })} />
         <ProbabilityField draft={probability} onChange={onChange} />
         <OptionalChoiceSelect
           label={taskMessages.categoryField}
@@ -51,25 +52,27 @@ export function TaskFields({ task, epicListId, onChange, tags, epic, probability
           choices={TASK_CATEGORIES}
           labelFor={core.categoryLabel}
           emptyLabel={core.categoryLabel(undefined)}
-          onChange={(category) => void onChange({ category })}
+          onChange={(category) => onChange({ category })}
         />
-        <ChoiceSelect label={taskMessages.typeField} value={task.type} choices={TASK_TYPES} labelFor={core.typeLabel} onChange={(type) => void onChange({ type })} />
-        <label>
-          {taskMessages.epicField}
-          <input
-            ref={epicRef}
-            list={epicListId}
-            value={epic.value}
-            placeholder={taskMessages.epicPlaceholder}
-            {...epicField.inputProps}
-            onChange={(event) => {
-              epic.set(event.target.value);
-              setEpicError(null);
-            }}
-            onBlur={saveEpic}
-          />
+        <ChoiceSelect label={taskMessages.typeField} value={task.type} choices={TASK_TYPES} labelFor={core.typeLabel} onChange={(type) => onChange({ type })} />
+        <div>
+          <label>
+            {taskMessages.epicField}
+            <input
+              ref={epicRef}
+              list={epicListId}
+              value={epic.value}
+              placeholder={taskMessages.epicPlaceholder}
+              {...epicField.inputProps}
+              onChange={(event) => {
+                epic.set(event.target.value);
+                setEpicError(null);
+              }}
+              onBlur={saveEpic}
+            />
+          </label>
           <FieldError {...epicField.error} />
-        </label>
+        </div>
       </div>
 
       <label className={styles.tags}>
@@ -94,25 +97,27 @@ function ProbabilityField({ draft, onChange }: { draft: Draft; onChange: TaskFie
   };
 
   return (
-    <label>
-      {task.probabilityField}
-      <input
-        ref={ref}
-        inputMode="numeric"
-        value={draft.value}
-        placeholder={task.probabilityPlaceholder}
-        {...field.inputProps}
-        onChange={(event) => {
-          draft.set(event.target.value);
-          setInvalid(false);
-        }}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") event.currentTarget.blur();
-        }}
-      />
+    <div>
+      <label>
+        {task.probabilityField}
+        <input
+          ref={ref}
+          inputMode="numeric"
+          value={draft.value}
+          placeholder={task.probabilityPlaceholder}
+          {...field.inputProps}
+          onChange={(event) => {
+            draft.set(event.target.value);
+            setInvalid(false);
+          }}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur();
+          }}
+        />
+      </label>
       <FieldError {...field.error} />
-    </label>
+    </div>
   );
 }
 
@@ -121,18 +126,19 @@ type ChoiceSelectProps<T extends string> = {
   value: T;
   choices: readonly T[];
   labelFor: (choice: T) => string;
-  onChange: (value: T) => void;
+  onChange: (value: T) => Promise<SaveOutcome>;
 };
 
 function ChoiceSelect<T extends string>({ label, value, choices, labelFor, onChange }: ChoiceSelectProps<T>) {
+  const selection = usePendingValue(value, onChange);
   return (
     <label>
       {label}
       <select
-        value={value}
+        value={selection.value}
         onChange={(event) => {
           const choice = choiceOf(choices, event.target.value);
-          if (choice !== undefined) onChange(choice);
+          if (choice !== undefined) void selection.change(choice);
         }}
       >
         <ChoiceOptions choices={choices} labelFor={labelFor} />
@@ -144,14 +150,15 @@ function ChoiceSelect<T extends string>({ label, value, choices, labelFor, onCha
 type OptionalChoiceSelectProps<T extends string> = Omit<ChoiceSelectProps<T>, "value" | "onChange"> & {
   value: T | undefined;
   emptyLabel: string;
-  onChange: (value: T | null) => void;
+  onChange: (value: T | null) => Promise<SaveOutcome>;
 };
 
 function OptionalChoiceSelect<T extends string>({ label, value, choices, labelFor, emptyLabel, onChange }: OptionalChoiceSelectProps<T>) {
+  const selection = usePendingValue(value ?? null, onChange);
   return (
     <label>
       {label}
-      <select value={value ?? ""} onChange={(event) => onChange(choiceOf(choices, event.target.value) ?? null)}>
+      <select value={selection.value ?? ""} onChange={(event) => void selection.change(choiceOf(choices, event.target.value) ?? null)}>
         <option value="">{emptyLabel}</option>
         <ChoiceOptions choices={choices} labelFor={labelFor} />
       </select>

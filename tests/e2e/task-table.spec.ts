@@ -61,6 +61,13 @@ test("таблица на 320px показывает статусы и даёт 
   const lastRow = table.getByRole("row").last();
   const lastTask = lastRow.getByRole("link", { name: lastTitle, exact: true });
   await expect(lastTask).toBeAttached();
+  const sort = page.getByRole("group", { name: "Сортировка" });
+  await table.getByRole("button", { name: "Задача", exact: true }).click();
+  await sort.getByRole("button", { name: "Приоритет" }).click();
+  await expect(page).toHaveURL(/sort=priority/);
+  await sort.getByRole("button", { name: "Создана" }).click();
+  await expect(page).toHaveURL(/\/p\/narrow-table$/);
+  await expect(lastTask).toBeAttached();
   await expect(table.getByText("блокеры", { exact: true }).first()).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);

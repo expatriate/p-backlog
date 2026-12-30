@@ -1,18 +1,12 @@
-import { existsSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { outsideWorktreeRecorder } from "./worktree-history";
 import { isDeepStrictEqual } from "node:util";
 import { errorText, warnPathErrors, type PathErrorHandler } from "../core/errors";
-import { createLimiter } from "../core/git/limit";
 import { MINUTE_MS } from "../core/model/dates";
 import { BYTES_PER_MEBIBYTE, sum } from "../core/numbers";
 import type { ScanProgress } from "../core/stats/types";
-import { createJsonlTail } from "../core/store/jsonl-tail";
-import { relativeInside } from "../core/store/paths";
-import { cachedRepoRoots, unreadableDirHasNoRepo, type GitRoots } from "../core/store/resolve-project";
-import { attemptReportingFailure, statOrNull } from "../core/store/fs-utils";
-import { cliRunSchema, RUNS_FILE, type CliRun } from "../core/store/runs";
+import { attemptReportingFailure } from "../core/store/fs-utils";
 import { listCodexTranscripts, listTranscripts, scanTranscripts, type TranscriptFile } from "../core/usage/transcripts";
-import { emptyUsageCache, readUsageCache, usageBucketsOf, writeUsageCache, type UsageCache, type UsageCacheEntry } from "../core/usage/usage-cache";
+import { emptyUsageCache, readUsageCache, writeUsageCache, writeWorktreeHistory, type UsageCache, type UsageCacheEntry } from "../core/usage/usage-cache";
 import type { LocalizedWarn } from "./messages";
 
 export type UsageScannerOptions = {
@@ -39,7 +33,6 @@ export type UsageScanner = {
   snapshot: () => UsageSnapshot;
 };
 
-const BACKGROUND_REPO_CONCURRENCY = 2;
 const DEFAULT_BYTE_BUDGET = 16 * BYTES_PER_MEBIBYTE;
 const DEFAULT_INTERVAL_MS = MINUTE_MS;
 export const CATCH_UP_DELAY_MS = 100;
@@ -49,13 +42,12 @@ const STOPPED: Schedule = { running: false };
 export function createUsageScanner({ root, claudeProjectsDir, codexHome, byteBudget = DEFAULT_BYTE_BUDGET, intervalMs = DEFAULT_INTERVAL_MS, warn, now = () => new Date() }: UsageScannerOptions): UsageScanner {
   const initialCache = emptyUsageCache();
   let cache: UsageCache | null = null;
+  let pendingWrite = false;
   let scan: ScanProgress = NOT_LISTED;
   let revision = 0;
-  let inFlight: Promise<PassEnd> | null = null;
-  let schedule: Schedule = STOPPED;
 
   const reportPathError = warnPathErrors((line) => void warn(() => line));
-  const newOutsideOwners = outsideWorktreeRecorder(root);
+  const recordOwners = outsideWorktreeRecorder(root);
 
   const setScan = (next: ScanProgress): void => {
     if (!scanEquals(scan, next)) revision += 1;
@@ -65,18 +57,42 @@ export function createUsageScanner({ root, claudeProjectsDir, codexHome, byteBud
   const runPass = async (): Promise<PassEnd> => {
     const current = cache ?? (await readUsageCache(root));
     const moment = now();
-    const files = await transcriptFiles(claudeProjectsDir, codexHome, moment, reportPathError);
+    let readErrors = 0;
+    const onUnreadable: PathErrorHandler = (path, error) => {
+      readErrors += 1;
+      reportPathError(path, error);
+    };
+    const files = await transcriptFiles(claudeProjectsDir, codexHome, moment, onUnreadable);
     setScan(progressBefore(files, current));
-    const result = await scanTranscripts({ files, cache: current, byteBudget, now: moment, onUnreadable: reportPathError });
-    const added = await newOutsideOwners(result.cache);
-    const next = added.length === 0 ? result.cache : { ...result.cache, worktreeRepos: withNewOwners(result.cache.worktreeRepos, added, now()) };
-    if (cacheChanged(cache ?? initialCache, next)) revision += 1;
+    const result = await scanTranscripts({ files, cache: current, byteBudget, now: moment, onUnreadable });
+    const worktreeRepos = await recordOwners(result.cache, moment, readErrors === 0 && result.bytesLeft === 0);
+    const next = { ...result.cache, worktreeRepos };
+    const changed = cacheChanged(current, next);
+    if (changed || (cache === null && cacheChanged(initialCache, next))) revision += 1;
+    const previous = cache;
     cache = next;
     setScan({ listed: true, filesTotal: files.length, filesDone: result.filesDone, bytesLeft: result.bytesLeft });
-    if (result.bytesRead > 0 || result.prunedBuckets > 0 || added.length > 0) await writeUsageCache(root, next, reportPathError);
-    return result.bytesRead >= byteBudget ? "budget-spent" : "settled";
+    if (changed || pendingWrite) {
+      const persisted = pendingWrite ? undefined : (previous ?? undefined);
+      pendingWrite = true;
+      await writeUsageCache(root, next, reportPathError, persisted);
+      pendingWrite = false;
+    } else if (previous === null && Object.keys(worktreeRepos).length > 0) {
+      pendingWrite = true;
+      await writeWorktreeHistory(root, worktreeRepos, reportPathError);
+      pendingWrite = false;
+    }
+    return changed && result.bytesLeft > 0 && result.bytesRead >= byteBudget ? "budget-spent" : "settled";
   };
 
+  return scheduleScanner({ runPass, intervalMs, warn, snapshot: () => ({ cache: cache ?? initialCache, scan, revision }) });
+}
+
+type ScannerSchedule = { runPass: () => Promise<PassEnd>; intervalMs: number; warn: LocalizedWarn; snapshot: UsageScanner["snapshot"] };
+
+function scheduleScanner({ runPass, intervalMs, warn, snapshot }: ScannerSchedule): UsageScanner {
+  let inFlight: Promise<PassEnd> | null = null;
+  let schedule: Schedule = STOPPED;
   const scanOnce = (): Promise<PassEnd> => {
     inFlight ??= runPass()
       .catch(async (error: unknown): Promise<PassEnd> => {
@@ -106,9 +122,9 @@ export function createUsageScanner({ root, claudeProjectsDir, codexHome, byteBud
     },
     scanOnce,
     scanIfNeverListed: () => {
-      if (!scan.listed && inFlight === null) void scanOnce();
+      if (!snapshot().scan.listed && inFlight === null) void scanOnce();
     },
-    snapshot: () => ({ cache: cache ?? initialCache, scan, revision }),
+    snapshot,
   };
 }
 
@@ -119,54 +135,6 @@ async function transcriptFiles(claudeDir: string, codexHome: string | undefined,
   return [...(claude ?? []), ...codex];
 }
 
-type ObservedOwner = GitRoots & { createdAt: number | null };
-
-type SettledCwd = { worktree: string; createdAt: number | null } | typeof IN_OWN_REPO;
-
-const IN_OWN_REPO = "in-own-repo";
-
-function outsideWorktreeRecorder(root: string): (scanned: UsageCache) => Promise<ObservedOwner[]> {
-  const runsTail = createJsonlTail<CliRun>(join(root, RUNS_FILE), cliRunSchema);
-  const backgroundSlot = createLimiter(BACKGROUND_REPO_CONCURRENCY);
-  const lookupNewCwd = cachedRepoRoots({ onUnreadable: unreadableDirHasNoRepo });
-  const lookupChangedCwd = cachedRepoRoots({ onUnreadable: unreadableDirHasNoRepo, ttlMs: 0 });
-  const settledCwds = new Map<string, SettledCwd>();
-  const isStillSettled = async (cwd: string): Promise<boolean> => {
-    const settled = settledCwds.get(cwd);
-    if (settled === undefined) return false;
-    return settled === IN_OWN_REPO || (await worktreeCreatedAt(settled.worktree)) === settled.createdAt;
-  };
-  const observeOutsideOwner = async (cwd: string): Promise<ObservedOwner | null> => {
-    if ((await isStillSettled(cwd)) || !existsSync(cwd)) return null;
-    const roots = await (settledCwds.has(cwd) ? lookupChangedCwd : lookupNewCwd)(cwd);
-    if (typeof roots === "string") return null;
-    if (relativeInside(roots.main, roots.worktree) !== null) {
-      settledCwds.set(cwd, IN_OWN_REPO);
-      return null;
-    }
-    const createdAt = await worktreeCreatedAt(roots.worktree);
-    settledCwds.set(cwd, { worktree: roots.worktree, createdAt });
-    return { ...roots, createdAt };
-  };
-  return async (scanned) => {
-    const { values: runs } = await runsTail.read();
-    const cwds = new Set([...usageBucketsOf(scanned), ...runs].map((entry) => entry.cwd));
-    const observed = await Promise.all([...cwds].filter(isAbsolute).map((cwd) => backgroundSlot(() => observeOutsideOwner(cwd))));
-    const newOwners = observed.filter((owner) => owner !== null).filter((owner) => scanned.worktreeRepos[owner.worktree]?.at(-1)?.main !== owner.main);
-    return [...new Map(newOwners.map((owner) => [owner.worktree, owner])).values()];
-  };
-}
-
-async function worktreeCreatedAt(worktree: string): Promise<number | null> {
-  const gitFile = await attemptReportingFailure(join(worktree, ".git"), statOrNull, unreadableDirHasNoRepo);
-  return gitFile?.mtimeMs ?? null;
-}
-
-function withNewOwners(worktreeRepos: UsageCache["worktreeRepos"], owners: readonly ObservedOwner[], now: Date): UsageCache["worktreeRepos"] {
-  const tenuresOf = ({ worktree, main, createdAt }: ObservedOwner) => [...(worktreeRepos[worktree] ?? []), { main, since: createdAt ?? now.getTime() }];
-  return { ...worktreeRepos, ...Object.fromEntries(owners.map((owner) => [owner.worktree, tenuresOf(owner)])) };
-}
-
 function scanEquals(a: ScanProgress, b: ScanProgress): boolean {
   return a.listed === b.listed && a.filesTotal === b.filesTotal && a.filesDone === b.filesDone && a.bytesLeft === b.bytesLeft;
 }
@@ -174,14 +142,15 @@ function scanEquals(a: ScanProgress, b: ScanProgress): boolean {
 function cacheChanged(previous: UsageCache, next: UsageCache): boolean {
   const previousPaths = Object.keys(previous.files);
   const sameFileSet = previousPaths.length === Object.keys(next.files).length;
-  const sameKeptRecords = isDeepStrictEqual(previous.carried, next.carried) && isDeepStrictEqual(previous.worktreeRepos, next.worktreeRepos);
-  if (!sameFileSet || !sameKeptRecords) return true;
-  return previousPaths.some((path) => entryChanged(previous.files[path], next.files[path]));
+  const { files: previousFiles, ...previousRest } = previous;
+  const { files: nextFiles, ...nextRest } = next;
+  if (!sameFileSet || !isDeepStrictEqual(previousRest, nextRest)) return true;
+  return previousPaths.some((path) => entryChanged(previousFiles[path], nextFiles[path]));
 }
 
 function entryChanged(previous: UsageCacheEntry | undefined, next: UsageCacheEntry | undefined): boolean {
   if (previous === undefined || next === undefined) return previous !== next;
-  return previous.size !== next.size || previous.offset !== next.offset || previous.fingerprint !== next.fingerprint || !isDeepStrictEqual(previous.buckets, next.buckets);
+  return previous.offset !== next.offset || previous.fingerprint !== next.fingerprint || !isDeepStrictEqual(previous.buckets, next.buckets);
 }
 
 function progressBefore(files: readonly TranscriptFile[], cache: UsageCache): ScanProgress {

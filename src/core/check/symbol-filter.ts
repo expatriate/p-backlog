@@ -47,21 +47,11 @@ export function symbolOfSource(symbolAt: SymbolLookup, source: string | undefine
   return symbol === null ? null : { symbol, declared };
 }
 
-export type SymbolFilterResult = { kept: Candidate[]; filtered: FilteredSighting[] };
-
 type Decision = { kept: Candidate } | { filtered: FilteredSighting };
 
 export type SymbolFilterContext = { tasksById: ReadonlyMap<string, Task>; located: CurrentSources; diffOf: TaskDiff; symbolAt: SymbolLookup };
 
-export async function filterBySymbol(candidates: readonly Candidate[], context: SymbolFilterContext): Promise<SymbolFilterResult> {
-  const decisions = await Promise.all(candidates.map((candidate) => decide(candidate, context)));
-  return {
-    kept: decisions.flatMap((decision) => ("kept" in decision ? [decision.kept] : [])),
-    filtered: decisions.flatMap((decision) => ("filtered" in decision ? [decision.filtered] : [])),
-  };
-}
-
-async function decide(candidate: Candidate, { tasksById, located, diffOf, symbolAt }: SymbolFilterContext): Promise<Decision> {
+export async function filterBySymbol(candidate: Candidate, { tasksById, located, diffOf, symbolAt }: SymbolFilterContext): Promise<Decision> {
   if (candidate.kind !== "source-changed") return { kept: candidate };
   const task = tasksById.get(candidate.task.id);
   if (task === undefined) return { kept: candidate };

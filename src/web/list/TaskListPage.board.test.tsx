@@ -38,6 +38,7 @@ describe("доска задач", () => {
     expect(columnCards(/^в работе/)).toEqual(["Разобрать очередь"]);
     expect(within(within(board).getByRole("region", { name: /^сделана/ })).getByText(/Закрытые скрыты фильтром/)).toBeDefined();
     expect(screen.queryByRole("table")).toBeNull();
+    expect(await screen.findByText("На доске 3 задачи")).toBeDefined();
     expect(screen.getByText(/^Пробел — взять задачу/, { selector: "p" })).toBeDefined();
 
     await openListFilters(app.user);

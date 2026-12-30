@@ -10,6 +10,8 @@ import type { TranscriptState, UsageBucket } from "../stats/cost/usage-state";
 import { attemptReportingFailure, EMPTY_FINGERPRINT, listDir, NEWLINE, readAt, readFileAt, statOrNull, withFile } from "../store/fs-utils";
 import { parseJson } from "../store/json-file";
 import type { UsageCache, UsageCacheEntry } from "./usage-cache";
+import { partition } from "../collections";
+import { MINUTE_MS } from "../model/dates";
 import { retainedSince } from "../model/history-window";
 
 export type TranscriptFile = { path: string; size: number; mtimeMs: number; codex?: true };
@@ -25,7 +27,7 @@ export type ScanTranscriptsInput = {
 export type ScanTranscriptsResult = { cache: UsageCache; bytesRead: number; bytesLeft: number; filesDone: number; prunedBuckets: number };
 
 const FINGERPRINT_BYTES = 256;
-const ABANDONED_LINE_MS = 10 * 60 * 1000;
+const ABANDONED_LINE_MS = 10 * MINUTE_MS;
 const COUNTED_LINE_MARKERS = ['"type":"assistant"', '"type":"user"'];
 
 export async function listTranscripts(claudeProjectsDir: string): Promise<TranscriptFile[]> {
@@ -76,7 +78,12 @@ export async function scanTranscripts({ files, cache, byteBudget, now, onUnreada
   let remainingBudget = byteBudget;
   const listedFiles: Record<string, UsageCacheEntry> = {};
 
-  for (const file of files) {
+  const [unfinished, remaining] = partition(files, ({ path }) => {
+    const previous = cache.files[path];
+    return previous !== undefined && previous.size > previous.offset;
+  });
+
+  for (const file of [...unfinished, ...remaining]) {
     const read = () => scanFile(file, cache.files[file.path], remainingBudget, { longestReadableLine: byteBudget, now });
     const result = onUnreadable === undefined ? await read() : await attemptReportingFailure(file.path, read, onUnreadable);
     if (result !== null) {
@@ -86,20 +93,15 @@ export async function scanTranscripts({ files, cache, byteBudget, now, onUnreada
     await yieldToEventLoop();
   }
 
-  const stillReported = deletedStillReported(listedFiles, now);
-  const merged: UsageCache = {
-    ...cache,
-    files: { ...entriesWhere(cache.files, (path, entry) => stillReported(path, entry.buckets)), ...listedFiles },
-    carried: entriesWhere(cache.carried, stillReported),
-  };
-  const pruned = withoutStaleBuckets(merged, now);
+  const merged: UsageCache = { ...cache, files: listedFiles, carried: carryHistory(cache, listedFiles, now) };
+  const { cache: pruned, prunedBuckets } = withoutStaleBuckets(merged, now);
 
   return {
     cache: pruned,
     bytesRead: byteBudget - remainingBudget,
     bytesLeft: sum(Object.values(listedFiles).map((entry) => entry.size - entry.offset)),
     filesDone: Object.values(listedFiles).filter((entry) => entry.offset === entry.size).length,
-    prunedBuckets: bucketCount(merged) - bucketCount(pruned),
+    prunedBuckets,
   };
 }
 
@@ -116,31 +118,43 @@ async function scanFile(file: TranscriptFile, previous: UsageCacheEntry | undefi
   return { entry: { ...scanned, mtimeMs: file.mtimeMs, fingerprint }, budgetUsed: Math.max(chunkSize, 0) };
 }
 
-function withoutStaleBuckets(cache: UsageCache, now: Date): UsageCache {
+function withoutStaleBuckets(cache: UsageCache, now: Date) {
+  let prunedBuckets = 0;
   const retained = retainedSince(now);
   const fresh = (buckets: UsageBucket[]) => {
     const kept = buckets.filter((bucket) => Date.parse(bucket.slot) >= retained);
+    prunedBuckets += buckets.length - kept.length;
     return kept.length === buckets.length ? buckets : kept;
   };
-  return {
+  const pruned = {
     ...cache,
     files: Object.fromEntries(Object.entries(cache.files).map(([path, entry]) => [path, { ...entry, buckets: fresh(entry.buckets) }])),
     carried: Object.fromEntries(Object.entries(cache.carried).map(([path, buckets]) => [path, fresh(buckets)])),
   };
+  return { cache: pruned, prunedBuckets };
 }
 
-function bucketCount(cache: UsageCache): number {
-  return sum([...Object.values(cache.files).map((entry) => entry.buckets.length), ...Object.values(cache.carried).map((buckets) => buckets.length)]);
+function sessionKey(path: string): string {
+  const parts = path.split(/[\\/]/u);
+  const subagents = parts.lastIndexOf("subagents");
+  if (subagents > 0) return parts.slice(subagents - 1).join("/");
+  const name = basename(path);
+  return name.startsWith("rollout-") ? name : parts.slice(-2).join("/");
 }
 
-function deletedStillReported(listedFiles: Readonly<Record<string, UsageCacheEntry>>, now: Date): (path: string, buckets: UsageBucket[]) => boolean {
-  const reportStart = statsPeriod(now).from;
-  const listedSessions = new Set(Object.keys(listedFiles).map((path) => basename(path)));
-  return (path, buckets) => !listedSessions.has(basename(path)) && buckets.some((bucket) => Date.parse(bucket.slot) >= reportStart);
-}
-
-function entriesWhere<T>(records: Readonly<Record<string, T>>, keeps: (path: string, value: T) => boolean): Record<string, T> {
-  return Object.fromEntries(Object.entries(records).filter(([path, value]) => keeps(path, value)));
+function carryHistory(cache: UsageCache, listed: UsageCache["files"], now: Date): UsageCache["carried"] {
+  const start = statsPeriod(now).from;
+  const bySession = new Map(Object.keys(listed).map((path) => [sessionKey(path), path]));
+  const carried: UsageCache["carried"] = {};
+  const keep = (path: string, buckets: UsageBucket[]) => {
+    if (!buckets.some((bucket) => Date.parse(bucket.slot) >= start)) return;
+    const target = bySession.get(sessionKey(path)) ?? path;
+    const active = listed[target];
+    if (!active || active.offset < active.size) carried[target] = buckets;
+  };
+  for (const [path, entry] of Object.entries(cache.files)) if (!listed[path]) keep(path, entry.buckets);
+  for (const [path, buckets] of Object.entries(cache.carried)) keep(path, buckets);
+  return carried;
 }
 
 async function scanChunk(file: TranscriptFile, start: ScanStart, chunkSize: number, { longestReadableLine, now }: ChunkLimits): Promise<Omit<UsageCacheEntry, "fingerprint">> {

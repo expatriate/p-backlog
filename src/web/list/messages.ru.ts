@@ -3,8 +3,6 @@ import { countRu, pluralRu } from "../../core/i18n/plural";
 const changedSummary = (done: number, total: number): string => `${pluralRu(done, "Изменена", "Изменено", "Изменено")} ${done} из ${total}`;
 
 export const listRu = {
-  docTitle: (title: string): string => `${title} — Беклог`,
-  taskDocTitle: (id: string, title: string): string => `${id} · ${title} — Беклог`,
   projects: "Проекты",
   autoClosed: "Закрыты агентом",
   autoClosedInProject: (projectName: string): string => `Закрыты агентом · ${projectName}`,
@@ -21,6 +19,10 @@ export const listRu = {
   showAllStatuses: "Показать все статусы",
   noMatches: "Под фильтры ничего не подходит.",
   resetFilters: "Сбросить фильтры",
+  boardCount: (n: number): string => `На доске ${countRu(n, "задача", "задачи", "задач")}`,
+  sort: "Сортировка",
+  ascending: "по возрастанию",
+  descending: "по убыванию",
   taskCount: (n: number): string => `В списке ${countRu(n, "задача", "задачи", "задач")}`,
 
   status: "Статус",

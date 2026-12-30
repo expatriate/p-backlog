@@ -22,7 +22,7 @@ afterEach(() => window.history.replaceState(null, "", "/"));
 describe("вкладка статистики, которая ещё грузится", () => {
   it("подсвечивается и для проекта, чей id в адресе кодируется", async () => {
     const chunk = new Promise<never>(() => {});
-    window.history.replaceState(null, "", "/p/мой проект/stats");
+    window.history.replaceState(null, "", "/p/мой проект%23%3F%25/stats");
     const router = createBrowserRouter([
       {
         path: ROUTE_PATTERNS.projectStats,

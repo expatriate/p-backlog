@@ -1,8 +1,9 @@
+import { formatWhole } from "../../core/i18n/format";
 import { NBSP, pluralEn } from "../../core/i18n/plural";
 import type { LayoutMessages } from "./messages.ru";
 
 const graphNotesEn: LayoutMessages["graphNotes"] = {
-  none: { title: "No code graph", hint: [{ code: "code-review-graph build" }, { text: " — check candidates are less precise" }] },
+  none: { title: "No code graph", hint: [{ code: "code-review-graph build" }, { text: " makes check candidates more precise" }] },
   stale: {
     title: "Code graph is stale",
     hint: [{ code: "code-review-graph watch" }, { text: " or the " }, { code: "update" }, { text: " hook — without them the check can't see symbols" }],
@@ -17,6 +18,7 @@ export const layoutEn: LayoutMessages = {
   sectionsLabel: "Sections",
   tasksNav: "Tasks",
   statsNav: "Statistics",
+  signalsUnavailable: "Could not load alerts",
   signalsHidden: (n) => `, alerts: ${n}`,
   collapseSidebar: "Collapse navigation",
   expandSidebar: "Expand navigation",
@@ -26,6 +28,7 @@ export const layoutEn: LayoutMessages = {
   collapseProjects: "Collapse project list",
   expandProjects: "Expand project list",
   projects: "Projects",
+  openTasks: (n) => `Open tasks: ${formatWhole("en", n)}`,
   taskWord: (n) => pluralEn(n, "task", "tasks"),
   checkedSuffix: `${NBSP}— checked`,
   languageSwitchLabel: "Interface language",
@@ -33,6 +36,7 @@ export const layoutEn: LayoutMessages = {
   graphNotes: graphNotesEn,
   checkboxLabel: (name) => `Include project ${name} in the “Projects” scope`,
   setActiveFailed: (active) => (active ? "Failed to include the project" : "Failed to exclude the project"),
+  deletingProject: (name) => `Deleting project ${name}…`,
   deleteButtonLabel: (name) => `Delete project ${name}`,
   deleteButtonTitle: "Delete project",
   deleteFailed: "Failed to delete the project",

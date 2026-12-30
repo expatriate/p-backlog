@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { Language } from "../../core/i18n/language";
 import type { EffectTotals } from "../../core/api/contract";
 import { useLanguage, useMessages } from "../i18n";
-import { formatFormulaShare, formatLines } from "./effect-format";
+import { linePrecision, formatFormulaShare, formatLines } from "./effect-format";
 import type { StatsMessages } from "./messages.ru";
 import { Panel } from "./Panel";
 import styles from "./EffectExplainer.module.css";
@@ -18,7 +18,7 @@ export function EffectExplainer({ totals }: { totals: EffectTotals }) {
         <li>{stats.explainerTask}</li>
         <li>
           {stats.explainerFixed}
-          <Now>{stats.fixedNow(totals.fixedTasks, linesAmount(language, totals.fixedLines))}</Now>
+          <Now>{stats.fixedNow(totals.fixedTasks, linesAmount(language, totals.fixedLines, "exact"))}</Now>
         </li>
         <li>
           {stats.explainerPending}
@@ -54,6 +54,7 @@ function pendingText(stats: StatsMessages, language: Language, totals: EffectTot
 
 function noiseText(stats: StatsMessages, language: Language, totals: EffectTotals): string {
   if (totals.noiseMissing !== null) return stats.noiseMissing[totals.noiseMissing];
-  const lines = (value: number) => formatLines(language, value, totals.estimatedLines);
-  return stats.noiseFormula(lines(totals.deferredLines), formatWhole(language, totals.realLines), lines(totals.estimatedLines ?? 0), formatFormulaShare(totals.noiseShare, totals.estimatedLines));
+  const precision = linePrecision(totals);
+  const lines = (value: number) => formatLines(language, value, precision);
+  return stats.noiseFormula(lines(totals.deferredLines), formatWhole(language, totals.realLines), lines(totals.estimatedLines ?? 0), formatFormulaShare(totals.noiseShare, precision));
 }

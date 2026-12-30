@@ -1,14 +1,25 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { failOnPathError } from "../../core/store/testing/path-errors";
+import { makeTempDir } from "../../core/store/testing/temp-dirs";
 import { describe, expect, it } from "vitest";
-import { claudeStopHookFor, isOurClaudeStopHook } from "./claude-hooks";
+import { addClaudeStopHook, claudeStopHookFor, isOurClaudeStopHook } from "./claude-hooks";
 
-const POSIX_COMMAND = "command -v backlog >/dev/null && backlog hook stop || true";
-const POWERSHELL_COMMAND = "if (Get-Command backlog.cmd -ErrorAction SilentlyContinue) { backlog.cmd hook stop }";
-
-describe("claudeStopHookFor", () => {
-  it("на Windows отдаёт хук для PowerShell, на остальных платформах — для POSIX-шелла", () => {
-    expect(claudeStopHookFor("win32")).toEqual({ type: "command", shell: "powershell", command: POWERSHELL_COMMAND });
-    expect(claudeStopHookFor("darwin")).toEqual({ type: "command", command: POSIX_COMMAND });
-    expect(claudeStopHookFor("linux")).toEqual({ type: "command", command: POSIX_COMMAND });
+describe("addClaudeStopHook", () => {
+  it("при смене платформы исправляет shell, сохраняет параметры и убирает дубли рядом с чужими хуками", async () => {
+    const path = join(await makeTempDir(), "settings.json");
+    const file = { path, onError: failOnPathError };
+    const old = { ...claudeStopHookFor("win32"), timeout: 30 };
+    const foreign = { type: "command", command: "say hello" };
+    await writeFile(path, JSON.stringify({ hooks: { Stop: [{ hooks: [old, foreign] }] } }));
+    await addClaudeStopHook(file, "linux");
+    const read = async () => JSON.parse(await readFile(path, "utf8")).hooks.Stop;
+    const updated = await read();
+    expect(updated).toEqual([{ hooks: [{ ...claudeStopHookFor("linux"), timeout: 30 }, foreign] }]);
+    expect(updated[0].hooks[0]).not.toHaveProperty("shell");
+    await writeFile(path, JSON.stringify({ hooks: { Stop: [{ hooks: [old] }, ...updated, { hooks: [old, foreign] }] } }));
+    await addClaudeStopHook(file, "linux");
+    expect(await read()).toEqual([...updated, { hooks: [foreign] }]);
   });
 });
 
@@ -18,6 +29,6 @@ describe("isOurClaudeStopHook", () => {
     expect(isOurClaudeStopHook(claudeStopHookFor("darwin"))).toBe(true);
     expect(isOurClaudeStopHook({ type: "command", command: "say готово" })).toBe(false);
     expect(isOurClaudeStopHook(null)).toBe(false);
-    expect(isOurClaudeStopHook(POSIX_COMMAND)).toBe(false);
+    expect(isOurClaudeStopHook(claudeStopHookFor("linux").command)).toBe(false);
   });
 });

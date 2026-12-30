@@ -1,17 +1,18 @@
+import "./testing/mock-lock-release";
 import { mkdir, readdir, readFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { withFile } from "./fs-utils";
 import { deleteProject, reserveIssuedUpTo, setProjectActive } from "./projects";
 import { failingOnce } from "./testing/fs-failures";
-import { failingLockRelease } from "./testing/locks";
+import { lockPathOf, failingLockRelease } from "./testing/locks";
 import { makeTempDir, projectFile, taskFile, writeFiles } from "./testing/temp-dirs";
 import { loadBacklog } from "./load";
 import { failOnPathError } from "./testing/path-errors";
 
 vi.mock("./fs-utils", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./fs-utils")>();
-  return { ...actual, withFile: vi.fn(actual.withFile), readTextOrNull: vi.fn(actual.readTextOrNull) };
+  return { ...actual, withFile: vi.fn(actual.withFile) };
 });
 
 describe("проекты", () => {
@@ -40,7 +41,7 @@ describe("проекты", () => {
 
     expect(result).toMatchObject({ ok: true, changed: true });
     expect((await loadBacklog(root)).projects.map((project) => project.active)).toEqual([false]);
-    expect(reported).toEqual([join(root, "spa/project.md")]);
+    expect(reported).toEqual([lockPathOf(join(root, "spa/project.md"))]);
   });
 
   it.skipIf(process.platform === "win32")("сбой синхронизации каталога после правки project.md не превращает записанную правку в ошибку, сбой — в onError", async () => {
@@ -64,8 +65,8 @@ describe("проекты", () => {
     const path = join(root, "spa/project.md");
     await writeFiles(root, { "spa/project.md": "---\nname: Переименован руками\nprefix: SPA\nrepos: [/new/repo]\nissuedUpTo: 9\n---\nЗаметки\n" });
 
-    expect(await reserveIssuedUpTo({ id: "spa", path }, 5, failOnPathError)).toMatchObject({ ok: true });
-    expect(await reserveIssuedUpTo({ id: "spa", path }, 12, failOnPathError)).toMatchObject({ ok: true });
+    expect(await reserveIssuedUpTo({ id: "spa", path }, ["SPA-5"], failOnPathError)).toMatchObject({ ok: true });
+    expect(await reserveIssuedUpTo({ id: "spa", path }, ["SPA-12"], failOnPathError)).toMatchObject({ ok: true });
 
     const [project] = (await loadBacklog(root)).projects;
     expect(project).toMatchObject({ name: "Переименован руками", repos: ["/new/repo"], issuedUpTo: 12, body: "Заметки\n" });
@@ -77,7 +78,7 @@ describe("проекты", () => {
     await writeFiles(root, { "spa/project.md": projectFile("SPA") });
 
     for (let number = 1; number <= 20; number++) {
-      await Promise.all([reserveIssuedUpTo({ id: "spa", path }, number, failOnPathError), setProjectActive(root, "spa", number % 2 === 0, failOnPathError)]);
+      await Promise.all([reserveIssuedUpTo({ id: "spa", path }, [`SPA-${number}`], failOnPathError), setProjectActive(root, "spa", number % 2 === 0, failOnPathError)]);
       expect((await loadBacklog(root)).projects[0]).toMatchObject({ issuedUpTo: number, active: number % 2 === 0 });
     }
   });
@@ -86,8 +87,8 @@ describe("проекты", () => {
     const root = await makeTempDir();
     await writeFiles(root, { "spa/project.md": "сломано" });
 
-    expect(await reserveIssuedUpTo({ id: "spa", path: join(root, "spa/project.md") }, 1, failOnPathError)).toMatchObject({ ok: false, reason: "invalid" });
-    expect(await reserveIssuedUpTo({ id: "web", path: join(root, "web/project.md") }, 1, failOnPathError)).toEqual({ ok: false, reason: "not-found" });
+    expect(await reserveIssuedUpTo({ id: "spa", path: join(root, "spa/project.md") }, ["SPA-1"], failOnPathError)).toMatchObject({ ok: false, reason: "invalid" });
+    expect(await reserveIssuedUpTo({ id: "web", path: join(root, "web/project.md") }, ["SPA-1"], failOnPathError)).toEqual({ ok: false, reason: "not-found" });
   });
 
   it("удаление сносит каталог проекта, посторонний каталог не трогает", async () => {

@@ -1,6 +1,6 @@
 import { groupBy } from "../collections";
 import { firstParentLanding } from "../git/landing";
-import { cloneCompletenessOf, commitHashOf, outputLine, PARSED_DIFF_OPTIONS, resolveCommits, resolveTrees, topLiteralPathspecs, type CommitHash, type GitRunner } from "../git/run";
+import { type CloneCompleteness, commitHashOf, outputLine, PARSED_DIFF_OPTIONS, resolveCommits, resolveTrees, topLiteralPathspecs, type CommitHash, type GitRunner, type RepoGit } from "../git/run";
 import { remembered } from "../remembered";
 import { firstLineOf, hunkHeaderOf, patchShapes, type BlobPair, type ChangeStart, type HunkHeader } from "./diff-hunks";
 
@@ -10,7 +10,7 @@ type CommitChange = FileVersion & { commit: string };
 
 type Fork = { base: CommitHash; tip: CommitHash; head: string };
 
-type RepoGit = { repo: string; git: GitRunner };
+const UNRELATED_HISTORIES_EXIT = 1;
 
 type ForkView = Fork & RepoGit & { historyOptions: readonly string[] };
 
@@ -46,10 +46,10 @@ export type LandingState = "landed" | "pending" | "unknown";
 export type LandingCache = (view: Fork & RepoGit, changed: readonly FileVersion[], compute: () => Promise<LandingState>) => Promise<LandingState>;
 export type LandingOf = (tip: CommitHash) => Promise<LandingState>;
 
-export async function landingState(repo: string, tip: CommitHash, git: GitRunner, cache?: LandingCache): Promise<LandingState> {
+export async function landingState({ repo, git, cloneCompleteness }: RepoGit & { cloneCompleteness: () => Promise<CloneCompleteness> }, tip: CommitHash, cache?: LandingCache): Promise<LandingState> {
   const head = cache === undefined ? undefined : (await resolveCommits(git, repo, ["HEAD"]))?.get("HEAD");
   const fork = await forkAt(repo, head ?? "HEAD", tip, git);
-  if (fork === "unrelated") return (await cloneCompletenessOf(git, repo)) === "full" ? "pending" : "unknown";
+  if (fork === "unrelated") return (await cloneCompleteness()) === "full" ? "pending" : "unknown";
   if (fork === null) return "unknown";
   const view: ForkView = { ...fork, repo, historyOptions: [], git };
   const changed = await branchChanges(view, []);
@@ -101,7 +101,7 @@ async function commitsCarrying(view: ForkView, scope: readonly string[]): Promis
 }
 
 async function forkAt(repo: string, head: string, tip: CommitHash, git: GitRunner): Promise<Fork | "unrelated" | null> {
-  const mergeBase = await git(repo, ["merge-base", head, tip]);
+  const mergeBase = await git(repo, ["merge-base", head, tip], undefined, UNRELATED_HISTORIES_EXIT);
   if (mergeBase?.trim() === "") return "unrelated";
   const base = commitHashOf(outputLine(mergeBase));
   return base === null ? null : { base, tip, head };

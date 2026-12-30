@@ -245,7 +245,7 @@ describe("панель массовых действий", () => {
 
     const actions = panel("Actions on selected");
     await waitFor(() => expect(actions.textContent).toContain("3 selected"));
-    expect(actions.textContent).toContain("(1 hidden by filter)");
+    await waitFor(() => expect(actions.textContent).toContain("(1 hidden by filter)"));
     expect(document.getElementById(within(actions).getByRole("button", { name: "Epic" }).getAttribute("aria-describedby") ?? "")?.textContent).toBe("Tasks from different projects");
     await app.user.click(within(actions).getByRole("button", { name: "Close as obsolete" }));
     expect(within(screen.getByRole("dialog", { name: /^Close 3\stasks as obsolete\?$/ })).getByRole("button", { name: "Close 3" })).toBeDefined();

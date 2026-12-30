@@ -14,7 +14,7 @@ export function ChurnPanel({ churn, period }: { churn: ChurnRow[]; period: Repor
   const caption = usePeriodCaption();
   const top = churn[0]?.score ?? 1;
   return (
-    <Panel title={stats.churnTitle} period={caption.of("churn", period)}>
+    <Panel title={stats.churnTitle} periodLabel={caption.of("churn", period)}>
       <PanelNote>{stats.churnHint}</PanelNote>
       {churn.length === 0 ? (
         <PanelNote>{stats.churnEmpty}</PanelNote>
@@ -37,7 +37,7 @@ export function ChurnPanel({ churn, period }: { churn: ChurnRow[]; period: Repor
 export function DensityPanel({ density }: { density: CodeDensity }) {
   const { stats } = useMessages();
   return (
-    <Panel title={stats.densityTitle} period={stats.periodNow}>
+    <Panel title={stats.densityTitle} periodLabel={stats.periodNow}>
       {density.projects.length === 0 ? (
         <PanelNote>{stats.noCodeData}</PanelNote>
       ) : (

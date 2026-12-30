@@ -8,7 +8,7 @@ const SAVED: SaveOutcome = { kind: "saved" };
 const FAILED: SaveOutcome = { kind: "failed" };
 
 function Field({ serverValue }: { serverValue: string }) {
-  const { ref, value, set } = useDraft(serverValue);
+  const { ref, value, set } = useDraft(serverValue, (text) => text.trim());
   return <input ref={ref} aria-label="поле" value={value} onChange={(event) => set(event.target.value)} />;
 }
 

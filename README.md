@@ -147,6 +147,7 @@ If there's no project yet, `backlog new` creates it.
 | Task files | One file per task, closed ones included | 7 days after closing (tasks of an open epic: after the epic closes), then deleted (service: hourly; without the service: once a day, after a CLI command other than the agent hook) |
 | `journal.jsonl` | Per-project history of task and check events | Full history for tasks whose file still exists; other events for 13 weeks (compacted once a day, by the service and after CLI commands other than the agent hook) |
 | `.runs.jsonl` | CLI run log | 13 weeks |
+| `.worktree-history.json` | Project ownership of external worktrees used in cost reports | While usage or runs remain in the reporting window |
 | `.usage-cache.json` | Claude Code and Codex usage parsed from transcripts; the only copy after a transcript is deleted | 13 weeks |
 | `.code-cache.json` | Cached git history for the Code tab | 90 days |
 | Service log | `launchd` stdout/stderr on macOS, `p-backlog.log` in `%LOCALAPPDATA%` on Windows | macOS: trimmed to the last 256 KiB once it exceeds 1 MiB. Windows: over 1 MiB it is moved to `p-backlog.log.old` when the service starts. Linux: `journald` limits it |
@@ -162,7 +163,7 @@ The retention window isn't configurable.
 | `backlog list [--query q] [--status s,…] [--tag t,…] [--probability <min..max\|none>] [--project id \| --all-projects] [--json]` | Lists tasks, by default the open tasks of the current project. The probability range is inclusive (e.g. `20..80`, `..80` or `20..`). Use `none` for tasks without an estimate |
 | `backlog show <ID> [--json]` | The full task: links, blockers, warnings |
 | `backlog take <ID> [--force] [--json]` \| `--next [--project id] [--json]` | Takes a task into progress, checking blockers |
-| `backlog take --path <file\|directory> [--project id] [--json]` | Takes into progress every open task inside the path |
+| `backlog take --path <file\|directory> [--project id] [--json]` | Takes available queued tasks inside the path |
 | `backlog status <ID> <backlog\|in-progress\|blocked\|done\|cancelled>` | Changes the status |
 | `backlog priority <ID> <low\|medium\|high\|critical>` | Changes the priority |
 | `backlog probability <ID> <0..100\|none>` | Sets the scenario probability as a whole percentage or clears it with `none` |
@@ -171,7 +172,7 @@ The retention window isn't configurable.
 | `backlog check [--changed] [--project id \| --all-projects] [--json]` | Fixes dangling links and completed epics, finds tasks that are due for a re-check |
 | `backlog close <ID> --as fixed\|obsolete\|duplicate --reason <evidence> [--duplicate-of ID]` | Closes a task with a reason; `fixed` only with a commit hash from the project's repository; on a task closed with `status <ID> done`, `fixed` attaches the commit without reopening the task |
 | `backlog verify <ID> [<ID> …] [--source file:line]` | Marks tasks as still relevant and remembers the code snippet |
-| `backlog prune [--project id \| --all-projects] [--apply]` | Low-priority tasks older than 30 days; `--apply` cancels them; `--all-projects` covers active projects only |
+| `backlog prune [--project id \| --all-projects] [--apply <token>]` | Lists low-priority tasks older than 30 days and prints the command to cancel them. `--all-projects` covers active projects only |
 | `backlog stats [--project id \| --all-projects] [--json]` | Statistics summary and alerts |
 | `backlog project list \| status <id> active\|inactive \| delete <id> --confirm <id>` | Project activity and deleting a project with its tasks |
 | `backlog hook stop [--agent claude\|codex\|cursor]` | The Stop hook of Claude Code, Codex, or Cursor: asks the agent to re-check tasks whose code changed |

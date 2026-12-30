@@ -7,7 +7,7 @@ import { SKILL_NAME } from "../skill-name";
 import { parseJson } from "../store/json-file";
 import { estimateTextTokens, rememberToolCall, slotOf } from "../stats/cost/attribute";
 import { modelKey } from "../stats/cost/pricing";
-import { invokesOnlyBacklog, isSingleShellCommand } from "../stats/cost/shell-commands";
+import { invokesOnlyBacklog, isSingleShellCommand, shellScript } from "../stats/cost/shell-commands";
 import { tokensGrowth, totalTokens, ZERO_TOKENS, type TokenCounts } from "../stats/cost/token-counts";
 import type { TranscriptState, UsageBucket } from "../stats/cost/usage-state";
 
@@ -18,8 +18,6 @@ const ROLLOUT_MARKERS = /"type"\s*:\s*"(?:session_meta|thread_settings_applied|t
 const INLINE_SHELL_FIELDS = /\b(cmd|workdir)\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`)/gu;
 const APP_TOOL_CALL = /\btools\.(\w+)\s*\(/gu;
 const SKILL_READER = /^\s*(?:cat|sed|head|tail|nl|Get-Content)\b/iu;
-const SHELL_PROGRAM = /(?:^|[\\/])(?:bash|zsh|sh|dash|ksh|fish|pwsh|powershell|cmd)(?:\.exe)?$/iu;
-const SHELL_SCRIPT_FLAG = /^(?:-[il]*c|-command|\/c)$/iu;
 const STOP_HOOK_PROMPT = /^<hook_prompt hook_run_id="stop:[^"]+">\s*([\s\S]*?)<\/hook_prompt>$/u;
 
 const rolloutSchema = z.object({
@@ -114,8 +112,8 @@ function desktopCommandBuckets(payload: unknown, context: UsageContext): UsageBu
   if (!completed.success) return [];
   const { cwd, command, aggregated_output: output } = completed.data.item;
   const [program, ...args] = command;
-  const script = SHELL_PROGRAM.test(program) && SHELL_SCRIPT_FLAG.test(args.at(-2) ?? "") ? args.at(-1) : program;
-  if (script === undefined || !invokesOnlyBacklog(script)) return [];
+  const script = shellScript(program, args) ?? program;
+  if (!invokesOnlyBacklog(script)) return [];
   return estimatedOutput(output.length, "cli", { ...context, cwd: commandDirectory(cwd) });
 }
 

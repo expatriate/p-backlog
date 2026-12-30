@@ -1,7 +1,8 @@
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Project } from "../model/types";
 
-export const PROJECT_FILE = "project.md";
+export const MARKDOWN_EXTENSION = ".md";
+export const PROJECT_FILE = `project${MARKDOWN_EXTENSION}`;
 export const PID_FILE_ENV = "P_BACKLOG_PID_FILE";
 const HOME_PREFIX = /^~[\\/]/;
 
@@ -16,7 +17,7 @@ export function resolveBacklogRoot(env: Record<string, string | undefined>, home
 }
 
 export function taskFileName(id: string): string {
-  return `${id}.md`;
+  return `${id}${MARKDOWN_EXTENSION}`;
 }
 
 export function projectDirOf(project: Pick<Project, "path">): string {

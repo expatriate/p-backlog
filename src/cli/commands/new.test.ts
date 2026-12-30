@@ -16,6 +16,17 @@ vi.mock("../../core/git/run", async (importOriginal) => {
 });
 
 describe("backlog new", () => {
+  it.each([
+    ["--source", "  "],
+    ["--epic", "NOPE-1"],
+    ["--related", "SPA-1"],
+  ])("ошибка первой задачи %s %s не оставляет пустой проект", async (option, value) => {
+    const { run, root } = await makeCliSandbox();
+    const result = await run(["new", "--title", "Задача", "--category", "bug", option, value]);
+    expect(result.code).toBe(EXIT.invalid);
+    expect(await readdir(root)).not.toContain("spa");
+  });
+
   it("похожая открытая задача — отказ с её ID, --force создаёт всё равно, закрытая не мешает", async () => {
     const { run } = await makeCliSandbox();
     await run(["new", "--category", "bug", "--title", "Таймаут загрузки не учитывает размер файла", "--source", "src/upload.ts:88"]);

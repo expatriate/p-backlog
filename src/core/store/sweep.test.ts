@@ -1,3 +1,4 @@
+import "./testing/mock-lock-release";
 import { readFile, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -14,16 +15,11 @@ import { reserveIssuedUpTo } from "./projects";
 import { sweepClosed } from "./sweep";
 import { makeTempDir, projectFile, taskFile, writeFiles } from "./testing/temp-dirs";
 import { failOnPathError } from "./testing/path-errors";
-import { failingLockRelease } from "./testing/locks";
+import { lockPathOf, failingLockRelease } from "./testing/locks";
 
 const RU = coreMessages("ru");
 
 vi.mock("./file-lock", async (importOriginal) => (await import("./testing/lock-wait")).fileLockWithShortWait(await importOriginal<typeof import("./file-lock")>()));
-
-vi.mock("./fs-utils", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./fs-utils")>();
-  return { ...actual, readTextOrNull: vi.fn(actual.readTextOrNull) };
-});
 
 vi.mock("./projects", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./projects")>();
@@ -315,10 +311,11 @@ describe("sweepClosed", () => {
       "spa/project.md": projectFile("SPA"),
       "spa/SPA-1.md": taskFile("SPA-1", `status: done\n${EXPIRED}`),
       "spa/SPA-2.md": taskFile("SPA-2", "blockedBy: [SPA-1]\n"),
+      "spa/SPA-3.md": taskFile("SPA-3", `status: done\n${EXPIRED}`),
     });
     const actual = vi.mocked(reserveIssuedUpTo).getMockImplementation();
     vi.mocked(reserveIssuedUpTo).mockImplementationOnce(async (...args) => {
-      await writeFiles(root, { "spa/SPA-1.md": taskFile("SPA-1", "status: in-progress\n") });
+      await writeFiles(root, { "spa/SPA-1.md": taskFile("SPA-1", "status: in-progress\nrelated: [SPA-3]\n") });
       return actual ? actual(...args) : { ok: false, reason: "not-found" };
     });
 
@@ -362,6 +359,38 @@ describe("sweepClosed", () => {
 
     expect(report).toMatchObject({ deleted: ["SPA-2"], conflicts: ["SPA-1"] });
     expect((await loadBacklog(root)).tasks.find((task) => task.id === "SPA-3")?.related).toEqual(["SPA-1"]);
+  });
+
+  it("сбой проверки ссылки сохраняет всю цепочку и связи других задач", async () => {
+    const root = await makeTempDir();
+    await writeFiles(root, {
+      "spa/project.md": projectFile("SPA"),
+      "spa/SPA-1.md": taskFile("SPA-1", `status: done\n${EXPIRED}related: [SPA-2]\n`),
+      "spa/SPA-2.md": taskFile("SPA-2", `status: done\n${EXPIRED}`),
+      "spa/SPA-3.md": taskFile("SPA-3", "related: [SPA-1]\nblockedBy: [SPA-3]\n"),
+      "spa/SPA-4.md": taskFile("SPA-4", "related: [SPA-2]\n"),
+    });
+    const report = await sweepClosed(root, { now: NOW, onError: failOnPathError }, RU);
+    expect(report.deleted).toEqual([]);
+    expect((await loadBacklog(root)).tasks.find((task) => task.id === "SPA-4")?.related).toEqual(["SPA-2"]);
+  });
+
+  it("сохраняет цепочку зависимостей занятой задачи до следующего прохода", async () => {
+    const root = await makeTempDir();
+    await writeFiles(root, {
+      "spa/project.md": projectFile("SPA"),
+      "spa/SPA-1.md": taskFile("SPA-1", `status: done\n${EXPIRED}related: [SPA-2]\n`),
+      "spa/SPA-2.md": taskFile("SPA-2", `status: done\n${EXPIRED}blockedBy: [SPA-3]\n`),
+      "spa/SPA-3.md": taskFile("SPA-3", `status: done\n${EXPIRED}`),
+      "spa/SPA-4.md": taskFile("SPA-4", `status: done\n${EXPIRED}`),
+      "spa/SPA-5.md": taskFile("SPA-5", "related: [SPA-3, SPA-4]\n"),
+      "spa/.SPA-1.md.lock": "другой процесс",
+    });
+
+    const report = await sweepClosed(root, { now: NOW, onError: failOnPathError }, RU);
+
+    expect(report).toMatchObject({ deleted: ["SPA-4"], conflicts: ["SPA-1"] });
+    expect((await loadBacklog(root)).tasks.find((task) => task.id === "SPA-5")?.related).toEqual(["SPA-3"]);
   });
 
   it("занятый эпик, который пора закрыть, не мешает удалить остальные просроченные", async () => {
@@ -424,7 +453,7 @@ describe("sweepClosed", () => {
     expect(report.deleted).toEqual(["SPA-1"]);
     expect(await exists(join(root, "spa/SPA-1.md"))).toBe(false);
     expect((await readJournal(join(root, "spa"), "spa")).events).toContainEqual(expect.objectContaining({ kind: "deleted", task: "SPA-1" }));
-    expect(reported).toEqual([join(root, "spa/SPA-1.md")]);
+    expect(reported).toEqual([lockPathOf(join(root, "spa/SPA-1.md"))]);
   });
 
   it("номер не зарезервирован — проход не удаляет задачи этого проекта", async () => {

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.14.30
+
+- Keep edits made while a task is saving. Warn if the checklist context changed before a queued update.
+- Keep usage from deleted sessions during a cache rebuild. Store worktree ownership separately so clearing the cache preserves project attribution.
+- Show consistent reporting periods across statistics views and count only visible cards on the board.
+- Avoid duplicate projects reached through symlinks and distinguish files with the same path in different repositories.
+- Review the list from `backlog prune`. To cancel those tasks as obsolete, run the printed `backlog prune --apply <token>` command. If the list changes, preview it again.
+- Verification records the commit and branch of the checkout you reviewed. If a worktree is behind, checking from the main branch still reports changes you could not see there.
+
 ## 0.14.29
 
 - Count shared Codex history once for copied forks. Late command results use the model and Stop hook state of the original turn.

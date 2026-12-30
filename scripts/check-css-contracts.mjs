@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
-import { join, parse } from "node:path";
+import { dirname, join, parse } from "node:path";
+import { transform } from "lightningcss";
+import ts from "typescript";
 import { checkedFiles, isShippedSource, reportHits } from "./lib/check-files.mjs";
 
 const DEFAULT_ROOTS = ["src/web"];
@@ -21,7 +23,7 @@ async function findBrokenContractsIn(root) {
   const tokensSource = files.get(tokensPath) ?? "";
   const tokens = declarationsIn(tokensSource);
   const undeclared = [...files].flatMap(([path, source]) => undeclaredIn(path, source, partnerSource(path, files), tokens));
-  return [...undeclared, ...unreadTokensIn(tokensPath, tokensSource, files)];
+  return [...undeclared, ...unreadTokensIn(tokensPath, tokensSource, files), ...missingClasses(files)];
 }
 
 function unreadTokensIn(tokensPath, tokensSource, files) {
@@ -70,4 +72,48 @@ function settersIn(script) {
 
 function namesIn(source, pattern) {
   return [...source.matchAll(pattern)].map((match) => match[1]);
+}
+
+function missingClasses(files) {
+  const scripts = [...files].filter(([path, source]) => !path.endsWith(".css") && source.includes(".module.css")).map(([path]) => path);
+  if (!scripts.length) return [];
+  const program = ts.createProgram(scripts, { jsx: ts.JsxEmit.Preserve, module: ts.ModuleKind.Preserve, target: ts.ScriptTarget.ESNext, strict: true, types: [] });
+  const checker = program.getTypeChecker();
+  const modules = new Map();
+  for (const [filename, source] of files) {
+    if (filename.endsWith(".module.css")) modules.set(filename, transform({ filename, code: Buffer.from(source), cssModules: true }).exports);
+  }
+  return scripts.flatMap((path) => missingClassesIn(path, program.getSourceFile(path), checker, modules));
+}
+
+function missingClassesIn(filename, script, checker, modules) {
+  const hits = [];
+  const directory = dirname(filename);
+  function visit(node) {
+    const path = accessedModule(node, checker);
+    if (path?.endsWith(".module.css")) {
+      const classes = modules.get(join(directory, path));
+      for (const name of accessedNames(node, checker)) {
+        if (classes && Object.hasOwn(classes, name)) continue;
+        const { line } = script.getLineAndCharacterOfPosition(node.getStart());
+        hits.push(`${filename}:${line + 1}: ${path} does not export .${name}`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(script);
+  return hits;
+}
+
+function accessedModule(node, checker) {
+  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
+  if (!ts.isIdentifier(node.expression)) return;
+  const binding = checker.getSymbolAtLocation(node.expression)?.declarations?.find(ts.isImportClause);
+  return binding?.parent.moduleSpecifier.text;
+}
+
+function accessedNames(node, checker) {
+  if (ts.isPropertyAccessExpression(node)) return [node.name.text];
+  const type = checker.getTypeAtLocation(node.argumentExpression);
+  return (type.isUnion() ? type.types : [type]).filter((item) => item.isStringLiteral()).map((item) => item.value);
 }
