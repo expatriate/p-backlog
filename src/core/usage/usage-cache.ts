@@ -8,7 +8,7 @@ import type { PathErrorHandler } from "../errors";
 
 const USAGE_CACHE_FILE = ".usage-cache.json";
 
-export const USAGE_CACHE_VERSION = 8;
+export const USAGE_CACHE_VERSION = 9;
 
 const bucketsSchema = z.array(usageBucketSchema);
 
@@ -59,7 +59,23 @@ export function emptyUsageCache(): UsageCache {
 }
 
 export function usageBucketsOf(cache: UsageCache): UsageBucket[] {
-  return [...Object.values(cache.files).flatMap((entry) => entry.buckets), ...Object.values(cache.carried).flat()];
+  const buckets = [...Object.values(cache.files).flatMap((entry) => entry.buckets), ...Object.values(cache.carried).flat()];
+  const parentPrefixes = new Map<string, Set<string>>();
+  for (const { history } of buckets) {
+    const parent = history?.forkedFrom;
+    if (parent && !parentPrefixes.has(parent)) parentPrefixes.set(parent, new Set());
+  }
+  if (!parentPrefixes.size) return buckets;
+  for (const { history } of buckets) {
+    if (history) parentPrefixes.get(history.id)?.add(history.prefix);
+  }
+  return buckets.filter(({ history }) => {
+    if (!history?.forkedFrom) return true;
+    const seen = parentPrefixes.get(history.forkedFrom);
+    if (seen?.has(history.prefix)) return false;
+    seen?.add(history.prefix);
+    return true;
+  });
 }
 
 export async function readUsageCache(root: string): Promise<UsageCache> {

@@ -23,11 +23,12 @@ test("после позднего backlog take обновляет карточк
   try {
     await panel.emit("workspace.changed", { context: { workspaceId: "main", displayName: "main", branch: "main", terminals: [] } });
     await panel.type({ label: "Поиск задач" }, "PB-1");
-    await panel.press({ type: "ListItem", text: /Загрузка/ });
-    assert.ok(panel.find({ type: "Badge", text: "в беклоге" }));
+    await panel.toggle({ type: "Collapsible", text: /Загрузка/ });
+    assert.ok(panel.find({ type: "Collapsible", text: /в беклоге/ }));
     take();
     await panel.post("backlog.changed", null);
-    assert.ok(panel.find({ type: "Badge", text: "в работе" }));
+    assert.ok(panel.find({ type: "Collapsible", text: /в работе/ }));
+    assert.ok(panel.find({ type: "Link", text: "Открыть карточку" }));
     assert.equal(panel.valueOf({ label: "Поиск задач" }), "PB-1");
     assert.deepEqual(panel.errors, []);
     assert.deepEqual(panel.refusals, []);
@@ -42,7 +43,7 @@ for (const port of [undefined, 8123]) {
     const panel = await mount(panelModule, { host });
     try {
       await panel.emit("workspace.changed", { context: { workspaceId: "main", displayName: "main", branch: "main", terminals: [] } });
-      await panel.press({ type: "ListItem", text: /Загрузка/ });
+      await panel.toggle({ type: "Collapsible", text: /Загрузка/ });
       const base = `http://localhost:${port ?? 4317}`;
       assert.equal(panel.find({ type: "Link", text: "Веб-беклог" })?.props.href, base);
       assert.equal(panel.find({ type: "Link", text: "Открыть карточку" })?.props.href, `${base}/p/demo/t/PB-1`);
@@ -53,3 +54,19 @@ for (const port of [undefined, 8123]) {
     }
   });
 }
+
+test("после сброса пустого поиска можно раскрыть задачу и снова скрыть действия", async () => {
+  const { host } = taskHost();
+  const panel = await mount(panelModule, { host });
+  try {
+    await panel.emit("workspace.changed", { context: { workspaceId: "main", displayName: "main", branch: "main", terminals: [] } });
+    await panel.type({ label: "Поиск задач" }, "PB-99");
+    await panel.press({ text: "Сбросить поиск" });
+    await panel.toggle({ type: "Collapsible", text: /Загрузка/ });
+    assert.ok(panel.find({ type: "Button", text: "Взять в работу" }));
+    await panel.toggle({ type: "Collapsible", text: /PB-1/ });
+    assert.equal(panel.find({ type: "Button", text: "Взять в работу" }), null);
+  } finally {
+    panel.unmount();
+  }
+});

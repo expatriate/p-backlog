@@ -155,6 +155,37 @@ describe("createUsageScanner", () => {
     expect(report("web")).toMatchObject({ cliTokens: 50, cost: expect.closeTo(0.0001, 10) });
   });
 
+  it("поздний вывод команд Codex сохраняет модель и признак Stop-хука исходного хода после перезапуска", async () => {
+    const root = await makeTempDir();
+    const codexHome = join(root, ".codex");
+    const path = "sessions/rollout-delayed.jsonl";
+    const timestamp = "2026-09-19T09:00:00Z";
+    const event = (type: string, payload: object) => JSON.stringify({ timestamp, type, payload }) + "\n";
+    const turn = (turn_id: string, model: string, text: string) => event("turn_context", { turn_id, model }) + event("response_item", { type: "message", role: "user", content: [{ text }] });
+    const output = (turn_id: string, id: string) =>
+      event("event_msg", {
+        type: "item_completed",
+        turn_id,
+        item: { type: "CommandExecution", id, source: "unified_exec_startup", cwd: root, command: ["backlog", "list"], aggregated_output: "abcdef" },
+      });
+    const options = { root, claudeProjectsDir: join(root, "no-claude"), codexHome, now: () => new Date(timestamp) };
+    await writeFiles(codexHome, {
+      [path]:
+        event("session_meta", { originator: "Codex Desktop", history_mode: "paginated", cwd: root }) +
+        turn("first", "gpt-6.2-sol", "список") +
+        turn("second", "gpt-6-luna", "другая задача") +
+        output("first", "exec-1") +
+        turn("hook", "gpt-6-luna", "Stop hook feedback:\nБеклог spa: перепроверь задачу"),
+    });
+    await scannerOf(options).scanOnce();
+    await appendFile(join(codexHome, path), output("first", "exec-2") + turn("last", "gpt-6-luna", "продолжи") + output("hook", "exec-3"));
+    const scanner = scannerOf(options);
+    await scanner.scanOnce();
+
+    const cli = usageBucketsOf(scanner.snapshot().cache).filter((bucket) => bucket.kind === "cli");
+    expect(cli).toMatchObject([{ model: "gpt-6.2-sol", tokens: { input: 4 } }]);
+  });
+
   it("недоступный каталог сессий Codex не прерывает чтение архива и сессий Claude Code", async () => {
     const root = await makeTempDir();
     const claudeProjectsDir = join(root, ".claude", "projects");

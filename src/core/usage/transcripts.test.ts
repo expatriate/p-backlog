@@ -85,6 +85,40 @@ describe("список расшифровок", () => {
 });
 
 describe("чтение расшифровок по частям", () => {
+  it("стоимость общей истории форка Codex учитывается один раз, а обе ветки и независимая сессия сохраняются", async () => {
+    const root = await makeTempDir();
+    const event = (type: string, payload: object) => ({ type, timestamp: NOW.toISOString(), payload });
+    const output = (call_id: string) => [
+      event("response_item", { type: "function_call", call_id, name: "exec_command", arguments: '{"cmd":"backlog list"}' }),
+      event("response_item", { type: "function_call_output", call_id, output: "abcdef" }),
+    ];
+    const prefix = [
+      event("turn_context", { turn_id: "shared", model: "gpt-6.2-sol" }),
+      event("response_item", { type: "message", role: "user", content: [{ text: "Stop hook feedback:\nБеклог spa: перепроверь задачу" }] }),
+      event("event_msg", { type: "token_count", info: { total_token_usage: usage(5, 1) } }),
+      event("response_item", { type: "message", role: "user", content: [{ text: "список" }] }),
+      ...output("shared"),
+    ];
+    const session = async (id: string, forked_from_id?: string): Promise<TranscriptFile> => {
+      const lines = [event("session_meta", { id, forked_from_id, cwd: CWD }), ...prefix, ...output(id)];
+      return { ...(await transcriptFile(join(root, id + ".jsonl"), jsonl(lines))), codex: true };
+    };
+    const child = await session("child", "parent");
+    const parent = await session("parent");
+    const other = await session("other");
+    const scan = (files: TranscriptFile[], cache: UsageCache) => scanTranscripts({ files, cache, byteBudget: BIG_BUDGET, now: NOW });
+    const totals = (cache: UsageCache) => reportOf(usageBucketsOf(cache)).totals;
+
+    const first = await scan([child], emptyUsageCache());
+    expect(totals(first.cache)).toMatchObject({ hookTurns: 1, hookTokens: 6, cliTokens: 4 });
+    const sibling = await session("sibling", "parent");
+    const orphans = await scan([child, sibling], first.cache);
+    expect(totals(orphans.cache)).toMatchObject({ hookTurns: 1, hookTokens: 6, cliTokens: 6 });
+    await writeUsageCache(root, first.cache, failOnPathError);
+    const both = await scan([child, parent, other], await readUsageCache(root));
+    expect(totals(both.cache)).toMatchObject({ hookTurns: 2, hookTokens: 12, cliTokens: 10 });
+  });
+
   it("продолжает читать сессии, если один журнал Codex стал недоступен после обхода каталогов", async () => {
     const root = await makeTempDir();
     const time = NOW.toISOString();

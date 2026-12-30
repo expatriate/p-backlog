@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "p-backlog",
   "name": "p-backlog",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Задачи текущего проекта из локального p-backlog и запуск Codex в отдельном worktree.",
   "license": "Apache-2.0",
   "engines": { "orca": ">=1.4.299" },

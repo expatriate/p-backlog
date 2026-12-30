@@ -1,3 +1,4 @@
+import { hash } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -13,7 +14,7 @@ import type { TranscriptState, UsageBucket } from "../stats/cost/usage-state";
 type CodexState = NonNullable<TranscriptState["codex"]>;
 type UsageContext = Pick<UsageBucket, "slot" | "cwd" | "model">;
 
-const ROLLOUT_MARKERS = /"type"\s*:\s*"(?:session_meta|turn_context|token_count|item_completed|message|function_call(?:_output)?|custom_tool_call(?:_output)?)"/u;
+const ROLLOUT_MARKERS = /"type"\s*:\s*"(?:session_meta|thread_settings_applied|task_started|turn_context|token_count|item_completed|message|function_call(?:_output)?|custom_tool_call(?:_output)?)"/u;
 const INLINE_SHELL_FIELDS = /\b(cmd|workdir)\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`)/gu;
 const APP_TOOL_CALL = /\btools\.(\w+)\s*\(/gu;
 const SKILL_READER = /^\s*(?:cat|sed|head|tail|nl|Get-Content)\b/iu;
@@ -65,16 +66,45 @@ export function attributeCodexLine(line: string, state: TranscriptState): UsageB
   const event = parseJson(line, rolloutSchema);
   if (event === null) return [];
   const codex = (state.codex ??= { cwd: "", total: null });
+  const { type, payload } = event;
+  if (type === "session_meta" && typeof payload.id === "string" && !codex.history) {
+    const forkedFrom = payload.history_base == null && typeof payload.forked_from_id === "string" ? payload.forked_from_id : undefined;
+    codex.history = { id: payload.id, forkedFrom, prefix: "" };
+  }
+  const buckets = attributeEvent(event, state, codex);
+  const history = codex.history;
+  if (!history) return buckets;
+  const boundary = type === "turn_context" || payload.type === "thread_settings_applied" || (payload.type === "message" && payload.role === "user");
+  if (!boundary && buckets.length === 0) return buckets;
+  const identity = [payload.type, payload.turn_id, payload.thread_id, payload.model, payload.content, payload.call_id, payload.output, payload.item, payload.info];
+  history.prefix = hash("sha256", JSON.stringify([history.prefix, type, identity]), "base64url");
+  return buckets.map((bucket) => ({ ...bucket, history: { ...history } }));
+}
+
+function attributeEvent(event: z.infer<typeof rolloutSchema>, state: TranscriptState, codex: CodexState): UsageBucket[] {
   const { type, timestamp, payload } = event;
-  if (type === "session_meta" || type === "turn_context") {
+  const { turn_id: turnId } = payload;
+  if (type === "session_meta" || type === "turn_context" || (type === "event_msg" && payload.type === "task_started")) {
     if (type === "session_meta" && payload.originator === "Codex Desktop" && payload.history_mode === "paginated") codex.desktopCommandEvents = true;
     codex.cwd = payload.cwd ?? codex.cwd;
     state.lastModel = payload.model ?? state.lastModel;
+    if (codex.desktopCommandEvents && typeof turnId === "string") {
+      const turns = (codex.turns ??= []);
+      const current = turns.at(-1);
+      const model = state.lastModel ?? "unknown";
+      if (current?.id === turnId) current.model = model;
+      else turns.push({ id: turnId, model, hookOpen: state.hookOpen });
+    }
     return [];
   }
   const context = { cwd: codex.cwd, model: state.lastModel ?? "unknown", slot: slotOf(timestamp) };
   if (type === "event_msg" && payload.type === "token_count") return tokenBuckets(payload, state, codex, context);
-  if (type === "event_msg" && payload.type === "item_completed" && codex.desktopCommandEvents && !state.hookOpen) return desktopCommandBuckets(payload, context);
+  if (type === "event_msg" && payload.type === "item_completed" && codex.desktopCommandEvents) {
+    const turn = typeof turnId === "string" ? codex.turns?.findLast(({ id }) => id === turnId) : undefined;
+    if (turn?.hookOpen ?? state.hookOpen) return [];
+    if (turn) context.model = turn.model;
+    return desktopCommandBuckets(payload, context);
+  }
   if (type === "response_item") return responseBuckets(payload, state, codex, context);
   return [];
 }
@@ -123,6 +153,8 @@ function responseBuckets(payload: z.infer<typeof rolloutSchema>["payload"], stat
       const message = messageSchema.safeParse(payload);
       if (!message.success || message.data.role !== "user") return [];
       state.hookOpen = message.data.content.some(({ text }) => isBacklogPrompt(text?.trim() ?? ""));
+      const turn = codex.turns?.at(-1);
+      if (turn) turn.hookOpen = state.hookOpen;
       return state.hookOpen ? [{ ...context, kind: "hook", tokens: ZERO_TOKENS, hookTurns: 1 }] : [];
     }
     case "function_call":
