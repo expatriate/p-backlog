@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { formatDateTime } from "../../core/i18n/format";
 import { toggleChecklistItem } from "../../core/model/checklist";
 import { dependentTasks, epicChildren, isClosed, relatedTasks, taskProgress, type BacklogIndex } from "../../core/model/graph";
@@ -15,7 +15,6 @@ import { Notice } from "../ui/Notice";
 import { ProgressBar } from "../ui/ProgressBar";
 import type { SaveOutcome } from "../ui/save-outcome";
 import type { Draft } from "../ui/use-draft";
-import { useLeaveGuard } from "../ui/use-leave-guard";
 import { SidePanel } from "../ui/SidePanel";
 import { StatusBadge } from "../ui/StatusBadge";
 import { TaskId } from "../ui/TaskId";
@@ -24,7 +23,6 @@ import { TaskBody } from "./TaskBody";
 import { TaskFields } from "./TaskFields";
 import { TaskRef } from "./TaskRef";
 import { TaskOptions, TaskRefs, type TaskRefsProps } from "./TaskRefs";
-import { useFieldDrafts } from "./use-field-drafts";
 import { useSaveNote, useTaskSaving } from "./use-task-saving";
 import { useScrollSpaceFor } from "../ui/use-scroll-space";
 import styles from "./TaskPanel.module.css";
@@ -42,19 +40,10 @@ export function TaskPanel({ task, onClose, gone }: TaskPanelProps) {
   const { core, task: taskMessages } = useMessages();
   const { tasks, index, tones } = useAllTasks();
   const saver = useTaskSaving(task);
-  const fields = useFieldDrafts(task);
-  const bodyEditing = saver.body.editor.phase !== "closed";
-  const refDrafts = useRefDrafts();
-  useLeaveGuard(
-    { unsaved: bodyEditing || fields.unsaved || refDrafts.unsaved, saving: saver.saving, saveFailed: saver.saveFailed },
-    {
-      ifUnsaved: bodyEditing ? taskMessages.leaveWithDraft : taskMessages.leaveWithFieldEdits,
-      ifStillSaving: taskMessages.leaveWhileSaving,
-    },
-  );
+  const { fields, refDrafts } = saver;
   const unparsedFile = index.notLoaded.get(task.id);
   const goneAlert = unparsedFile === undefined ? taskMessages.taskGone(task.id) : core.taskNotLoaded(task.id, unparsedFile);
-  const cardAlerts = gone ? [goneAlert] : distinctTexts([...saver.alerts, ...fields.alerts]);
+  const cardAlerts = gone ? [goneAlert] : saver.alerts;
   const saveNote = useSaveNote(saver.lastSave);
   const refOptions = useMemo(
     () => (
@@ -110,16 +99,6 @@ export function TaskPanel({ task, onClose, gone }: TaskPanelProps) {
 
 type RefDraft = Pick<TaskRefsProps, "draft" | "setDraft">;
 
-function useRefDrafts() {
-  const [blockedBy, setBlockedBy] = useState("");
-  const [related, setRelated] = useState("");
-  return {
-    blockedBy: { draft: blockedBy, setDraft: setBlockedBy },
-    related: { draft: related, setDraft: setRelated },
-    unsaved: [blockedBy, related].some((typed) => typed.trim() !== ""),
-  };
-}
-
 type EditableRefsProps = {
   task: Task;
   idPrefix: string;
@@ -149,10 +128,6 @@ function EditableRefs({ task, idPrefix, drafts, saveRefs }: EditableRefsProps) {
       />
     </>
   );
-}
-
-function distinctTexts(texts: (string | null)[]): string[] {
-  return [...new Set(texts.filter((text) => text !== null))];
 }
 
 function TaskMeta({ task, index }: { task: Task; index: BacklogIndex }) {

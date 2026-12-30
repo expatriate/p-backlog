@@ -6,9 +6,11 @@ import { ApiError, apiErrorKind } from "../api/client";
 import { useUpdateTask, type BodyEdit, type TaskChange, type UpdateTaskVariables } from "../app/queries";
 import { useMessages } from "../i18n";
 import type { SaveOutcome } from "../ui/save-outcome";
+import { useLeaveGuard } from "../ui/use-leave-guard";
 import { saveErrorText } from "./save-error";
+import { useFieldDrafts } from "./use-field-drafts";
 
-type SaveOrigin = "card" | "refs" | "body";
+type SaveFailure = (error: Error) => SaveOutcome;
 
 type BodyDraft = { text: string; from: BodyEdit };
 
@@ -16,17 +18,17 @@ type BodyEditor = { phase: "closed" } | { phase: "editing"; draft: BodyDraft; er
 
 export type BodyEditorView = { phase: "closed" } | { phase: "editing" | "saving"; text: string };
 
-type LastSave = { phase: "idle" | "failed" } | { phase: "saved"; at: number };
+type LastSave = { kind: "idle" | "failed" } | { kind: "saved"; at: number };
 
-type SaveStatus = LastSave | { phase: "saving" };
+type SaveStatus = LastSave | { kind: "saving" };
 
 const CLOSED: BodyEditor = { phase: "closed" };
 
-const SAVING: SaveStatus = { phase: "saving" };
+const SAVING: SaveStatus = { kind: "saving" };
 
-const IDLE: LastSave = { phase: "idle" };
+const IDLE: LastSave = { kind: "idle" };
 
-const FAILED: LastSave = { phase: "failed" };
+const FAILED = { kind: "failed" } as const;
 
 const isConflict = (error: Error) => apiErrorKind(error) === "conflict";
 
@@ -39,31 +41,34 @@ export function useTaskSaving(task: Task) {
   const [lastSave, setLastSave] = useState<LastSave>(IDLE);
   const errorText = (error: Error) => saveErrorText(error, app, taskMessages);
 
-  const routeFailure = (error: Error, origin: SaveOrigin): SaveOutcome => {
-    if (origin === "refs" && !isConflict(error)) return { kind: "fieldError", message: errorText(error) };
-    if (origin === "body") setBodyEditor((editor) => failedBodySave(editor, error));
-    else setCardError(error);
-    return { kind: "failed" };
+  const cardFailure: SaveFailure = (error) => {
+    setCardError(error);
+    return FAILED;
+  };
+  const refsFailure: SaveFailure = (error) => (isConflict(error) ? cardFailure(error) : { kind: "fieldError", message: errorText(error) });
+  const bodyFailure: SaveFailure = (error) => {
+    setBodyEditor((editor) => failedBodySave(editor, error));
+    return FAILED;
   };
 
-  const saveFrom = async (origin: SaveOrigin, variables: Omit<UpdateTaskVariables, "id">, onSaved?: (saved: Task) => void): Promise<SaveOutcome> => {
+  const saveFrom = async (onFailure: SaveFailure, variables: Omit<UpdateTaskVariables, "id">, onSaved?: (saved: Task) => void): Promise<SaveOutcome> => {
     setCardError(null);
     setLastSave(IDLE);
     setSavesInFlight((count) => count + 1);
     try {
       const { saved } = await updateTask.save({ id: task.id, ...variables });
       onSaved?.(saved);
-      setLastSave(unlessFailed({ phase: "saved", at: Date.now() }));
+      setLastSave(unlessFailed({ kind: "saved", at: Date.now() }));
       return { kind: "saved" };
     } catch (error) {
       setLastSave(FAILED);
-      return routeFailure(asError(error), origin);
+      return onFailure(asError(error));
     } finally {
       setSavesInFlight((count) => count - 1);
     }
   };
 
-  const save = (change: TaskChange) => saveFrom("card", { change });
+  const save = (change: TaskChange) => saveFrom(cardFailure, { change });
 
   const taskOrigin: BodyEdit = { version: task.version, body: task.body };
   const editBody = (text: string) => setBodyEditor((editor) => withBodyText(editor, text, taskOrigin));
@@ -71,7 +76,7 @@ export function useTaskSaving(task: Task) {
   const saveBody = async (text: string): Promise<SaveOutcome> => {
     const from = bodyEditor.phase === "closed" ? taskOrigin : bodyEditor.draft.from;
     setBodyEditor((editor) => (editor.phase === "closed" ? editor : { phase: "saving", draft: editor.draft }));
-    return saveFrom("body", { change: () => ({ body: text }), bodyEdit: from }, (saved) => setBodyEditor((editor) => savedBody(editor, text, saved)));
+    return saveFrom(bodyFailure, { change: () => ({ body: text }), bodyEdit: from }, (saved) => setBodyEditor((editor) => savedBody(editor, text, saved)));
   };
 
   const bodyErrorText = (error: Error) => (isConflict(error) ? taskMessages.draftConflict : errorText(error));
@@ -79,15 +84,17 @@ export function useTaskSaving(task: Task) {
   const bodyAlert = bodyError === null ? null : bodyErrorText(bodyError);
   const saving = savesInFlight > 0;
 
+  const { fields, refDrafts } = useTaskDrafts(task, bodyEditor, { saving, saveFailed: lastSave.kind === "failed" });
+
   return {
+    fields,
+    refDrafts,
     save,
     apply: (changes: TaskChangesRequest) => save(() => changes),
-    saveRefs: (change: TaskChange) => saveFrom("refs", { change }),
+    saveRefs: (change: TaskChange) => saveFrom(refsFailure, { change }),
     body: { editor: bodyEditorView(bodyEditor), edit: editBody, close: () => setBodyEditor(CLOSED), save: saveBody },
-    alerts: [bodyAlert, cardError === null ? null : errorText(cardError)],
+    alerts: distinctTexts([bodyAlert, cardError === null ? null : errorText(cardError), ...fields.alerts]),
     lastSave: saving ? SAVING : lastSave,
-    saving,
-    saveFailed: lastSave.phase === "failed",
   };
 }
 
@@ -96,7 +103,7 @@ function bodyEditorView(editor: BodyEditor): BodyEditorView {
 }
 
 function unlessFailed(saved: LastSave): (current: LastSave) => LastSave {
-  return (current) => (current.phase === "failed" ? current : saved);
+  return (current) => (current.kind === "failed" ? current : saved);
 }
 
 function withBodyText(editor: BodyEditor, text: string, taskOrigin: BodyEdit): BodyEditor {
@@ -121,7 +128,7 @@ const SAVED_NOTE_MS = 2000;
 export function useSaveNote(lastSave: SaveStatus): string {
   const { task: taskMessages } = useMessages();
   const [fadedAt, setFadedAt] = useState<number | null>(null);
-  const savedAt = lastSave.phase === "saved" ? lastSave.at : null;
+  const savedAt = lastSave.kind === "saved" ? lastSave.at : null;
 
   useEffect(() => {
     if (savedAt === null) return;
@@ -129,6 +136,32 @@ export function useSaveNote(lastSave: SaveStatus): string {
     return () => clearTimeout(timer);
   }, [savedAt]);
 
-  if (lastSave.phase === "saving") return taskMessages.saving;
+  if (lastSave.kind === "saving") return taskMessages.saving;
   return savedAt !== null && savedAt !== fadedAt ? taskMessages.saved : "";
+}
+
+function useTaskDrafts(task: Task, bodyEditor: BodyEditor, status: { saving: boolean; saveFailed: boolean }) {
+  const { task: taskMessages } = useMessages();
+  const fields = useFieldDrafts(task);
+  const refDrafts = useRefDrafts();
+  const bodyEditing = bodyEditor.phase !== "closed";
+  useLeaveGuard(
+    { unsaved: bodyEditing || fields.unsaved || refDrafts.unsaved, ...status },
+    { ifUnsaved: bodyEditing ? taskMessages.leaveWithDraft : taskMessages.leaveWithFieldEdits, ifStillSaving: taskMessages.leaveWhileSaving },
+  );
+  return { fields, refDrafts };
+}
+
+function useRefDrafts() {
+  const [blockedBy, setBlockedBy] = useState("");
+  const [related, setRelated] = useState("");
+  return {
+    blockedBy: { draft: blockedBy, setDraft: setBlockedBy },
+    related: { draft: related, setDraft: setRelated },
+    unsaved: blockedBy.trim() !== "" || related.trim() !== "",
+  };
+}
+
+function distinctTexts(texts: (string | null)[]): string[] {
+  return [...new Set(texts.filter((text) => text !== null))];
 }
