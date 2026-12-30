@@ -8,13 +8,13 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). 
 
 ## Setup
 
-You need Node.js 22.13 or newer and git.
+Development requires Git and Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`.
+The installed CLI requires Node.js 22.13.0 or newer.
 
 ```bash
 git clone https://github.com/expatriate/p-backlog.git
 cd p-backlog
-npm install
-npm run build
+npm ci --engine-strict
 ```
 
 `npm run dev` starts the server and Vite with hot reload; see [Development](README.md#development) for linking the
