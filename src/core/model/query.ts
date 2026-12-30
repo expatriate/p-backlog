@@ -6,7 +6,7 @@ import { DAY_MS, DAYS_PER_MONTH } from "./dates";
 import { MAX_PROBABILITY, type ProbabilityFilter } from "./probability";
 
 export const OPEN_STATUSES: readonly TaskStatus[] = TASK_STATUSES.filter((status) => !isClosed(status));
-const STATUS_SORT_ORDER: readonly TaskStatus[] = ["in-progress", "blocked", "backlog", "done", "cancelled"];
+const STATUS_RANK: Record<TaskStatus, number> = { "in-progress": 0, blocked: 1, backlog: 2, done: 3, cancelled: 4 };
 
 export type TaskFilter = {
   projectId?: string | undefined;
@@ -75,7 +75,7 @@ export function sortTasks(tasks: readonly Task[], sort: TaskSort, index: Backlog
       case "priority":
         return sign * (priorityRank(a.priority) - priorityRank(b.priority));
       case "status":
-        return sign * (STATUS_SORT_ORDER.indexOf(a.status) - STATUS_SORT_ORDER.indexOf(b.status));
+        return sign * (STATUS_RANK[a.status] - STATUS_RANK[b.status]);
       case "title":
         return sign * a.title.localeCompare(b.title, localeOf(language));
       case "progress":

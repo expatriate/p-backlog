@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { rm, utimes, writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { errorCode, hasErrorCode, type PathErrorHandler } from "../errors";
 import { SECOND_MS } from "../model/dates";
-import type { AfterPublish } from "./atomic-write";
-import { blockedOnWindows, onWindows, readTextOrNull, retryWhileBlockedOnWindows, statOrNull } from "./fs-utils";
+import { temporaryPathFor, type AfterPublish } from "./atomic-write";
+import { blockedOnWindows, onWindows, readTextOrNull, retryWhileBlockedOnWindows, statOrNull, withExistingFile } from "./fs-utils";
 
 const RETRY_MS = 10;
 const ABANDONED_AFTER_MS = 30_000;
@@ -104,14 +104,17 @@ async function acquire(path: string, { waitLimitMs = DEFAULT_WAIT_LIMIT_MS }: Lo
   const token = `${process.pid} ${randomUUID()}`;
   const giveUpAt = Date.now() + waitLimitMs;
   let streak: RefusalStreak | null = null;
+  let clock: (() => number) | null = null;
   for (;;) {
     const created = await tryCreate(lock, token);
     if (created === "created") return { path, lock, token, stopRefreshing: keepRefreshed(lock, token) };
     const holder = await holderOf(lock);
-    const abandoned = tokenIfAbandoned(holder, ABANDONED_AFTER_MS);
-    if (abandoned !== null && (await breakAbandoned(lock, abandoned))) {
-      streak = null;
-      continue;
+    if (holder !== null && !(holder instanceof Refusal)) {
+      clock ??= await filesystemClock(lock);
+      if (clock !== null && clock() - holder.changedAt > ABANDONED_AFTER_MS && (await breakAbandoned(lock, holder.token, clock))) {
+        streak = null;
+        continue;
+      }
     }
     const refusal = refusalBehind(created, holder);
     streak = extended(streak, refusal);
@@ -159,23 +162,32 @@ async function holderOf(path: string): Promise<HolderOutcome> {
   }
 }
 
-function tokenIfAbandoned(holder: HolderOutcome, abandonedAfterMs: number): string | null {
+async function filesystemClock(lock: string): Promise<(() => number) | null> {
+  const probe = temporaryPathFor(lock);
+  if ((await tryCreate(probe, "")) !== "created") return null;
+  try {
+    const info = await statOrNull(probe);
+    const started = performance.now();
+    return info === null ? null : () => info.mtimeMs + (performance.now() - started);
+  } finally {
+    await removeUnlessBlocked(probe);
+  }
+}
+
+async function abandonedToken(path: string, abandonedAfterMs: number, clock: () => number): Promise<string | null> {
+  const holder = await holderOf(path);
   if (holder === null || holder instanceof Refusal) return null;
-  return Date.now() - holder.changedAt > abandonedAfterMs ? holder.token : null;
+  return clock() - holder.changedAt > abandonedAfterMs ? holder.token : null;
 }
 
-async function abandonedToken(path: string, abandonedAfterMs: number): Promise<string | null> {
-  return tokenIfAbandoned(await holderOf(path), abandonedAfterMs);
-}
-
-async function breakAbandoned(lock: string, abandoned: string): Promise<boolean> {
+async function breakAbandoned(lock: string, abandoned: string, clock: () => number): Promise<boolean> {
   const breaker = `${lock}.break`;
   if ((await tryCreate(breaker, abandoned)) !== "created") {
-    if ((await abandonedToken(breaker, ABANDONED_BREAK_AFTER_MS)) !== null) await removeUnlessBlocked(breaker);
+    if ((await abandonedToken(breaker, ABANDONED_BREAK_AFTER_MS, clock)) !== null) await removeUnlessBlocked(breaker);
     return false;
   }
   try {
-    if ((await abandonedToken(lock, ABANDONED_AFTER_MS)) !== abandoned) return false;
+    if ((await abandonedToken(lock, ABANDONED_AFTER_MS, clock)) !== abandoned) return false;
     return await removeUnlessBlocked(lock);
   } finally {
     await removeUnlessBlocked(breaker);
@@ -218,13 +230,14 @@ function keepRefreshed(lock: string, token: string): () => Promise<void> {
 }
 
 async function refreshIfHeld(lock: string, token: string): Promise<void> {
-  if ((await readTextOrNull(lock)) !== token) return;
-  const now = new Date();
-  try {
-    await utimes(lock, now, now);
-  } catch (error) {
-    if (!hasErrorCode(error, "ENOENT")) throw error;
-  }
+  await withExistingFile(
+    lock,
+    async (handle) => {
+      // A write stamps mtime with the filesystem clock even when the host clock differs.
+      if ((await handle.readFile("utf8")) === token) await handle.write(token, 0, "utf8");
+    },
+    { flags: "r+" },
+  );
 }
 
 async function release({ lock, token, stopRefreshing }: HeldLock): Promise<void> {

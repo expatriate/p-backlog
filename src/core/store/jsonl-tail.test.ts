@@ -79,7 +79,7 @@ describe("createJsonlTail", () => {
     expect(after.generation).not.toBe(before.generation);
   });
 
-  it("файл, переписанный с тем же началом и дописанный длиннее прежнего, перечитывается целиком", async () => {
+  it.each(["замена", "тот же inode"])("файл с тем же началом и новым продолжением перечитывается целиком (%s)", async (mode) => {
     const root = await makeTempDir();
     const path = join(root, "log.jsonl");
     const lines = (from: number, count: number) => Array.from({ length: count }, (_, i) => `${JSON.stringify({ n: from + i, pad: "x".repeat(120) })}\n`).join("");
@@ -88,7 +88,8 @@ describe("createJsonlTail", () => {
     const tail = createJsonlTail(path, SCHEMA);
     await tail.read();
 
-    await writeFileAtomic(path, kept, { onErrorAfterPublish: failOnPathError });
+    if (mode === "замена") await writeFileAtomic(path, kept, { onErrorAfterPublish: failOnPathError });
+    else await writeFile(path, kept);
     await appendFile(path, lines(100, 5));
     const result = await tail.read();
 

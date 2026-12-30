@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { appendFile, open, readFile, rename, writeFile } from "node:fs/promises";
+import { appendFile, link, open, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
-import { replacePrefixAtomic, writeFileAtomic } from "./atomic-write";
+import { createFileAtomic, replacePrefixAtomic, writeFileAtomic } from "./atomic-write";
 import { failingOnce } from "./testing/fs-failures";
 import { asIfOnWindows } from "./testing/platform";
 import { makeTempDir } from "./testing/temp-dirs";
@@ -12,10 +12,27 @@ import { failOnPathError } from "./testing/path-errors";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, open: vi.fn(actual.open), rename: vi.fn(actual.rename) };
+  return { ...actual, link: vi.fn(actual.link), open: vi.fn(actual.open), rename: vi.fn(actual.rename) };
 });
 
 const LOCK_HELD_MS = 200;
+
+describe("createFileAtomic", () => {
+  it("без жёстких ссылок создаёт файл и не затирает его при повторной попытке", async () => {
+    const path = join(await makeTempDir(), "task.md");
+    const create = (text: string) =>
+      failingOnce(
+        link,
+        (_, target) => target === path,
+        () => createFileAtomic(path, text, { onErrorAfterPublish: failOnPathError }),
+        { code: "ENOTSUP" },
+      );
+
+    await create("первая\n");
+    await expect(create("вторая\n")).rejects.toMatchObject({ code: "EEXIST" });
+    expect(await readFile(path, "utf8")).toBe("первая\n");
+  });
+});
 
 describe("writeFileAtomic", () => {
   it.skipIf(process.platform === "win32")("на файловой системе, где каталог нельзя синхронизировать, запись проходит и не сообщает о сбое (на Windows каталог не синхронизируют вовсе)", async () => {

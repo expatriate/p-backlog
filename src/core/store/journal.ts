@@ -1,10 +1,9 @@
 import { join } from "node:path";
 import { journalEventSchema, type JournalEvent, type ProjectJournal } from "../journal/events";
 import type { PathErrorHandler } from "../errors";
-import { SECOND_MS } from "../model/dates";
+import { MINUTE_MS } from "../model/dates";
 import { withAvailableLocks, withWriteLock } from "./file-lock";
 import type { AfterPublish } from "./atomic-write";
-import { BLOCKED_RETRIES_TOTAL_MS } from "./fs-utils";
 import { appendJsonLines, readJsonLines, type JsonLines } from "./json-lines";
 
 export const JOURNAL_FILE = "journal.jsonl";
@@ -19,8 +18,7 @@ export async function appendJournal(projectDir: string, events: readonly Journal
   }
 }
 
-// On Windows a compacting holder may wait for the project.md lock, then retry blocked renames and lock removals of project.md and of the journal.
-export const JOURNAL_LOCK_WAIT_MS = 4 * BLOCKED_RETRIES_TOTAL_MS + 10 * SECOND_MS;
+export const JOURNAL_LOCK_WAIT_MS = MINUTE_MS;
 
 export async function appendDerivedJournalEvents(projectDir: string, derive: (previous: readonly JournalEvent[]) => readonly JournalEvent[], onError: PathErrorHandler): Promise<void> {
   const path = join(projectDir, JOURNAL_FILE);

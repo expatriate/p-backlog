@@ -8,9 +8,9 @@ type TailRead<T> = JsonLines<T> & { length: number; generation: number };
 
 export type JsonlTail<T> = { read: () => Promise<TailRead<T>> };
 
-const HEAD_FINGERPRINT_BYTES = 4096;
+const FINGERPRINT_BYTES = 4096;
 
-type TailState<T> = { offset: number; identity: string; headFingerprint: string; values: readonly T[]; invalidLines: number };
+type TailState<T> = { offset: number; identity: string; fingerprint: string; values: readonly T[]; invalidLines: number };
 
 type Pending<T> = JsonLines<T> & { bytes: number };
 
@@ -36,7 +36,7 @@ export function createJsonlTail<T>(path: string, schema: z.ZodType<T>): JsonlTai
     const stats = await handle.stat({ bigint: true });
     const identity = `${stats.dev}:${stats.ino}`;
     const size = Number(stats.size);
-    if (identity !== state.identity || size < state.offset || !(await headMatches(handle))) restart();
+    if (identity !== state.identity || size < state.offset || !(await fingerprintMatches(handle))) restart();
     return size > state.offset ? consumeUpTo(handle, size, identity) : nothingPending();
   }
 
@@ -46,9 +46,9 @@ export function createJsonlTail<T>(path: string, schema: z.ZodType<T>): JsonlTai
     state = emptyState();
   }
 
-  async function headMatches(handle: FileHandle): Promise<boolean> {
+  async function fingerprintMatches(handle: FileHandle): Promise<boolean> {
     if (state.offset === 0) return true;
-    return (await headFingerprintAt(handle, state.offset)) === state.headFingerprint;
+    return (await fingerprintAt(handle, state.offset)) === state.fingerprint;
   }
 
   async function consumeUpTo(handle: FileHandle, size: number, identity: string): Promise<Pending<T>> {
@@ -57,7 +57,7 @@ export function createJsonlTail<T>(path: string, schema: z.ZodType<T>): JsonlTai
     if (completeLength > 0) {
       const parsed = parseJsonLines(chunk.subarray(0, completeLength).toString("utf8"), schema);
       const offset = state.offset + completeLength;
-      state = { offset, identity, headFingerprint: await headFingerprintAt(handle, offset), values: [...state.values, ...parsed.values], invalidLines: state.invalidLines + parsed.invalidLines };
+      state = { offset, identity, fingerprint: await fingerprintAt(handle, offset), values: [...state.values, ...parsed.values], invalidLines: state.invalidLines + parsed.invalidLines };
     }
     const pending = chunk.subarray(completeLength);
     return { ...parseJsonLines(pending.toString("utf8"), schema), bytes: pending.length };
@@ -67,17 +67,20 @@ export function createJsonlTail<T>(path: string, schema: z.ZodType<T>): JsonlTai
 }
 
 function emptyState<T>(): TailState<T> {
-  return { offset: 0, identity: "", headFingerprint: EMPTY_FINGERPRINT, values: [], invalidLines: 0 };
+  return { offset: 0, identity: "", fingerprint: EMPTY_FINGERPRINT, values: [], invalidLines: 0 };
 }
 
 function nothingPending<T>(): Pending<T> {
   return { values: [], invalidLines: 0, bytes: 0 };
 }
 
-async function headFingerprintAt(handle: FileHandle, offset: number): Promise<string> {
-  const length = Math.min(offset, HEAD_FINGERPRINT_BYTES);
+async function fingerprintAt(handle: FileHandle, offset: number): Promise<string> {
+  const length = Math.min(offset, FINGERPRINT_BYTES);
   if (length === 0) return EMPTY_FINGERPRINT;
-  return createHash("sha1")
-    .update(await readAt(handle, 0, length))
-    .digest("hex");
+  const hash = createHash("sha1").update(await readAt(handle, 0, length));
+  if (offset > length) {
+    const start = Math.max(length, offset - length);
+    hash.update(await readAt(handle, start, offset - start));
+  }
+  return hash.digest("hex");
 }

@@ -65,8 +65,8 @@ describe("проекты", () => {
     const path = join(root, "spa/project.md");
     await writeFiles(root, { "spa/project.md": "---\nname: Переименован руками\nprefix: SPA\nrepos: [/new/repo]\nissuedUpTo: 9\n---\nЗаметки\n" });
 
-    expect(await reserveIssuedUpTo({ id: "spa", path }, 5, failOnPathError)).toMatchObject({ ok: true });
-    expect(await reserveIssuedUpTo({ id: "spa", path }, 12, failOnPathError)).toMatchObject({ ok: true });
+    expect(await reserveIssuedUpTo({ id: "spa", path }, ["SPA-5"], failOnPathError)).toMatchObject({ ok: true });
+    expect(await reserveIssuedUpTo({ id: "spa", path }, ["SPA-12"], failOnPathError)).toMatchObject({ ok: true });
 
     const [project] = (await loadBacklog(root)).projects;
     expect(project).toMatchObject({ name: "Переименован руками", repos: ["/new/repo"], issuedUpTo: 12, body: "Заметки\n" });
@@ -78,7 +78,7 @@ describe("проекты", () => {
     await writeFiles(root, { "spa/project.md": projectFile("SPA") });
 
     for (let number = 1; number <= 20; number++) {
-      await Promise.all([reserveIssuedUpTo({ id: "spa", path }, number, failOnPathError), setProjectActive(root, "spa", number % 2 === 0, failOnPathError)]);
+      await Promise.all([reserveIssuedUpTo({ id: "spa", path }, [`SPA-${number}`], failOnPathError), setProjectActive(root, "spa", number % 2 === 0, failOnPathError)]);
       expect((await loadBacklog(root)).projects[0]).toMatchObject({ issuedUpTo: number, active: number % 2 === 0 });
     }
   });
@@ -87,8 +87,8 @@ describe("проекты", () => {
     const root = await makeTempDir();
     await writeFiles(root, { "spa/project.md": "сломано" });
 
-    expect(await reserveIssuedUpTo({ id: "spa", path: join(root, "spa/project.md") }, 1, failOnPathError)).toMatchObject({ ok: false, reason: "invalid" });
-    expect(await reserveIssuedUpTo({ id: "web", path: join(root, "web/project.md") }, 1, failOnPathError)).toEqual({ ok: false, reason: "not-found" });
+    expect(await reserveIssuedUpTo({ id: "spa", path: join(root, "spa/project.md") }, ["SPA-1"], failOnPathError)).toMatchObject({ ok: false, reason: "invalid" });
+    expect(await reserveIssuedUpTo({ id: "web", path: join(root, "web/project.md") }, ["SPA-1"], failOnPathError)).toEqual({ ok: false, reason: "not-found" });
   });
 
   it("удаление сносит каталог проекта, посторонний каталог не трогает", async () => {

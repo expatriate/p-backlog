@@ -47,7 +47,7 @@ export async function updateTaskInIndex(index: BacklogIndex, request: UpdateTask
   return reopenedEpic === undefined ? result : { ...result, reopenedEpic };
 }
 
-export async function statusToReopen(epic: Task): Promise<TaskStatus> {
+export async function readStatusToReopen(epic: Task): Promise<TaskStatus> {
   const { events } = await readJournal(dirname(epic.path), epic.projectId);
   return statusBeforeAutoClose(events, epic.id);
 }
@@ -61,7 +61,7 @@ export async function reopenEpicOfOpenedTask(index: BacklogIndex, { before, afte
   if (!becameOpenInEpic || epic === undefined || !isAutoClosedEpic(epic)) return undefined;
   try {
     if ((await diskChange(epic, epic.version)) !== null) return undefined;
-    const reopened = await writeChanges(index, { id: epic.id, changes: { status: await statusToReopen(epic) }, expectedVersion: epic.version, now, via, onError, journal });
+    const reopened = await writeChanges(index, { id: epic.id, changes: { status: await readStatusToReopen(epic) }, expectedVersion: epic.version, now, via, onError, journal });
     return reopened.ok ? reopened.task : undefined;
   } catch (error) {
     onError(epic.path, error);
@@ -69,19 +69,26 @@ export async function reopenEpicOfOpenedTask(index: BacklogIndex, { before, afte
   }
 }
 
-async function writeChanges(index: BacklogIndex, { id, changes, expectedVersion, now, closure, via, onError, journal = appendingJournal(onError) }: UpdateTaskRequest): Promise<UpdateTaskResult> {
-  const current = index.byId.get(id);
-  if (!current) return { ok: false, reason: "not-found" };
-  if (expectedVersion !== current.version) return { ok: false, reason: "conflict", current };
-
+export function prepareUpdate(index: BacklogIndex, current: Task, changes: TaskChanges, now: Date, closure?: Closure) {
   const normalized = taskText(applyChanges(current, changes, now, closure));
   if (!normalized.ok) return invalid(normalized.problems);
-  const { text, task } = normalized.value;
+  const { task } = normalized.value;
   const keepsEpic = task.epic === current.epic;
   const integrity = integrityErrors(task, index).filter((problem) => !(keepsEpic && isUnloadedEpic(problem)));
   const problems = [...integrity, ...epicClosingProblems(current, task, index)];
   if (problems.length > 0) return invalid(problems);
 
+  return normalized;
+}
+
+async function writeChanges(index: BacklogIndex, { id, changes, expectedVersion, now, closure, via, onError, journal = appendingJournal(onError) }: UpdateTaskRequest): Promise<UpdateTaskResult> {
+  const current = index.byId.get(id);
+  if (!current) return { ok: false, reason: "not-found" };
+  if (expectedVersion !== current.version) return { ok: false, reason: "conflict", current };
+
+  const prepared = prepareUpdate(index, current, changes, now, closure);
+  if (!prepared.ok) return prepared;
+  const { text, task } = prepared.value;
   const result = await withTaskLock(
     current.path,
     async (afterPublish) => {

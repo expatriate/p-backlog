@@ -5,11 +5,15 @@ import { parseJson } from "./json-file";
 
 export type JsonLines<T> = { values: readonly T[]; invalidLines: number };
 
-export function parseJsonLines<T>(text: string, schema: z.ZodType<T>): JsonLines<T> {
-  const parsed = text
+export function mapJsonLines<T, R>(text: string, schema: z.ZodType<T>, project: (value: T | null, line: string) => R): R[] {
+  return text
     .split("\n")
     .filter((line) => line.trim() !== "")
-    .map((line) => parseJson(line, schema));
+    .map((line) => project(parseJson(line, schema), line));
+}
+
+export function parseJsonLines<T>(text: string, schema: z.ZodType<T>): JsonLines<T> {
+  const parsed = mapJsonLines(text, schema, (value) => value);
   const values = parsed.filter((value): value is T => value !== null);
   return { values, invalidLines: parsed.length - values.length };
 }

@@ -25,7 +25,7 @@ export function statsPath(projectId?: string): string {
 }
 
 function projectPrefix(projectId: string | undefined): string {
-  return projectId === undefined ? "" : `${PROJECT}/${projectId}`;
+  return projectId === undefined ? "" : `${PROJECT}/${encodeURIComponent(projectId)}`;
 }
 
 export type StatsTabKind = Exclude<StatsReportKind, "signals">;

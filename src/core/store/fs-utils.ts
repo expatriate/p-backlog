@@ -4,7 +4,6 @@ import { access, lstat, open, readdir, readFile, readlink, rm, stat, type FileHa
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { hasAnyErrorCode, hasErrorCode, type PathErrorHandler } from "../errors";
-import { sum } from "../numbers";
 
 export function contentVersion(text: string): string {
   return createHash("sha1").update(text).digest("hex");
@@ -183,7 +182,6 @@ function kindOf(entry: Dirent | Stats): EntryKind {
 
 const BLOCKED_RETRY_DELAYS_MS = [10, 20, 40, 80, 160, 320, 640, 1000, 1000, 1000, 1000];
 
-export const BLOCKED_RETRIES_TOTAL_MS = sum(BLOCKED_RETRY_DELAYS_MS);
 const BLOCKED_CODES = ["EPERM", "EACCES", "EBUSY"];
 
 // Windows refuses to rename over or unlink a file while another handle (a watcher's read, antivirus) keeps it open.

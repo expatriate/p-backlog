@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { formatLocalIso } from "../model/dates";
 import type { BacklogIndex } from "../model/graph";
 import { integrityErrors } from "../model/integrity";
-import { derivePrefix, deriveProjectId, formatId, parseId, PREFIX_PATTERN, type ParsedId } from "../model/ids";
+import { derivePrefix, deriveProjectId, formatId, maxNumberWithPrefix, parseId, PREFIX_PATTERN } from "../model/ids";
 import { createdEvent, type Provenance } from "../journal/events";
 import { parseProjectFile, serializeProject } from "../model/project-file";
 import type { TaskDraft } from "../model/task-file";
@@ -12,7 +12,7 @@ import { hasErrorCode, type PathErrorHandler } from "../errors";
 import { attemptReportingFailure, listDir, listDirFollowingLinks, readTextOrNull } from "./fs-utils";
 import { createFileAtomic } from "./atomic-write";
 import { appendJournal, JOURNAL_FILE, readJournal } from "./journal";
-import { PROJECT_FILE, taskFileName } from "./paths";
+import { MARKDOWN_EXTENSION, PROJECT_FILE, taskFileName } from "./paths";
 import { taskIdsOnDisk } from "./load";
 import { issuedUpToOnDisk, readProjectFile } from "./projects";
 import { taskText } from "./task-text";
@@ -50,11 +50,12 @@ export async function createTask(root: string, request: CreateTaskRequest): Prom
     const { text, task } = prepared.value;
     try {
       await createFileAtomic(task.path, text, { onErrorAfterPublish: request.onError });
-      await appendJournal(dir, [createdEvent(task, request.now, request.via, request.provenance)], request.onError);
-      return { ok: true, task, reopenedEpic: await reopenEpicOfOpenedTask(index, { before: undefined, after: task }, request) };
     } catch (error) {
       if (!hasErrorCode(error, "EEXIST")) throw error;
+      continue;
     }
+    await appendJournal(dir, [createdEvent(task, request.now, request.via, request.provenance)], request.onError);
+    return { ok: true, task, reopenedEpic: await reopenEpicOfOpenedTask(index, { before: undefined, after: task }, request) };
   }
   return invalid([{ code: "id-exhausted", attempts: MAX_ID_ATTEMPTS }]);
 }
@@ -82,7 +83,11 @@ async function draftProjectFile(root: string, repoRoot: string, existingProjects
   const name = basename(repoRoot);
   const entries = await listDirFollowingLinks(root);
   const joinable = await Promise.all(entries.map((entry) => (entry.kind === "directory" ? isJoinableProjectDir(join(root, entry.name), repoRoot) : Promise.resolve(false))));
-  const id = deriveProjectId(name, new Set(entries.filter((_, index) => !joinable[index]).map((entry) => entry.name)));
+  const takenIds = entries.flatMap((entry, index) => {
+    const lower = entry.name.toLowerCase();
+    return joinable[index] && entry.name === lower ? [] : [lower];
+  });
+  const id = deriveProjectId(name, new Set(takenIds));
   const prefixesOnDisk = await Promise.all(entries.filter((entry) => entry.kind === "directory").map((entry) => takenPrefixes(join(root, entry.name))));
   const prefix = derivePrefix(name, new Set([...existingProjects.map((project) => project.prefix), ...prefixesOnDisk.flat()]));
   const dir = join(root, id);
@@ -92,7 +97,7 @@ async function draftProjectFile(root: string, repoRoot: string, existingProjects
 async function isJoinableProjectDir(dir: string, repoRoot: string): Promise<boolean> {
   const entries = await listDir(dir);
   if (entries.some((entry) => entry.name === PROJECT_FILE)) return (await projectOfRepo(basename(dir), join(dir, PROJECT_FILE), repoRoot)) !== null;
-  return entries.every((entry) => !entry.name.endsWith(".md"));
+  return entries.every((entry) => !entry.name.endsWith(MARKDOWN_EXTENSION));
 }
 
 async function projectOfRepo(id: string, path: string, repoRoot: string): Promise<Project | null> {
@@ -101,25 +106,19 @@ async function projectOfRepo(id: string, path: string, repoRoot: string): Promis
 }
 
 async function nextTaskNumber(dir: string, project: Project, onError: PathErrorHandler): Promise<number> {
-  // Sweep reserves a number in project.md before deleting its file, so the directory must be listed first.
-  const onDisk = await maxTaskNumber(dir, project.prefix);
-  const reserved = await issuedUpToOnDisk(project);
+  // Sweep and compaction reserve numbers in project.md before removing files or journal entries.
+  const onDisk = maxNumberWithPrefix(await taskIdsOnDisk(dir), project.prefix);
   const journaled = await maxJournaledNumber(dir, project, onError);
+  const reserved = await issuedUpToOnDisk(project);
   return Math.max(onDisk, reserved, journaled, project.issuedUpTo ?? 0) + 1;
 }
 
 async function maxJournaledNumber(dir: string, project: Project, onError: PathErrorHandler): Promise<number> {
   const journal = await attemptReportingFailure(join(dir, JOURNAL_FILE), () => readJournal(dir, project.id), onError);
-  const journaledIds = (journal?.events ?? []).flatMap((event) => parseId(event.task) ?? []);
-  return maxNumberWithPrefix(journaledIds, project.prefix);
-}
-
-async function maxTaskNumber(dir: string, prefix: string): Promise<number> {
-  return maxNumberWithPrefix(await taskFileIds(dir), prefix);
-}
-
-function maxNumberWithPrefix(ids: readonly ParsedId[], prefix: string): number {
-  return ids.reduce((max, parsed) => (parsed.prefix === prefix ? Math.max(max, parsed.number) : max), 0);
+  return maxNumberWithPrefix(
+    (journal?.events ?? []).map((event) => event.task),
+    project.prefix,
+  );
 }
 
 // A project.md with broken YAML still reserves its prefix, so the prefix line is read without parsing the file.
@@ -127,11 +126,8 @@ const PREFIX_LINE = /^prefix:\s*["']?([^\s"']+)/m;
 
 async function takenPrefixes(dir: string): Promise<string[]> {
   const declared = PREFIX_LINE.exec((await readTextOrNull(join(dir, PROJECT_FILE))) ?? "")?.[1];
-  return [...(declared !== undefined && PREFIX_PATTERN.test(declared) ? [declared] : []), ...(await taskFileIds(dir)).map((parsed) => parsed.prefix)];
-}
-
-async function taskFileIds(dir: string): Promise<ParsedId[]> {
-  return [...(await taskIdsOnDisk(dir))].flatMap((id) => parseId(id) ?? []);
+  const prefixes = [...(await taskIdsOnDisk(dir))].flatMap((id) => parseId(id)?.prefix ?? []);
+  return declared !== undefined && PREFIX_PATTERN.test(declared) ? [declared, ...prefixes] : prefixes;
 }
 
 function draftTask(id: string, path: string, { project, input, now }: CreateTaskRequest): TaskDraft {

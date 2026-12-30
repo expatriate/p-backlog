@@ -6,7 +6,7 @@ import { parseProjectFile, claimedReposOf } from "../model/project-file";
 import { parseTaskFile } from "../model/task-file";
 import type { NotLoadedTasks, ParseError, ParseResult, Project, ProjectFileError, Task, UnparsedFile } from "../model/types";
 import { contentVersion, listDir, listDirFollowingLinks, lstatOrNull, readBytesOrNull, statOrNull, type ListedEntry } from "./fs-utils";
-import { PROJECT_FILE } from "./paths";
+import { MARKDOWN_EXTENSION, PROJECT_FILE } from "./paths";
 import { documentOf, parseDocumentOrNull } from "./read-document";
 
 export type LoadedBacklog = { projects: Project[]; tasks: Task[]; errors: ParseError[] };
@@ -38,7 +38,7 @@ export function indexOfLoaded({ tasks, errors }: Pick<LoadedBacklog, "tasks" | "
 }
 
 function taskIdOfFile(path: string): string {
-  return basename(path, ".md");
+  return basename(path, MARKDOWN_EXTENSION);
 }
 
 async function projectEntries(root: string): Promise<ListedEntry[]> {
@@ -143,5 +143,5 @@ export async function taskIdsOnDisk(projectDir: string): Promise<Set<string>> {
 }
 
 export function isTaskFileName(name: string): boolean {
-  return name.endsWith(".md") && ID_PATTERN.test(name.slice(0, -".md".length));
+  return name.endsWith(MARKDOWN_EXTENSION) && ID_PATTERN.test(name.slice(0, -MARKDOWN_EXTENSION.length));
 }

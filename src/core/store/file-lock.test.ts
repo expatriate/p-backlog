@@ -278,6 +278,15 @@ describe("блокировка файла", () => {
     expect(await readFile(lock, "utf8")).toBe("12345");
   });
 
+  it("расхождение часов с файловой системой не даёт перехватить живую блокировку", async () => {
+    const path = join(await makeTempDir(), "SPA-1.md");
+    skipRetryDelays();
+    vi.setSystemTime(Date.now() + HOUR_MS);
+    await withLockFailingOnPathError(path, async () => {
+      await expect(withLockFailingOnPathError(path, async () => "перехвачено", SHORT_LOCK_WAIT)).rejects.toThrow(FileBusyError);
+    });
+  });
+
   it("долгая работа под блокировкой продлевает её: ожидающий не считает её брошенной", async () => {
     const dir = await makeTempDir();
     const path = join(dir, "SPA-1.md");

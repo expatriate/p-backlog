@@ -5,7 +5,7 @@ import { coreMessages } from "../messages";
 import type { Project } from "../model/types";
 import { createProject, createTask } from "./create";
 import { listDir, withFile } from "./fs-utils";
-import { readJournal } from "./journal";
+import { JOURNAL_FILE, readJournal } from "./journal";
 import { compactJournal } from "./journal-compaction";
 import { indexOfLoaded, loadBacklog, taskIdsOnDisk } from "./load";
 import { sweepClosed } from "./sweep";
@@ -50,6 +50,25 @@ describe("createTask", () => {
     expect(result.ok && result.task.id).toBe("SPA-1");
     expect((await readJournal(projectDir, "spa")).events.map((event) => [event.task, event.kind])).toEqual([["SPA-1", "created"]]);
     expect(reported).toContain(join(projectDir, "SPA-1.md"));
+  });
+
+  it("EEXIST при записи в журнал после публикации не создаёт вторую задачу", async () => {
+    const root = await makeTempDir();
+    await writeFiles(root, { "spa/project.md": projectFile("SPA") });
+    const { loaded, project } = await loadProject(root, "spa");
+    const onError = (_path: string, error: unknown) => {
+      throw error;
+    };
+
+    const creation = failingOnce(
+      withFile,
+      (path) => path === join(root, "spa", JOURNAL_FILE),
+      () => createTask(root, { project, input: { title: "Первая" }, index: indexOfLoaded(loaded), now: NOW, via: "cli", onError }),
+      { code: "EEXIST" },
+    );
+
+    await expect(creation).rejects.toMatchObject({ code: "EEXIST" });
+    expect((await loadBacklog(root)).tasks.map((task) => task.id)).toEqual(["SPA-1"]);
   });
 
   it("выдаёт следующий номер и пишет файл, который читается обратно", async () => {
@@ -100,7 +119,7 @@ describe("createTask", () => {
   it("номер задачи, чьи события вычистило уплотнение журнала, не выдаётся снова", async () => {
     const root = await makeTempDir();
     const created = (id: string) => `${JSON.stringify({ at: "2026-01-05T10:00:00+03:00", task: id, via: "cli", kind: "created", type: "task", priority: "medium", tags: [] })}\n`;
-    await writeFiles(root, { "spa/project.md": projectFile("SPA"), "spa/SPA-1.md": taskFile("SPA-1"), "spa/journal.jsonl": ["SPA-1", "SPA-3", "SPA-5"].map(created).join("") });
+    await writeFiles(root, { "spa/project.md": projectFile("SPA"), "spa/SPA-1.md": taskFile("SPA-1"), "spa/journal.jsonl": ["SPA-1", "SPA-3", "SPA-5", "OLD-900"].map(created).join("") });
     await compactJournal(join(root, "spa"), await taskIdsOnDisk(join(root, "spa")), { now: NOW, onError: failOnPathError });
     const { loaded, project } = await loadProject(root, "spa");
 
@@ -203,6 +222,14 @@ describe("createProject", () => {
     expect(project).toMatchObject({ id: "spa", prefix: "SPA" });
     expect((await loadBacklog(root)).projects.map((loaded) => loaded.id)).toEqual(["spa"]);
     expect(reported).toContain(join(root, "spa", "project.md"));
+  });
+
+  it("учитывает каталог другого проекта с тем же именем в другом регистре", async () => {
+    const root = await makeTempDir();
+    await writeFiles(root, { "Spa/project.md": projectFile("OLD") });
+    const project = await createProject(root, "/repo/spa", [], failOnPathError);
+    expect(project.id).toBe("spa-2");
+    expect((await loadBacklog(root)).projects.map(({ id }) => id)).toEqual(["Spa", "spa-2"]);
   });
 
   it("выводит id и префикс из имени репозитория и избегает занятых", async () => {

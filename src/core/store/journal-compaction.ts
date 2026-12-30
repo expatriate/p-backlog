@@ -7,12 +7,11 @@ import { journalEventSchema, type JournalEvent } from "../journal/events";
 import { runWhenDue } from "./daily";
 import { withWriteLock } from "./file-lock";
 import { fileExists, NEWLINE, readBytesOrNull } from "./fs-utils";
-import { parseJson } from "./json-file";
+import { mapJsonLines } from "./json-lines";
 import { replacePrefixAtomic } from "./atomic-write";
 import { JOURNAL_FILE } from "./journal";
 import { projectDirNames, taskIdsOnDisk } from "./load";
 import { retainedSince } from "../model/history-window";
-import { parseId } from "../model/ids";
 import { PROJECT_FILE } from "./paths";
 import { reserveIssuedUpTo } from "./projects";
 import type { WriteContext } from "./write-context";
@@ -21,7 +20,17 @@ export const COMPACTED_STAMP = ".journal-compacted-at";
 
 type JournalLine = { text: string; event: JournalEvent | null };
 
-const EPISODE_KINDS: ReadonlySet<JournalEvent["kind"]> = new Set(["candidate", "candidate-gone", "candidate-filtered", "verified"]);
+const RETENTION: Record<JournalEvent["kind"], "episode" | "task"> = {
+  candidate: "episode",
+  "candidate-gone": "episode",
+  "candidate-filtered": "episode",
+  verified: "episode",
+  created: "task",
+  status: "task",
+  priority: "task",
+  category: "task",
+  deleted: "task",
+};
 
 export async function compactJournalsWhenDue(root: string, writes: WriteContext, onNotCompacted: PathErrorHandler): Promise<string[]> {
   const compacted: string[] = [];
@@ -49,7 +58,7 @@ export async function compactJournal(projectDir: string, liveTaskIds: ReadonlySe
     async (afterPublish) => {
       const journal = (await readBytesOrNull(path)) ?? Buffer.alloc(0);
       const completeLines = journal.subarray(0, journal.lastIndexOf(NEWLINE) + 1);
-      const lines = journalLines(completeLines.toString("utf8"));
+      const lines = mapJsonLines(completeLines.toString("utf8"), journalEventSchema, (event, text) => ({ text, event }));
       const kept = retainedLines(lines, liveTaskIds, retainedSince(now));
       const keptLines = new Set(kept);
       const dropped = lines.filter((line) => !keptLines.has(line));
@@ -62,17 +71,10 @@ export async function compactJournal(projectDir: string, liveTaskIds: ReadonlySe
 }
 
 async function reserveDroppedNumbers(projectDir: string, dropped: readonly JournalLine[], onError: PathErrorHandler): Promise<boolean> {
-  const highest = dropped.reduce((max, { event }) => (event === null ? max : Math.max(max, parseId(event.task)?.number ?? 0)), 0);
-  if (highest === 0) return true;
-  const reservation = await reserveIssuedUpTo({ id: basename(projectDir), path: join(projectDir, PROJECT_FILE) }, highest, onError);
+  const ids = dropped.flatMap(({ event }) => event?.task ?? []);
+  if (ids.length === 0) return true;
+  const reservation = await reserveIssuedUpTo({ id: basename(projectDir), path: join(projectDir, PROJECT_FILE) }, ids, onError);
   return reservation.ok || reservation.reason === "not-found";
-}
-
-function journalLines(text: string): JournalLine[] {
-  return text
-    .split("\n")
-    .filter((line) => line.trim() !== "")
-    .map((line) => ({ text: line, event: parseJson(line, journalEventSchema) }));
 }
 
 function retainedLines(lines: readonly JournalLine[], liveTaskIds: ReadonlySet<string>, since: number): JournalLine[] {
@@ -88,7 +90,7 @@ function retainedLines(lines: readonly JournalLine[], liveTaskIds: ReadonlySet<s
     if (event === null) return firstRecent !== -1 && position > firstRecent;
     if (reportStarts.has(event)) return true;
     if (liveTaskIds.has(event.task) && (openers.has(event) || lastVerifications.get(event.task) === event)) return true;
-    return EPISODE_KINDS.has(event.kind) ? isRecent(event) : keepsHistory(event.task);
+    return RETENTION[event.kind] === "episode" ? isRecent(event) : keepsHistory(event.task);
   });
 }
 

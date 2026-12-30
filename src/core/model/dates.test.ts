@@ -12,6 +12,6 @@ describe("formatLocalIso", () => {
 
 describe("daysBetween", () => {
   it("дни между моментами", () => {
-    expect(daysBetween(0, 36 * 60 * 60 * 1000)).toBe(1.5);
+    expect(daysBetween(Date.parse("2026-09-17T12:00:00Z"), Date.parse("2026-09-19T00:00:00Z"))).toBe(1.5);
   });
 });

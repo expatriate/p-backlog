@@ -28,10 +28,17 @@ describe("язык беклога", () => {
     expect((await settleLanguage(await makeTempDir(), { LC_ALL: "de_DE.UTF-8", LANG: "ru_RU.UTF-8" }, failOnPathError)).language).toBe("en");
   });
 
+  it("служебная локаль не закрепляет английский до первого запуска с LC_MESSAGES", async () => {
+    const root = await makeTempDir();
+    await settleLanguage(root, { LANG: "C.UTF-8" }, failOnPathError);
+    expect((await settleLanguage(root, { LANG: "en_US.UTF-8", LC_MESSAGES: "ru_RU.UTF-8" }, failOnPathError)).language).toBe("ru");
+    expect((await settleLanguage(root, { LANG: "en_US.UTF-8" }, failOnPathError)).language).toBe("ru");
+  });
+
   it("язык из локали не флипается на русский, когда в беклоге появляется первый проект", async () => {
     const root = await makeTempDir();
     const env = { LANG: "en_US.UTF-8" };
-    expect((await settleLanguage(root, env, failOnPathError)).language).toBe("en");
+    await settleLanguage(root, { LANG: "C.UTF-8" }, failOnPathError);
     await writeFiles(root, { "spa/project.md": projectFile("SPA") });
     expect((await settleLanguage(root, env, failOnPathError)).language).toBe("en");
     expect(JSON.parse(await readFile(join(root, ".settings.json"), "utf8"))).toEqual({ language: "en" });

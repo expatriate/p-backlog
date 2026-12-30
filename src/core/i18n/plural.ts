@@ -22,7 +22,7 @@ export function pluralEn(n: number, one: string, other: string): string {
   return n === 1 ? one : other;
 }
 
-export const NBSP = " ";
+export const NBSP = "\u00a0";
 
 export function countRu(n: number, one: string, few: string, many: string): string {
   return `${formatNumber("ru", n)}${NBSP}${pluralRu(n, one, few, many)}`;
