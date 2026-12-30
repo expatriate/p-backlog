@@ -1,16 +1,23 @@
+import { SECOND_MS } from "../model/dates";
 import type { JournalEvent, TaskOrigin } from "../journal/events";
 import type { Task } from "../model/types";
 
-type VerifiedCommit = { at: string; commit: string };
+type VerifiedCommit = TaskOrigin & { at: string };
 
 export type MarkCommits = { origins: ReadonlyMap<string, TaskOrigin>; verifications: ReadonlyMap<string, VerifiedCommit>; sourceRepos: ReadonlyMap<string, string> };
 
 export const NO_MARK_COMMITS: MarkCommits = { origins: new Map(), verifications: new Map(), sourceRepos: new Map() };
 
 export function markCommitsIn(events: readonly JournalEvent[]): MarkCommits {
+  const verifications = new Map<string, VerifiedCommit>();
+  for (const event of events) {
+    if (event.kind !== "verified") continue;
+    if (event.commit === undefined) verifications.delete(event.task);
+    else verifications.set(event.task, { at: event.at, commit: event.commit, branch: event.branch, repo: event.repo });
+  }
   return {
     origins: new Map(events.flatMap((event) => (event.kind === "created" && event.origin !== undefined ? [[event.task, event.origin] as const] : []))),
-    verifications: new Map(events.flatMap((event) => (event.kind === "verified" && event.commit !== undefined ? [[event.task, { at: event.at, commit: event.commit }] as const] : []))),
+    verifications,
     sourceRepos: sourceReposIn(events),
   };
 }
@@ -48,9 +55,12 @@ function sourceReposIn(events: readonly JournalEvent[]): Map<string, string> {
   return repos;
 }
 
-function recordedMark({ id, verified }: Task, { origins, verifications }: MarkCommits): TaskOrigin | VerifiedCommit | undefined {
+export function recordedMark({ id, verified }: Task, { origins, verifications }: MarkCommits): TaskOrigin | VerifiedCommit | undefined {
   if (verified === undefined) return origins.get(id);
   const verification = verifications.get(id);
-  const recordsCurrentVerification = verification !== undefined && Date.parse(verification.at) >= Date.parse(verified);
-  return recordsCurrentVerification ? verification : undefined;
+  if (!verification) return undefined;
+  const at = Date.parse(verification.at);
+  const mark = Date.parse(verified);
+  const atWholeSecond = Math.floor(at / SECOND_MS) * SECOND_MS;
+  return mark === at || mark === atWholeSecond ? verification : undefined;
 }

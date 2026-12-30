@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verification records the commit and branch of the checkout you reviewed. If a worktree is behind, checking from the main branch still reports changes you could not see there.
+
 ## 0.14.29
 
 - Count shared Codex history once for copied forks. Late command results use the model and Stop hook state of the original turn.

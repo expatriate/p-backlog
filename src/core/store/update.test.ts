@@ -343,8 +343,8 @@ describe("журнал правок", () => {
   it("подтверждение пишет verified, с новым source — с полем source", async () => {
     const root = await setup();
 
-    await updateTask(root, { id: "SPA-3", changes: { verified: "2026-09-18T15:00:00+03:00" }, now: NOW, via: "cli" });
-    await updateTask(root, { id: "SPA-3", changes: { verified: "2026-09-18T16:00:00+03:00", source: "src/a.ts:9" }, now: NOW, via: "cli" });
+    await updateTask(root, { id: "SPA-3", changes: { verification: {} }, now: NOW, via: "cli" });
+    await updateTask(root, { id: "SPA-3", changes: { verification: {}, source: "src/a.ts:9" }, now: NOW, via: "cli" });
 
     const events = (await readJournal(join(root, "spa"), "spa")).events;
     expect(events).toEqual([expect.objectContaining({ kind: "verified", via: "cli" }), expect.objectContaining({ kind: "verified", source: "src/a.ts:9" })]);

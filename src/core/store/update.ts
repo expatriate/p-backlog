@@ -1,3 +1,4 @@
+import { formatLocalIsoWithMilliseconds } from "../model/dates";
 import { dirname } from "node:path";
 import { isClosed, type BacklogIndex } from "../model/graph";
 import { integrityErrors } from "../model/integrity";
@@ -5,7 +6,7 @@ import type { Problem } from "../model/problems";
 import { changeStatus, epicClosingProblems, isAutoClosedEpic, settleLifecycle, type Closure } from "../model/lifecycle";
 import { parseTaskFile } from "../model/task-file";
 import type { OptionalFields, Task, TaskCategory, TaskStatus } from "../model/types";
-import { changeEvents, statusBeforeAutoClose, type ChangeSource } from "../journal/events";
+import { changeEvents, statusBeforeAutoClose, type ChangeSource, type VerificationMark } from "../journal/events";
 import { contentVersion } from "./fs-utils";
 import { writeFileAtomic, type AfterPublish } from "./atomic-write";
 import { FileBusyError, withWriteLock } from "./file-lock";
@@ -15,7 +16,8 @@ import { readDocumentOrNull } from "./read-document";
 import type { WriteContext } from "./write-context";
 import { invalid, type UpdateTaskFailure, type UpdateTaskResult } from "./write-result";
 
-export type TaskChanges = OptionalFields<Pick<Task, "title" | "type" | "status" | "priority" | "tags" | "blockedBy" | "related" | "body" | "source" | "verified">> & {
+export type TaskChanges = OptionalFields<Pick<Task, "title" | "type" | "status" | "priority" | "tags" | "blockedBy" | "related" | "body" | "source">> & {
+  verification?: VerificationMark;
   epic?: string | null | undefined;
   category?: TaskCategory | null | undefined;
   probability?: number | null | undefined;
@@ -29,16 +31,11 @@ export type UpdateTaskRequest = WriteOrigin & {
   changes: TaskChanges;
   expectedVersion: string;
   closure?: Closure | undefined;
-  headCommit?: string | undefined;
-  headRepo?: string | undefined;
 };
 
-type AppliedSeparately = "status" | "epic" | "category" | "probability" | "anchor";
+type AppliedSeparately = "verification" | "status" | "epic" | "category" | "probability" | "anchor";
 
-const COPIED_CHANGES = { title: true, type: true, priority: true, tags: true, blockedBy: true, related: true, body: true, source: true, verified: true } satisfies Record<
-  Exclude<keyof TaskChanges, AppliedSeparately>,
-  true
->;
+const COPIED_CHANGES = { title: true, type: true, priority: true, tags: true, blockedBy: true, related: true, body: true, source: true } satisfies Record<Exclude<keyof TaskChanges, AppliedSeparately>, true>;
 
 const CHANGE_FIELDS = Object.keys(COPIED_CHANGES) as (keyof typeof COPIED_CHANGES)[];
 
@@ -72,10 +69,7 @@ export async function reopenEpicOfOpenedTask(index: BacklogIndex, { before, afte
   }
 }
 
-async function writeChanges(
-  index: BacklogIndex,
-  { id, changes, expectedVersion, now, closure, headCommit, headRepo, via, onError, journal = appendingJournal(onError) }: UpdateTaskRequest,
-): Promise<UpdateTaskResult> {
+async function writeChanges(index: BacklogIndex, { id, changes, expectedVersion, now, closure, via, onError, journal = appendingJournal(onError) }: UpdateTaskRequest): Promise<UpdateTaskResult> {
   const current = index.byId.get(id);
   if (!current) return { ok: false, reason: "not-found" };
   if (expectedVersion !== current.version) return { ok: false, reason: "conflict", current };
@@ -98,7 +92,7 @@ async function writeChanges(
     },
     { onErrorAfterPublish: onError },
   );
-  if (result.ok) await journal(dirname(current.path), changeEvents(current, task, now, via, headCommit, headRepo));
+  if (result.ok) await journal(dirname(current.path), changeEvents(current, task, { now, via, verification: changes.verification }));
   return result;
 }
 
@@ -134,6 +128,7 @@ function applyChanges(task: Task, changes: TaskChanges, now: Date, closure: Clos
     category: nextOptional(task.category, changes.category),
     probability: nextOptional(task.probability, changes.probability),
     anchor: nextAnchor(task, changes),
+    verified: changes.verification ? formatLocalIsoWithMilliseconds(now) : task.verified,
   };
   const moved = changes.status === undefined ? edited : changeStatus(edited, changes.status, now, closure);
   return settleLifecycle(moved, now);

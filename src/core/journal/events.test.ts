@@ -20,7 +20,7 @@ describe("события журнала", () => {
     const before = makeTask({ id: "SPA-1", status: "backlog", priority: "low" });
     const after = makeTask({ id: "SPA-1", status: "done", priority: "high", resolution: "fixed" });
 
-    expect(changeEvents(before, after, NOW, "web")).toMatchObject([
+    expect(changeEvents(before, after, { now: NOW, via: "web" })).toMatchObject([
       { kind: "status", from: "backlog", to: "done", resolution: "fixed", via: "web" },
       { kind: "priority", from: "low", to: "high", via: "web" },
     ]);
@@ -30,14 +30,14 @@ describe("события журнала", () => {
     const before = makeTask({ id: "SPA-1", priority: "low" });
     const after = makeTask({ id: "SPA-1", priority: "high" });
 
-    expect(changeEvents(before, after, NOW, "cli")).toMatchObject([{ kind: "priority", from: "low", to: "high", via: "cli" }]);
+    expect(changeEvents(before, after, { now: NOW, via: "cli" })).toMatchObject([{ kind: "priority", from: "low", to: "high", via: "cli" }]);
   });
 
   it("возврат в беклог — событие статуса без причины", () => {
     const before = makeTask({ id: "SPA-1", status: "done", resolution: "fixed" });
     const after = makeTask({ id: "SPA-1", status: "backlog" });
 
-    const [event] = changeEvents(before, after, NOW, "web");
+    const [event] = changeEvents(before, after, { now: NOW, via: "web" });
 
     expect(event).toMatchObject({ kind: "status", from: "done", to: "backlog" });
     expect(event && "resolution" in event ? event.resolution : undefined).toBeUndefined();
@@ -46,7 +46,7 @@ describe("события журнала", () => {
   it("без смены статуса и приоритета событий нет", () => {
     const task = makeTask({ id: "SPA-1" });
 
-    expect(changeEvents(task, { ...task, title: "Другое" }, NOW, "cli")).toEqual([]);
+    expect(changeEvents(task, { ...task, title: "Другое" }, { now: NOW, via: "cli" })).toEqual([]);
   });
 
   it("удаление хранит снимок frontmatter без тела и путей, снимок проходит схему", () => {

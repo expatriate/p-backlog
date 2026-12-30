@@ -3,7 +3,7 @@ import { explicitSourceRepo, sourceAnchor, taskRepo, type RepoChoice, type Sourc
 import { readMarkCommits } from "../../core/check/project-review";
 import { NO_MARK_COMMITS } from "../../core/check/reviewed-task";
 import { errorText } from "../../core/errors";
-import { formatLocalIsoWithMilliseconds } from "../../core/model/dates";
+import { remembered } from "../../core/remembered";
 import type { Project, Task } from "../../core/model/types";
 import { isClosed } from "../../core/model/graph";
 import { indexOfLoaded, loadBacklog, type LoadedBacklog } from "../../core/store/load";
@@ -14,7 +14,7 @@ import { usageError, type CliCommand } from "../command";
 import { EXIT, parseSource, parseCommandArgs, type CliIo, type ExitCode } from "../io";
 import { projectOf, findTaskOrWarn, sourcePresenceOrWarn } from "../lookups";
 import { cliMessages } from "../messages";
-import { readHeadCommit } from "../origin";
+import { readOrigin } from "../origin";
 import { taskWriter, type TaskWriter } from "../task-write";
 
 export const verifyCommand: CliCommand = {
@@ -23,7 +23,7 @@ export const verifyCommand: CliCommand = {
   run: runVerify,
 };
 
-type Verification = { loaded: LoadedBacklog; source: string | undefined; write: TaskWriter; io: CliIo };
+type Verification = { origins: Map<string, ReturnType<typeof readOrigin>>; loaded: LoadedBacklog; source: string | undefined; write: TaskWriter; io: CliIo };
 
 async function runVerify(args: string[], io: CliIo): Promise<ExitCode> {
   const { values, positionals } = parseCommandArgs(io.language, args, { source: { type: "string" } });
@@ -32,11 +32,11 @@ async function runVerify(args: string[], io: CliIo): Promise<ExitCode> {
   if (source !== undefined && positionals.length > 1) throw usageError(verifyCommand, io.language);
 
   const loaded = await loadBacklog(io.backlogRoot);
-  const verification: Verification = { loaded, source, write: taskWriter(io, indexOfLoaded(loaded)), io };
+  const verification: Verification = { origins: new Map(), loaded, source, write: taskWriter(io, indexOfLoaded(loaded)), io };
   return applyAll(new Set(positionals), (id) => verifyOne(id, verification));
 }
 
-async function verifyOne(id: string, { loaded, source, write, io }: Verification): Promise<ExitCode> {
+async function verifyOne(id: string, { origins, loaded, source, write, io }: Verification): Promise<ExitCode> {
   const task = findTaskOrWarn(loaded, io, id);
   if (!task) return EXIT.notFound;
   if (isClosed(task.status)) {
@@ -66,9 +66,9 @@ async function verifyOne(id: string, { loaded, source, write, io }: Verification
   const target = source ?? moved?.source;
   const anchored = target ?? task.source;
   const anchor = moved?.anchor ?? (anchored === undefined ? undefined : anchorChange(await sourceAnchor(recordIn, anchored, onUnreadable)));
-  const headCommit = recordIn === undefined ? undefined : await readHeadCommit(recordIn);
-  const headRepo = project !== undefined && project.repos.length > 1 ? choice?.recordRepo : undefined;
-  const written = await write(task, { verified: formatLocalIsoWithMilliseconds(io.now()), source: target, anchor }, { headCommit, headRepo });
+  const origin = recordIn === undefined ? undefined : await remembered(origins, recordIn, () => readOrigin(recordIn));
+  const repo = project !== undefined && project.repos.length > 1 ? choice?.recordRepo : undefined;
+  const written = await write(task, { verification: { ...origin, repo }, source: target, anchor });
   if (!written.ok) return written.exitCode;
   io.print(target === undefined ? io.cli.verified(id) : io.cli.verifiedWithSource(id, target));
   return EXIT.ok;

@@ -9,7 +9,7 @@ export async function readOrigin(dir: string): Promise<TaskOrigin | undefined> {
   return branch === null || branch === DETACHED_HEAD ? { commit } : { branch, commit };
 }
 
-export async function readHeadCommit(dir: string): Promise<string | undefined> {
+async function readHeadCommit(dir: string): Promise<string | undefined> {
   return (await gitLine(dir, ["rev-parse", "HEAD"])) ?? undefined;
 }
 

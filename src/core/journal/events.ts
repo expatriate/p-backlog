@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { formatLocalIsoWithMilliseconds } from "../model/dates";
 import { isClosed } from "../model/graph";
-import { PRIORITIES, RESOLUTIONS, TASK_CATEGORIES, TASK_STATUSES, TASK_TYPES, taskFrontmatterSchema, type Task, type TaskStatus } from "../model/types";
+import { PRIORITIES, RESOLUTIONS, TASK_CATEGORIES, TASK_STATUSES, TASK_TYPES, taskFrontmatterSchema, type OptionalFields, type Task, type TaskStatus } from "../model/types";
 
 const CHANGE_SOURCES = ["cli", "web", "check", "sweep"] as const;
 
@@ -20,6 +20,8 @@ export const FOUND_HOW = ["review", "incidental", "manual"] as const;
 export type FoundHow = (typeof FOUND_HOW)[number];
 
 export type TaskOrigin = { branch?: string | undefined; commit: string; repo?: string | undefined };
+
+export type VerificationMark = OptionalFields<TaskOrigin>;
 
 export type Provenance = { found?: FoundHow | undefined; origin?: TaskOrigin | undefined };
 
@@ -91,7 +93,7 @@ export const journalEventSchema = z.discriminatedUnion("kind", [
   z.object({ ...eventBase, kind: z.literal("priority"), from: recordedEnum(PRIORITIES), to: recordedEnum(PRIORITIES) }),
   z.object({ ...eventBase, kind: z.literal("deleted"), snapshot: taskSnapshotSchema }),
   z.object({ ...eventBase, kind: z.literal("category"), from: recordedEnum(TASK_CATEGORIES).optional(), to: recordedEnum(TASK_CATEGORIES).optional() }),
-  z.object({ ...eventBase, kind: z.literal("verified"), source: z.string().optional(), commit: z.string().min(1).optional().catch(undefined), repo: z.string().optional() }),
+  z.object({ ...eventBase, kind: z.literal("verified"), branch: z.string().optional(), source: z.string().optional(), commit: z.string().min(1).optional().catch(undefined), repo: z.string().optional() }),
   z.object({
     ...eventBase,
     kind: z.literal("candidate"),
@@ -153,7 +155,7 @@ export function createdEvent(task: Task, now: Date, via: ChangeSource, provenanc
   };
 }
 
-export function changeEvents(before: Task, after: Task, now: Date, via: ChangeSource, headCommit?: string, headRepo?: string): JournalEvent[] {
+export function changeEvents(before: Task, after: Task, { now, via, verification }: { now: Date; via: ChangeSource; verification?: VerificationMark | undefined }): JournalEvent[] {
   const at = formatLocalIsoWithMilliseconds(now);
   const events: JournalEvent[] = [];
   if (before.status !== after.status) {
@@ -162,8 +164,8 @@ export function changeEvents(before: Task, after: Task, now: Date, via: ChangeSo
   }
   if (before.priority !== after.priority) events.push({ at, task: after.id, via, kind: "priority", from: before.priority, to: after.priority });
   if (before.category !== after.category) events.push({ at, task: after.id, via, kind: "category", from: before.category, to: after.category });
-  if (before.verified !== after.verified) {
-    events.push({ at, task: after.id, via, kind: "verified", source: before.source === after.source ? undefined : after.source, commit: headCommit, ...(headRepo === undefined ? {} : { repo: headRepo }) });
+  if (verification) {
+    events.push({ at, task: after.id, via, kind: "verified", source: before.source === after.source ? undefined : after.source, ...verification });
   }
   return events;
 }
