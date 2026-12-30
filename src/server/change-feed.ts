@@ -17,14 +17,27 @@ export type Debouncer = { schedule: () => void; cancel: () => void };
 
 export const CHANGE_DEBOUNCE_MS = 100;
 
+const MAX_DEBOUNCE_INTERVALS = 5;
+
 export function createDebouncer(delayMs: number, run: () => void): Debouncer {
   let timer: NodeJS.Timeout | undefined;
+  let deadline: NodeJS.Timeout | undefined;
+  const cancel = () => {
+    clearTimeout(timer);
+    clearTimeout(deadline);
+    deadline = undefined;
+  };
+  const flush = () => {
+    cancel();
+    run();
+  };
   return {
     schedule: () => {
+      deadline ??= setTimeout(flush, delayMs * MAX_DEBOUNCE_INTERVALS);
       clearTimeout(timer);
-      timer = setTimeout(run, delayMs);
+      timer = setTimeout(flush, delayMs);
     },
-    cancel: () => clearTimeout(timer),
+    cancel,
   };
 }
 

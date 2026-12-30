@@ -2,7 +2,7 @@ import fs, { mkdirSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { basename, join, normalize } from "node:path";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { temporaryPathFor, writeFileAtomic } from "../core/store/atomic-write";
 import { makeTempDir } from "../core/store/testing/temp-dirs";
 import { createChangeFeed, createDebouncer, isHiddenPath, type ChangeFeed } from "./change-feed";
@@ -158,11 +158,14 @@ describe("createChangeFeed", () => {
 });
 
 describe("createDebouncer", () => {
-  it("схлопывает пачку вызовов в один", () => {
+  beforeEach(() => {
     vi.useFakeTimers();
-    onTestFinished(() => {
+    return () => {
       vi.useRealTimers();
-    });
+    };
+  });
+
+  it("схлопывает пачку вызовов в один", () => {
     let calls = 0;
     const debouncer = createDebouncer(100, () => {
       calls++;
@@ -179,11 +182,27 @@ describe("createDebouncer", () => {
     expect(calls).toBe(1);
   });
 
-  it("отменённый вызов не срабатывает", () => {
-    vi.useFakeTimers();
-    onTestFinished(() => {
-      vi.useRealTimers();
+  it("доставляет первую пачку, пока в других проектах продолжаются изменения", () => {
+    const batches: number[] = [];
+    let pending = 0;
+    const debouncer = createDebouncer(100, () => {
+      batches.push(pending);
+      pending = 0;
     });
+
+    for (let i = 0; i < 30; i++) {
+      pending++;
+      debouncer.schedule();
+      vi.advanceTimersByTime(40);
+    }
+
+    expect(batches.length).toBeGreaterThan(0);
+    vi.runAllTimers();
+    expect(batches).not.toContain(0);
+    expect(pending).toBe(0);
+  });
+
+  it("отменённый вызов не срабатывает", () => {
     let calls = 0;
     const debouncer = createDebouncer(100, () => {
       calls++;
