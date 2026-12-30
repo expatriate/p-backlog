@@ -106,6 +106,7 @@ export async function scanTranscripts({ files, cache, byteBudget, now, onUnreada
 type FileScan = { entry: UsageCacheEntry; budgetUsed: number };
 
 async function scanFile(file: TranscriptFile, previous: UsageCacheEntry | undefined, budget: number, limits: ChunkLimits): Promise<FileScan> {
+  if (previous && file.size === previous.offset && file.size === previous.size && file.mtimeMs === previous.mtimeMs) return { entry: previous, budgetUsed: 0 };
   const resumable = previous !== undefined && (await continues(file, previous));
   const start: ScanStart = resumable ? { offset: previous.offset, state: structuredClone(previous.state), buckets: previous.buckets } : { offset: 0, state: newTranscriptState(), buckets: [] };
   const chunkSize = Math.min(file.size - start.offset, budget);
@@ -197,6 +198,7 @@ function addBucket(buckets: Map<string, UsageBucket>, addition: UsageBucket): vo
 }
 
 function bucketKey(bucket: UsageBucket): string {
+  if (bucket.history) return bucket.history.prefix;
   return JSON.stringify([bucket.slot, bucket.cwd, bucket.model, bucket.kind]);
 }
 
