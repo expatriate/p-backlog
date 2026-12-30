@@ -46,12 +46,13 @@ export function useTaskSaving(task: Task) {
     return { kind: "failed" };
   };
 
-  const saveFrom = async (origin: SaveOrigin, variables: Omit<UpdateTaskVariables, "id">): Promise<SaveOutcome> => {
+  const saveFrom = async (origin: SaveOrigin, variables: Omit<UpdateTaskVariables, "id">, onSaved?: (saved: Task) => void): Promise<SaveOutcome> => {
     setCardError(null);
     setLastSave(IDLE);
     setSavesInFlight((count) => count + 1);
     try {
-      await updateTask.save({ id: task.id, ...variables });
+      const { saved } = await updateTask.save({ id: task.id, ...variables });
+      onSaved?.(saved);
       setLastSave(unlessFailed({ phase: "saved", at: Date.now() }));
       return { kind: "saved" };
     } catch (error) {
@@ -70,9 +71,7 @@ export function useTaskSaving(task: Task) {
   const saveBody = async (text: string): Promise<SaveOutcome> => {
     const from = bodyEditor.phase === "closed" ? taskOrigin : bodyEditor.draft.from;
     setBodyEditor((editor) => (editor.phase === "closed" ? editor : { phase: "saving", draft: editor.draft }));
-    const outcome = await saveFrom("body", { change: () => ({ body: text }), bodyEdit: from });
-    if (outcome.kind === "saved") setBodyEditor(savedBody);
-    return outcome;
+    return saveFrom("body", { change: () => ({ body: text }), bodyEdit: from }, (saved) => setBodyEditor((editor) => savedBody(editor, text, saved)));
   };
 
   const bodyErrorText = (error: Error) => (isConflict(error) ? taskMessages.draftConflict : errorText(error));
@@ -105,8 +104,9 @@ function withBodyText(editor: BodyEditor, text: string, taskOrigin: BodyEdit): B
   return { ...editor, draft: { ...editor.draft, text } };
 }
 
-function savedBody(editor: BodyEditor): BodyEditor {
-  return editor.phase === "closed" ? editor : { phase: "editing", draft: editor.draft, error: null };
+function savedBody(editor: BodyEditor, sentText: string, { version, body }: BodyEdit): BodyEditor {
+  if (editor.phase === "closed" || editor.draft.text === sentText) return CLOSED;
+  return { phase: "editing", draft: { text: editor.draft.text, from: { version, body } }, error: null };
 }
 
 function failedBodySave(editor: BodyEditor, error: Error): BodyEditor {

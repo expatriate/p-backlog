@@ -66,14 +66,14 @@ export function TaskBody({ body, editor, onEdit, onCloseEditor, onToggleLine, on
   };
 
   const save = async (text: string) => {
-    if ((await onSave(text)).kind === "saved") closeEditor();
+    if ((await onSave(text)).kind === "saved") restoreFocusOnClose();
   };
 
   if (editor.phase !== "closed") {
     const saving = editor.phase === "saving";
     return (
       <div ref={editorBox} className={styles.editor}>
-        <textarea autoFocus value={editor.text} readOnly={saving} rows={EDITOR_ROWS} aria-label={taskMessages.description} onChange={(event) => onEdit(event.target.value)} />
+        <textarea autoFocus value={editor.text} aria-busy={saving} rows={EDITOR_ROWS} aria-label={taskMessages.description} onChange={(event) => onEdit(event.target.value)} />
         <div className={styles.editorActions}>
           <Button variant="primary" busy={saving} onClick={() => void save(editor.text)}>
             {saving ? taskMessages.saving : taskMessages.save}

@@ -1025,10 +1025,15 @@ describe("черновик описания при уходе с задачи", 
     await waitFor(async () => expect((await app.taskOnDisk("SPA-1")).body).toContain("черновик"));
   });
 
-  it("своя правка поля во время черновика не выдаётся за конфликт описания", async () => {
+  async function holdDraftSave() {
     const patches = holdFirstPatch();
     const app = await renderApp(FILES, "/p/spa/t/SPA-1", undefined, { beforeRender: patches.beforeRender });
     const panel = await startDraft(app);
+    return { patches, app, panel };
+  }
+
+  it("своя правка поля во время черновика не выдаётся за конфликт описания", async () => {
+    const { patches, app, panel } = await holdDraftSave();
 
     await app.user.selectOptions(within(panel).getByRole("combobox", { name: "Приоритет" }), "critical");
 
@@ -1044,9 +1049,7 @@ describe("черновик описания при уходе с задачи", 
   });
 
   it("пока описание сохраняется, смена другого поля не открывает повторное «Сохранить»", async () => {
-    const patches = holdFirstPatch();
-    const app = await renderApp(FILES, "/p/spa/t/SPA-1", undefined, { beforeRender: patches.beforeRender });
-    const panel = await startDraft(app);
+    const { patches, app, panel } = await holdDraftSave();
 
     await app.user.click(within(panel).getByRole("button", { name: "Сохранить" }));
     await app.user.selectOptions(within(panel).getByRole("combobox", { name: "Приоритет" }), "critical");
@@ -1061,9 +1064,7 @@ describe("черновик описания при уходе с задачи", 
   });
 
   it("конфликт описания не теряется, если за его сохранением в очереди стоит правка поля", async () => {
-    const patches = holdFirstPatch();
-    const app = await renderApp(FILES, "/p/spa/t/SPA-1", undefined, { beforeRender: patches.beforeRender });
-    const panel = await startDraft(app);
+    const { patches, app, panel } = await holdDraftSave();
 
     await app.user.click(within(panel).getByRole("button", { name: "Сохранить" }));
     await updateTask(app.root, { id: "SPA-1", changes: { body: "Описание\n\nДописано агентом\n" }, now: TEST_NOW, via: "cli" });
@@ -1105,9 +1106,7 @@ describe("черновик описания при уходе с задачи", 
   });
 
   it("сохранение описания не забирает фокус из поля, куда человек перешёл, пока оно шло", async () => {
-    const patches = holdFirstPatch();
-    const app = await renderApp(FILES, "/p/spa/t/SPA-1", undefined, { beforeRender: patches.beforeRender });
-    const panel = await startDraft(app);
+    const { patches, app, panel } = await holdDraftSave();
     const title = within(panel).getByRole("textbox", { name: "Название задачи" });
 
     await app.user.click(within(panel).getByRole("button", { name: "Сохранить" }));
@@ -1121,19 +1120,22 @@ describe("черновик описания при уходе с задачи", 
     expect(patches.sent).toHaveLength(1);
   });
 
-  it("пока описание сохраняется, поле не принимает дописанное", async () => {
-    const patches = holdFirstPatch();
-    const app = await renderApp(FILES, "/p/spa/t/SPA-1", undefined, { beforeRender: patches.beforeRender });
-    const panel = await startDraft(app);
+  it("дописанное во время сохранения остаётся в редакторе и сохраняется без ложного конфликта", async () => {
+    const { patches, app, panel } = await holdDraftSave();
     const description = within(panel).getByRole<HTMLTextAreaElement>("textbox", { name: "Описание задачи" });
     const sentText = description.value;
 
     await app.user.click(within(panel).getByRole("button", { name: "Сохранить" }));
     await app.user.type(description, " ещё");
 
-    expect(description.value).toBe(sentText);
+    expect(description.getAttribute("aria-busy")).toBe("true");
     patches.release();
-    await waitFor(() => expect(within(panel).getByRole("button", { name: "Редактировать описание" })).toBeDefined());
+    const save = await within(panel).findByRole("button", { name: "Сохранить" });
+    const updatedText = sentText + " ещё";
+    expect(description.value).toBe(updatedText);
+    expect((await app.taskOnDisk("SPA-1")).body.trimEnd()).toBe(sentText.trimEnd());
+    await app.user.click(save);
+    await waitFor(async () => expect((await app.taskOnDisk("SPA-1")).body.trimEnd()).toBe(updatedText));
   });
 
   it("фокус уходит в поле описания и возвращается на «Редактировать описание» после «Отмена» и «Сохранить»", async () => {
