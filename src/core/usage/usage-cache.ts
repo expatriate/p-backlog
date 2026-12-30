@@ -6,6 +6,7 @@ import { readJsonFile } from "../store/json-file";
 import { writeFileAtomic } from "../store/atomic-write";
 import type { PathErrorHandler } from "../errors";
 
+const WORKTREE_HISTORY_FILE = ".worktree-history.json";
 const USAGE_CACHE_FILE = ".usage-cache.json";
 
 export const USAGE_CACHE_VERSION = 10;
@@ -17,9 +18,12 @@ const worktreeTenureSchema = z.object({ main: z.string(), since: z.number() });
 
 const SINCE_EVER = 0;
 
-const worktreeTenuresSchema = z.union([z.array(worktreeTenureSchema), z.string().transform((main) => [{ main, since: SINCE_EVER }])]);
+const worktreeTenuresSchema = z.union([
+  z.array(worktreeTenureSchema.nullable().catch(null)).transform((entries) => entries.filter((entry) => entry !== null)),
+  z.string().transform((main) => [{ main, since: SINCE_EVER }]),
+]);
 
-const worktreeReposSchema = z.record(z.string(), worktreeTenuresSchema);
+const worktreeReposSchema = z.record(z.string(), worktreeTenuresSchema.catch([])).transform((repos) => Object.fromEntries(Object.entries(repos).filter(([, owners]) => owners.length > 0)));
 
 const usageCacheEntrySchema = z.object({
   size: z.number(),
@@ -34,7 +38,7 @@ const usageCacheSchema = z.object({
   version: z.literal(USAGE_CACHE_VERSION),
   files: z.record(z.string(), usageCacheEntrySchema),
   carried: z.record(z.string(), bucketsSchema).default({}),
-  worktreeRepos: worktreeReposSchema.default({}),
+  worktreeRepos: worktreeReposSchema.catch({}),
 });
 
 const salvagedEntrySchema = z.object({ buckets: bucketsSchema }).transform((entry) => entry.buckets);
@@ -87,10 +91,17 @@ export function usageBucketsOf(cache: UsageCache): UsageBucket[] {
 }
 
 export async function readUsageCache(root: string): Promise<UsageCache> {
-  return (await readJsonFile(join(root, USAGE_CACHE_FILE), storedCacheSchema)) ?? emptyUsageCache();
+  const [stored, history] = await Promise.all([readJsonFile(join(root, USAGE_CACHE_FILE), storedCacheSchema), readJsonFile(join(root, WORKTREE_HISTORY_FILE), worktreeReposSchema)]);
+  const cache = stored ?? emptyUsageCache();
+  return history === null ? cache : { ...cache, worktreeRepos: history };
 }
 
-export async function writeUsageCache(root: string, cache: UsageCache, onErrorAfterPublish: PathErrorHandler): Promise<void> {
+export async function writeWorktreeHistory(root: string, worktreeRepos: UsageCache["worktreeRepos"], onErrorAfterPublish: PathErrorHandler): Promise<void> {
+  await writeFileAtomic(join(root, WORKTREE_HISTORY_FILE), JSON.stringify(worktreeRepos), { onErrorAfterPublish });
+}
+
+export async function writeUsageCache(root: string, { worktreeRepos, ...cache }: UsageCache, onErrorAfterPublish: PathErrorHandler, previous?: UsageCache): Promise<void> {
   await mkdir(root, { recursive: true });
+  if (worktreeRepos !== previous?.worktreeRepos) await writeWorktreeHistory(root, worktreeRepos, onErrorAfterPublish);
   await writeFileAtomic(join(root, USAGE_CACHE_FILE), JSON.stringify(cache), { onErrorAfterPublish });
 }

@@ -16,6 +16,24 @@ function scannerOf(options: Omit<UsageScannerOptions, "warn">, warn: (line: stri
 }
 
 describe("createUsageScanner", () => {
+  it("история переживает порчу отдельных записей и сбой чтения, очистка ждёт полного прохода", async () => {
+    const root = await makeTempDir();
+    const lane = join(root, "deleted");
+    const main = join(root, "main");
+    const history = join(root, ".worktree-history.json");
+    await writeFile(history, JSON.stringify({ [lane]: [{ main, since: 0 }, { main: false }], bad: 42 }));
+    await writeFile(join(root, ".usage-cache.json"), "{");
+    expect((await readUsageCache(root)).worktreeRepos).toEqual({ [lane]: [{ main, since: 0 }] });
+    const claudeProjectsDir = join(root, "transcripts");
+    await writeFile(claudeProjectsDir, "");
+    const scanner = scannerOf({ root, claudeProjectsDir });
+    await scanner.scanOnce();
+    expect((await readUsageCache(root)).worktreeRepos).toEqual({ [lane]: [{ main, since: 0 }] });
+    await rm(claudeProjectsDir);
+    await scanner.scanOnce();
+    expect((await readUsageCache(root)).worktreeRepos).toEqual({});
+  });
+
   it("до первого прохода список расшифровок ещё не получен", async () => {
     const root = await makeTempDir();
     const scanner = scannerOf({ root, claudeProjectsDir: join(root, "does-not-exist") });
