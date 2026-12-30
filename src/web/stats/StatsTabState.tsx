@@ -48,13 +48,14 @@ export function StatsRequestState<T>({ query, empty, children }: { query: Report
   );
 }
 
-export function StatsTabState<T extends ReportHead>({ query, children }: { query: ReportQuery<T>; children: (report: T) => ReactNode }) {
+export function StatsTabState<T extends ReportHead & { unavailableRepos?: readonly string[] }>({ query, children }: { query: ReportQuery<T>; children: (report: T) => ReactNode }) {
   const { stats } = useMessages();
   const language = useLanguage();
   const invalidLines = query.data?.invalidJournalLines ?? 0;
   const unknownLines = query.data?.unknownJournalLines ?? 0;
   const unparsedTasks = query.data?.unparsedTasks ?? 0;
   const warnings = [
+    ...(query.data?.unavailableRepos ?? []).map(stats.unavailableRepo),
     invalidLines > 0 ? stats.invalidJournalLines(invalidLines) : null,
     unknownLines > 0 ? stats.unknownJournalLines(unknownLines) : null,
     unparsedTasks > 0 ? stats.unparsedTasks(unparsedTasks) : null,

@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { Hotspots } from "../../core/api/contract";
-import { useMessages } from "../i18n";
+import { wholeFormatter } from "./value-format";
+import { useLanguage, useMessages } from "../i18n";
 import { tagLabel } from "../labels";
 import { DEFAULT_FILTER, filterSearch } from "../app/list-params";
 import rowStyles from "./PanelRows.module.css";
@@ -12,7 +13,7 @@ import styles from "./StatsPanels.module.css";
 export function HotspotsPanel({ hotspots, listPath }: { hotspots: Hotspots; listPath: string }) {
   const { stats } = useMessages();
   return (
-    <Panel title={stats.hotspots} period={stats.periodNow}>
+    <Panel title={stats.hotspots} periodLabel={stats.periodNow}>
       <div className={styles.columns}>
         <CountList title={stats.folders} empty={stats.noSourceFolders} items={hotspots.folders.map(({ label, count }) => ({ key: label, label: <code>{label}</code>, count }))} />
         <CountList
@@ -30,6 +31,7 @@ export function HotspotsPanel({ hotspots, listPath }: { hotspots: Hotspots; list
 }
 
 function CountList({ title, empty, items }: { title: string; empty: string; items: { key: string; label: ReactNode; count: number }[] }) {
+  const whole = wholeFormatter(useLanguage());
   const top = Math.max(1, ...items.map((item) => item.count));
   return (
     <div className={styles.countList}>
@@ -41,7 +43,7 @@ function CountList({ title, empty, items }: { title: string; empty: string; item
           {items.map((item) => (
             <li key={item.key} className={rowStyles.countRow}>
               <span className={rowStyles.rowLabel}>{item.label}</span>
-              <span className={rowStyles.rowValue}>{item.count}</span>
+              <span className={rowStyles.rowValue}>{whole(item.count)}</span>
               <ShareBar share={item.count / top} />
             </li>
           ))}

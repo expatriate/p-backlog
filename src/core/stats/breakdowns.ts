@@ -10,7 +10,7 @@ import { daysBetween, DAYS_PER_MONTH, DAYS_PER_WEEK } from "../model/dates";
 
 const HOTSPOT_LIMIT = 8;
 export const STALE_URGENT_DAYS = 7;
-const DAYS_PER_QUARTER = 90;
+export const DAYS_PER_QUARTER = 90;
 const AGE_LIMITS: readonly { bucket: AgeBucket; belowDays: number }[] = [
   { bucket: "week", belowDays: DAYS_PER_WEEK },
   { bucket: "month", belowDays: DAYS_PER_MONTH },

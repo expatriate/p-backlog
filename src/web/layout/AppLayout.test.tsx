@@ -8,8 +8,6 @@ import { settingsFilePath } from "../../core/store/settings";
 import { makeGitRepo, makeTempDir, projectFile, taskFile, writeFiles } from "../../core/store/testing/temp-dirs";
 import { interceptApi, renderApp, serverUnreachable } from "../testing/render-app";
 
-const failProjectActivePatch = interceptApi(async (path, init, passOn) => (path.startsWith("/api/projects/") && init?.method === "PATCH" ? serverUnreachable() : passOn()));
-
 const FILES = {
   "spa/project.md": projectFile("SPA"),
   "spa/SPA-1.md": taskFile("SPA-1"),
@@ -30,6 +28,7 @@ describe("боковая панель", () => {
         .map((link) => link.textContent),
     ).toEqual(["spa", "ti"]);
     expect(ti.checked).toBe(false);
+    expect(within(list).getByRole("link", { name: "ti", description: "Открытых задач: 1" })).toBeDefined();
     await waitFor(() => expect(screen.getByRole("link", { name: "Проекты" }).closest("div")?.textContent).toContain("1 задача"));
   });
 
@@ -42,12 +41,23 @@ describe("боковая панель", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: "Проекты" }).closest("div")?.textContent).toContain("2 задачи"));
   });
 
-  it("сбой сети при переключении галочки показывает «сервер не отвечает» по-русски, а не внутренний текст", async () => {
-    const { user } = await renderApp(FILES, "/", undefined, { beforeRender: failProjectActivePatch });
-
-    await user.click(await screen.findByRole("checkbox", { name: "Учитывать проект ti в области «Проекты»" }));
-
-    expect(await screen.findByText(/Сервер беклога не отвечает/)).toBeDefined();
+  it("пока изменение сохраняется, галочка показывает выбор, а после сбоя возвращается к прежнему значению", async () => {
+    const patch: PromiseWithResolvers<void> = Promise.withResolvers();
+    const { user } = await renderApp(FILES, "/", undefined, {
+      beforeRender: interceptApi(async (path, init, passOn) => {
+        if (path !== "/api/projects/torg-io" || init?.method !== "PATCH") return passOn();
+        await patch.promise;
+        return serverUnreachable();
+      }),
+    });
+    const checkbox = await screen.findByRole("checkbox", { name: /Учитывать проект ti/ });
+    await user.click(checkbox);
+    await screen.findByRole("checkbox", { name: /Учитывать проект ti/, checked: true, busy: true });
+    await user.click(checkbox);
+    expect(screen.getByRole("checkbox", { name: /Учитывать проект ti/, checked: true })).toBe(checkbox);
+    patch.resolve();
+    await screen.findByText(/Сервер беклога не отвечает/);
+    expect(screen.getByRole("checkbox", { name: /Учитывать проект ti/, checked: false })).toBe(checkbox);
   });
 
   it("пока повтор загрузки проектов идёт, ошибка остаётся в боковой панели, а фокус — на занятой кнопке повтора", async () => {
@@ -101,7 +111,14 @@ describe("боковая панель", () => {
   });
 
   it("удаление проекта просит ввести его id, называет все задачи, включая закрытые, и оставляет фокус на «Проекты»", async () => {
-    const { user, root } = await renderApp({ ...FILES, "spa/SPA-2.md": taskFile("SPA-2", "status: done\nclosed: 2026-09-20T10:00:00+03:00\n") });
+    const deletion: PromiseWithResolvers<void> = Promise.withResolvers();
+    const files = { ...FILES, "spa/SPA-2.md": taskFile("SPA-2", "status: done\nclosed: 2026-09-20T10:00:00+03:00\n") };
+    const { user, root } = await renderApp(files, "/", undefined, {
+      beforeRender: interceptApi(async (_path, init, passOn) => {
+        if (init?.method === "DELETE") await deletion.promise;
+        return passOn();
+      }),
+    });
 
     await user.click(await screen.findByRole("button", { name: "Удалить проект spa" }));
     expect(await screen.findByText(/^Задач: 2\./)).toBeDefined();
@@ -111,6 +128,10 @@ describe("боковая панель", () => {
 
     await user.type(screen.getByRole("textbox"), "spa");
     await user.click(confirm);
+    const busy = await screen.findByRole("button", { name: "Удалить проект spa", busy: true });
+    await user.click(busy);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    deletion.resolve();
 
     await waitFor(async () => expect((await loadBacklog(root)).projects.map((project) => project.id)).toEqual(["torg-io"]));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Удалить проект spa" })).toBeNull());

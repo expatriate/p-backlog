@@ -1,20 +1,20 @@
-import { useId, type ReactNode } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import caption from "./Caption.module.css";
 import styles from "./Panel.module.css";
 
-export function Panel({ title, period, aside, children }: { title: string; period?: string | undefined; aside?: ReactNode; children: ReactNode }) {
+export function Panel({ title, periodLabel, headingRef, aside, children }: { title: string; headingRef?: Ref<HTMLHeadingElement>; periodLabel?: string | undefined; aside?: ReactNode; children: ReactNode }) {
   const titleId = useId();
   const periodId = useId();
   return (
-    <section className={styles.panel} aria-labelledby={titleId} aria-describedby={period === undefined ? undefined : periodId}>
+    <section className={styles.panel} aria-labelledby={titleId} aria-describedby={periodLabel === undefined ? undefined : periodId}>
       <div className={styles.head}>
         <div className={styles.heading}>
-          <h2 id={titleId} className={styles.title}>
+          <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined} id={titleId} className={styles.title}>
             {title}
           </h2>
-          {period !== undefined && (
+          {periodLabel !== undefined && (
             <p id={periodId} className={caption.caption}>
-              {period}
+              {periodLabel}
             </p>
           )}
         </div>

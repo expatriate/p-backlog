@@ -17,6 +17,8 @@ import { MEMORY_SAMPLE_INTERVAL_MS } from "../../core/api/memory";
 const MINUS = "\u2212";
 const spacedAs = (text: string) => (name: string) => name.replace(/\s+/g, " ") === text;
 
+const ROLLING_WEEK_NAME = spacedAs("За 7 дней · 11–18 сент.");
+
 const FILES = {
   "spa/project.md": projectFile("SPA"),
   "spa/SPA-1.md": taskFile("SPA-1", { title: "Таймауты", priority: "high", tags: "[upload]", source: "src/upload/client.ts:88", created: "2026-09-10T10:00:00+03:00" }),
@@ -62,7 +64,7 @@ describe("страница статистики", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Статистика · Проекты" })).toBeDefined();
     await waitFor(() => expect(document.title).toBe("Статистика · Проекты — Беклог"));
-    const week = await screen.findByRole("group", { name: "За неделю" });
+    const week = await screen.findByRole("group", { name: ROLLING_WEEK_NAME });
     expect(within(week).getByText("+2")).toBeDefined();
     expect(within(week).getByText("создано 3, закрыто 1")).toBeDefined();
     expect(screen.getByRole("figure", { name: new RegExp(`12${NBSP}недель: создано 4, закрыто 1, открыто сейчас 3`) })).toBeDefined();
@@ -71,11 +73,11 @@ describe("страница статистики", () => {
 
   it("статистика проекта с id «all» не выдаётся за статистику всех проектов", async () => {
     const app = await renderApp({ ...FILES, "all/project.md": projectFile("ALL"), "all/ALL-1.md": taskFile("ALL-1", { title: "Своя", created: "2026-09-17T10:00:00+03:00" }) }, "/p/all/stats");
-    expect(within(await screen.findByRole("group", { name: "За неделю" })).getByText(/^создано 1,/)).toBeDefined();
+    expect(within(await screen.findByRole("group", { name: ROLLING_WEEK_NAME })).getByText(/^создано 1,/)).toBeDefined();
 
     await act(() => app.router.navigate("/stats"));
 
-    await waitFor(() => expect(within(screen.getByRole("group", { name: "За неделю" })).getByText("создано 4, закрыто 1")).toBeDefined());
+    await waitFor(() => expect(within(screen.getByRole("group", { name: ROLLING_WEEK_NAME })).getByText("создано 4, закрыто 1")).toBeDefined());
   });
 
   it("«Задачи сегодня» считает заведённые и закрытые за день в выбранной области", async () => {
@@ -123,7 +125,7 @@ describe("страница статистики", () => {
       "/p/spa/stats",
     );
 
-    const week = await screen.findByRole("group", { name: "За неделю" });
+    const week = await screen.findByRole("group", { name: ROLLING_WEEK_NAME });
     expect(week.textContent).toContain(`↓${NBSP}1 к прошлой неделе`);
     expect(within(week).getByText("на 1 меньше, чем неделю назад — лучше")).toBeDefined();
   });
@@ -284,7 +286,7 @@ describe("страница статистики", () => {
 
   it("битые строки журнала, появившиеся после загрузки, объявляются через область статуса, существовавшую до них", async () => {
     const app = await renderApp(FILES, "/stats");
-    await screen.findByRole("group", { name: "За неделю" });
+    await screen.findByRole("group", { name: ROLLING_WEEK_NAME });
     const statusesBefore = screen.getAllByRole("status");
 
     await writeFiles(app.root, { "spa/journal.jsonl": "сломано\n" });
@@ -318,13 +320,13 @@ describe("страница статистики", () => {
     answerStatsWith(passThrough);
     await app.user.click(screen.getByRole("button", { name: "Повторить" }));
 
-    await screen.findByRole("group", { name: "За неделю" });
+    await screen.findByRole("group", { name: ROLLING_WEEK_NAME });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 })));
   });
 
   it("ошибка обновления: «Повторить» держит фокус и подпись «Повторяем…», пока идёт повтор", async () => {
     const { app, answerStatsWith } = await renderStatsWith(passThrough);
-    await screen.findByRole("group", { name: "За неделю" });
+    await screen.findByRole("group", { name: ROLLING_WEEK_NAME });
 
     answerStatsWith(failStats);
     refetchStats();
@@ -344,7 +346,7 @@ describe("страница статистики", () => {
 
   it("фоновый перезапрос упавшего отчёта не переключает «Повторить» в «Повторяем…» — кнопка нажимается", async () => {
     const { answerStatsWith } = await renderStatsWith(passThrough);
-    await screen.findByRole("group", { name: "За неделю" });
+    await screen.findByRole("group", { name: ROLLING_WEEK_NAME });
     answerStatsWith(failStats);
     refetchStats();
     await screen.findByRole("button", { name: "Повторить" });
@@ -360,13 +362,13 @@ describe("страница статистики", () => {
 
   it("ошибка обновления не прячет уже загруженные цифры: над ними ошибка и «Повторить»", async () => {
     const { answerStatsWith } = await renderStatsWith(passThrough);
-    await screen.findByRole("group", { name: "За неделю" });
+    await screen.findByRole("group", { name: ROLLING_WEEK_NAME });
 
     answerStatsWith(failStats);
     refetchStats();
 
     const retry = await screen.findByRole("button", { name: "Повторить" });
-    const week = screen.getByRole("group", { name: "За неделю" });
+    const week = screen.getByRole("group", { name: ROLLING_WEEK_NAME });
     expect(within(week).getByText("+2")).toBeDefined();
     expect(screen.getByText("Сервер вернул ошибку: сбой. Повторите; если не проходит — перезапустите сервер беклога.")).toBeDefined();
     expect(retry.compareDocumentPosition(week) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -401,8 +403,17 @@ describe("страница статистики", () => {
     await renderApp(FILES, "/p/spa/stats");
     const panel = await screen.findByRole("region", { name: "Возраст открытых" });
 
-    expect(within(panel).getByText("Критичные и высокие старше 7 дней: 1")).toBeDefined();
-    expect(within(panel).getByRole("img", { name: "до 7 дней: 1 (средних 1); 7–30 дней: 1 (высоких 1); 30–90 дней: 0; больше 90 дней: 0" })).toBeDefined();
+    expect(within(panel).getByText("Критичные и высокие от 7 дней: 1")).toBeDefined();
+    expect(within(panel).getByRole("img", { name: spacedAs("до 7 дней: 1 (средних 1); 7–30 дней: 1 (высоких 1); 30–90 дней: 0; от 90 дней: 0") })).toBeDefined();
+  });
+
+  it("без закрытий сохраняет данные о созданных задачах и объясняет отсутствие причин", async () => {
+    await renderApp(FILES, "/p/torg-io/stats");
+    const panel = within(await screen.findByRole("region", { name: "Как закрываются" }));
+
+    expect(panel.getByText("За этот период задач не закрывали.")).toBeDefined();
+    expect(panel.queryByRole("img")).toBeNull();
+    expect(panel.getByText("Без source среди созданных").closest("li")?.textContent).toContain("100%");
   });
 
   it("как закрываются: причины, шум и возвраты", async () => {
@@ -457,7 +468,7 @@ describe("вкладки статистики", () => {
   it("старый адрес «Потока» открывает «Обзор»", async () => {
     await renderApp(FILES, "/stats/flow");
 
-    expect(await screen.findByRole("group", { name: "За неделю" })).toBeDefined();
+    expect(await screen.findByRole("group", { name: ROLLING_WEEK_NAME })).toBeDefined();
     expect(document.title).toBe("Статистика · Проекты — Беклог");
   });
 });
@@ -618,7 +629,7 @@ describe("вкладка «Эффект»", () => {
     expect(screen.queryByText("с внедрения беклога")).toBeNull();
     expect(within(screen.getByRole("region", { name: "По проектам" })).getByText("за 12 недель (с внедрения, если оно позже) · 29 июн. – 18 сент.")).toBeDefined();
 
-    const grain = screen.getByRole("group", { name: "Масштаб графика «Эффект»" });
+    const grain = screen.getByRole("group", { name: "Масштаб графика «Эффективность»" });
     expect(within(grain).getByRole("button", { name: "неделя" }).getAttribute("aria-pressed")).toBe("true");
 
     await app.user.click(within(grain).getByRole("button", { name: "день" }));
@@ -721,6 +732,7 @@ describe("вкладка «Стоимость»", () => {
     await app.user.click(retry);
     expect(await within(memory).findByRole("figure", { name: new RegExp(`Сейчас \\S+${NBSP}МиБ`) })).toBeDefined();
     expect(within(memory).queryByText(/сбой/)).toBeNull();
+    expect(document.activeElement).toBe(within(memory).getByRole("heading", { name: "Память сервера" }));
   });
 
   it("фоновый опрос упавшего запроса памяти не прячет сбой и не переключает «Повторить» в «Повторяем…», а нажатие — переключает", async () => {
@@ -927,7 +939,7 @@ describe("английский язык", () => {
     await waitFor(() => expect(document.title).toBe("Statistics · Projects — Backlog"));
     const tabs = screen.getByRole("navigation", { name: "Statistics sections" });
     expect(within(tabs).getByRole("link", { name: "Overview" }).getAttribute("aria-current")).toBe("page");
-    const week = await screen.findByRole("group", { name: "This week" });
+    const week = await screen.findByRole("group", { name: /^Last 7\s+days · / });
     expect(within(week).getByText("created 3, closed 1")).toBeDefined();
     const alerts = await screen.findByRole("status", { name: "Alerts" });
     expect(within(alerts).getByText("Urgent tasks have been waiting more than 7 days: 1")).toBeDefined();
@@ -958,6 +970,23 @@ describe("английский язык", () => {
 });
 
 describe("тревоги", () => {
+  it("сбой тревог виден в навигации и над открытым отчётом и исчезает после обновления", async () => {
+    let fail = true;
+    const app = await renderApp(FILES, "/stats", routes, {
+      beforeRender: interceptApi((path, _init, passOn) => (path === "/api/stats/signals" && fail ? failStats(passOn) : passOn())),
+    });
+    const alerts = await screen.findByRole("status", { name: "Тревоги" });
+    expect(within(alerts).getByText("Не удалось загрузить тревоги")).toBeDefined();
+    expect(screen.getByRole("link", { name: /Статистика.*Не удалось загрузить тревоги/ })).toBeDefined();
+    await screen.findByRole("region", { name: "Долг по неделям" });
+
+    fail = false;
+    await act(() => app.emitChange());
+    await within(alerts).findByText(/Срочные задачи ждут/);
+    expect(screen.queryByText("Не удалось загрузить тревоги")).toBeNull();
+    expect(screen.getByRole("link", { name: /тревог: 1/ })).toBeDefined();
+  });
+
   it("блок над вкладками и число у раздела «Статистика»", async () => {
     await renderApp(FILES, "/stats");
 

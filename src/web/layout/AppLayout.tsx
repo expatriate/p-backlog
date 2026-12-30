@@ -56,16 +56,7 @@ export function AppLayout() {
             <Link to={statsPath(projectId)} className={sectionLinkClass} aria-current={statsCurrent(statsTab)} {...statsLink}>
               {compact && <SectionIcon stats />}
               <span className={compact ? "visually-hidden" : rows.name}>{layout.statsNav}</span>
-              {signalCount > 0 && (
-                <>
-                  {!compact && (
-                    <span className={cx(rows.count, styles.signalCount)} aria-hidden="true">
-                      {signalCount}
-                    </span>
-                  )}
-                  <span className="visually-hidden">{layout.signalsHidden(signalCount)}</span>
-                </>
-              )}
+              <SignalCount count={signalCount} failed={signals.isError} compact={compact} />
             </Link>
           </li>
         </ul>
@@ -81,6 +72,21 @@ export function AppLayout() {
       </nav>
       <Outlet />
     </div>
+  );
+}
+
+function SignalCount({ count, failed, compact }: { count: number; failed: boolean; compact: boolean }) {
+  const { layout } = useMessages();
+  if (!failed && count === 0) return null;
+  return (
+    <>
+      {(!compact || failed) && (
+        <span className={cx(rows.count, styles.signalCount)} aria-hidden="true" title={failed ? layout.signalsUnavailable : undefined}>
+          {failed ? "!" : count}
+        </span>
+      )}
+      <span className="visually-hidden">{failed ? layout.signalsUnavailable : layout.signalsHidden(count)}</span>
+    </>
   );
 }
 

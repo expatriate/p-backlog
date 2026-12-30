@@ -14,7 +14,7 @@ export function CostFigures({ totals, period }: { totals: CostTotals; period: Re
   const whole = wholeFormatter(language);
   const money = pricedCost(language, totals);
   return (
-    <FigureGroup period={caption.of("lastWeek", period)}>
+    <FigureGroup periodLabel={caption.of("lastWeek", period)}>
       <Figure label={stats.backlogTokens} value={whole(totals.tokens)} note={stats.backlogTokensNote(whole(totals.hookTokens), whole(totals.cliTokens))} />
       <Figure label={stats.apiPrice} value={pricedAmount(money)} note={unpricedNoteFor(money, stats.unpricedNote)} />
       <Figure label={stats.hookTurns} value={whole(totals.hookTurns)} note={stats.hookRunsNote(whole(totals.hookRuns))} />
@@ -28,7 +28,7 @@ export function ModelsPanel({ models, period }: { models: CostModel[]; period: R
   const language = useLanguage();
   const caption = usePeriodCaption();
   return (
-    <Panel title={stats.byModel} period={caption.of("days", period)}>
+    <Panel title={stats.byModel} periodLabel={caption.of("days", period)}>
       {models.length === 0 ? (
         <PanelNote>{stats.noModels}</PanelNote>
       ) : (
@@ -37,7 +37,7 @@ export function ModelsPanel({ models, period }: { models: CostModel[]; period: R
           head={stats.modelsHead}
           rows={models.map((row) => ({
             key: `${row.model}:${row.fast}`,
-            cells: [row.fast ? stats.fastModel(row.model) : row.model, formatWhole(language, row.tokens), costValue(language, row.cost)],
+            cells: { label: row.fast ? stats.fastModel(row.model) : row.model, tokens: formatWhole(language, row.tokens), cost: costValue(language, row.cost) },
           }))}
         />
       )}
@@ -50,7 +50,7 @@ export function CommandsPanel({ commands, period }: { commands: CostCommand[]; p
   const language = useLanguage();
   const caption = usePeriodCaption();
   return (
-    <Panel title={stats.commandsTitle} period={caption.of("days", period)}>
+    <Panel title={stats.commandsTitle} periodLabel={caption.of("days", period)}>
       {commands.length === 0 ? (
         <PanelNote>{stats.noCommands}</PanelNote>
       ) : (
@@ -59,7 +59,13 @@ export function CommandsPanel({ commands, period }: { commands: CostCommand[]; p
           head={stats.commandsHead}
           rows={commands.map((command) => ({
             key: command.command,
-            cells: [command.command, formatWhole(language, command.runs), stats.milliseconds(command.avgMs), stats.mebibytes(command.avgRssMb), stats.mebibytes(command.maxRssMb)],
+            cells: {
+              label: command.command,
+              runs: formatWhole(language, command.runs),
+              avgMs: stats.milliseconds(command.avgMs),
+              avgRssMb: stats.mebibytes(command.avgRssMb),
+              maxRssMb: stats.mebibytes(command.maxRssMb),
+            },
           }))}
         />
       )}

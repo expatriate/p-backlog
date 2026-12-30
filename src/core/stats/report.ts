@@ -4,7 +4,7 @@ import { scopeLabel } from "./format";
 import { createdIn, isOpenAt, lastingClosingOfIn, lastingClosingsIn, type TaskHistory } from "./history";
 import { median, nearestRank, sum } from "../numbers";
 import { trailingSpan, type Period, type Span } from "./period";
-import { grainPeriods, lastDaysPeriod } from "./report-periods";
+import { grainPeriods, lastDaysPeriod, reportPeriod } from "./report-periods";
 import type { ReportContext } from "./scope";
 import { PRIORITY_WEIGHT } from "./weights";
 import type { PreviousTotals, StatsReport, StatsTotals } from "./types";
@@ -21,11 +21,12 @@ export function statsReport(context: ReportContext): StatsReport {
     openTasks,
   } = context;
   const period = statsPeriod(now);
+  const lastWeek = trailingSpan(now.getTime(), WEEK_MS);
 
   return {
     ...context.head,
-    periods: grainPeriods(now),
-    totals: totals(histories, now, period, context.scope.journalStart),
+    periods: { ...grainPeriods(now), totals: reportPeriod(lastWeek) },
+    totals: totals(context, { period, lastWeek }),
     weeks: weeklyFlow(histories, now),
     days: dailyFlow(histories, now),
     hotspots: hotspots(openTasks, scopeLabel(projectId)),
@@ -34,9 +35,8 @@ export function statsReport(context: ReportContext): StatsReport {
   };
 }
 
-function totals(histories: readonly TaskHistory[], now: Date, period: Period, journalStart: number | null): StatsTotals {
+function totals({ histories, input: { now }, scope: { journalStart } }: ReportContext, { period, lastWeek }: { period: Period; lastWeek: Span }): StatsTotals {
   const nowMs = now.getTime();
-  const lastWeek = trailingSpan(nowMs, WEEK_MS);
   const openNow = histories.filter((history) => isOpenAt(history, nowMs));
   const ages = openNow.map((history) => daysBetween(history.createdAt, nowMs));
   const leadTimes = leadTimesIn(histories, period);

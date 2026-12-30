@@ -4,7 +4,6 @@ import { useStatsReport } from "../app/queries";
 import { useMessages } from "../i18n";
 import { ChurnPanel, DensityPanel } from "./CodePanels";
 import { StatsTabState, TabNote } from "./StatsTabState";
-import { UnavailableRepos } from "./UnavailableRepos";
 
 export function CodeTab() {
   const { projectId } = useParams();
@@ -16,7 +15,6 @@ function Code({ report }: { report: CodeReport }) {
   const { stats } = useMessages();
   return (
     <>
-      <UnavailableRepos repos={report.unavailableRepos} />
       <ChurnPanel churn={report.churn} period={report.periods.churn} />
       <DensityPanel density={report.density} />
       <TabNote>{stats.codeNote}</TabNote>

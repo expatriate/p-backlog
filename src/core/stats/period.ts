@@ -6,9 +6,9 @@ export function period(from: number, to: number): Period {
   return { from, to, contains: (moment) => moment >= from && moment <= to };
 }
 
-export function trailingSpan(to: number, lengthMs: number): Span {
+export function trailingSpan(to: number, lengthMs: number): Period {
   const after = to - lengthMs;
-  return { contains: (moment) => moment > after && moment <= to };
+  return { from: after, to, contains: (moment) => moment > after && moment <= to };
 }
 
 export function dayStart(now: Date, daysAgo: number): number {

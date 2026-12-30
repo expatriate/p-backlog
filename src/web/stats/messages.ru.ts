@@ -7,6 +7,7 @@ import type { FigureTone } from "./Figure";
 import type { StatsConstants } from "./stats-constants";
 import type { AccuracySummary, CodeAndTestsLines, FlowSummary, IntakeSummary, LinesAmount, PendingEstimate, SpendSummary } from "./summaries";
 
+const whole = formatWhole.bind(null, "ru");
 const dayCount = (n: number): string => countRu(n, "день", "дня", "дней");
 const CHART_STEPS: Record<ChartStep, string> = { day: "дням", week: "неделям", sample: "замерам" };
 
@@ -25,12 +26,14 @@ function linesText({ formatted, count }: LinesAmount): string {
 }
 
 export function createStatsRu(constants: StatsConstants) {
+  const { week, month, quarter } = constants.ageDays;
+  const fixes = countRu(constants.minFixesForEstimate, "исправления", "исправлений", "исправлений");
   const churnPeriod = dayCount(constants.churnDays);
   const statsPeriod = countRu(constants.statsWeeks, "неделю", "недели", "недель");
   const statsPeriodGenitive = countRu(constants.statsWeeks, "недели", "недель", "недель");
   const memoryHistoryPeriod = countRu(constants.memoryHistoryHours, "час", "часа", "часов");
   const effectWindow = `${statsPeriod} (с внедрения, если оно позже)`;
-  const estimateLater = `оценка появится после ${constants.minFixesForEstimate} исправлений`;
+  const estimateLater = `оценка появится после ${fixes}`;
 
   return {
     heading: (scopeName: string): string => `Статистика · ${scopeName}`,
@@ -38,9 +41,10 @@ export function createStatsRu(constants: StatsConstants) {
     tabsLabel: "Разделы статистики",
     tabs: { overview: "Обзор", code: "Код", quality: "Качество", effect: "Эффект", cost: "Стоимость" },
 
-    invalidJournalLines: (n: number): string => `Не удалось разобрать строк журнала: ${n}. Они не входят в статистику — проверьте формат строк в journal.jsonl проекта.`,
-    unknownJournalLines: (n: number): string => `Строк журнала с неизвестным значением: ${n}. Переименованное значение (категория, «как найдена», резолюция) показано как «неизвестно», но учтено в разбивках.`,
-    unparsedTasks: (n: number): string => `Не удалось разобрать файлов задач: ${n}. Для них в статистике — последний статус из журнала; исправьте файлы, команда backlog check покажет ошибки.`,
+    invalidJournalLines: (n: number): string => `Не удалось разобрать строк журнала: ${whole(n)}. Они не входят в статистику — проверьте формат строк в journal.jsonl проекта.`,
+    unknownJournalLines: (n: number): string =>
+      `Строк журнала с неизвестным значением: ${whole(n)}. Переименованное значение (категория, «как найдена», резолюция) показано как «неизвестно», но учтено в разбивках.`,
+    unparsedTasks: (n: number): string => `Не удалось разобрать файлов задач: ${whole(n)}. Для них в статистике — последний статус из журнала; исправьте файлы, команда backlog check покажет ошибки.`,
     noTasks: "Задач пока нет.",
     projectNotFound: "Проект не найден.",
     loading: "Считаем статистику…",
@@ -62,7 +66,7 @@ export function createStatsRu(constants: StatsConstants) {
     periodNow: "сейчас",
     chartLabel: (name: string, step: ChartStep): string => `${name}. Стрелки влево и вправо — по ${CHART_STEPS[step]}`,
     onRightScale: (label: string): string => `${label} (шкала справа)`,
-    periodOf: (grain: Grain, day: string): string => (grain === "week" ? `неделя с ${day}` : day),
+    periodOf: { week: (day: string) => `неделя с ${day}`, day: (day: string) => day } satisfies Record<Grain, (day: string) => string>,
     weekTrend: (arrow: string, size: string): string => `${arrow}${NBSP}${size} к прошлой неделе`,
     weekTrendSpeech: {
       decline: (size: string): string => `на ${size} меньше, чем неделю назад — лучше`,
@@ -71,32 +75,39 @@ export function createStatsRu(constants: StatsConstants) {
 
     tasksToday: "Задачи сегодня",
     createdAndClosed: "создано и закрыто",
-    thisWeek: "За неделю",
-    weekNote: (created: number, closed: number): string => `создано ${created}, закрыто ${closed}`,
+    rollingWeek: `За ${dayCount(week)}`,
+    weekNote: (created: number, closed: number): string => `создано ${whole(created)}, закрыто ${whole(closed)}`,
     debtBy: { week: "Долг по неделям", day: "Долг по дням" } satisfies Record<Grain, string>,
     flowCreated: "создано",
     flowClosed: "закрыто",
     flowOpen: "открыто",
     flowOpenAtEnd: { week: "открыто на конец недели", day: "открыто на конец дня" } satisfies Record<Grain, string>,
-    flowSummary: ({ grain, periodCount, created, closed, openNow }: FlowSummary): string => `${periods(grain, periodCount)}: создано ${created}, закрыто ${closed}, открыто сейчас ${openNow}`,
+    flowSummary: ({ grain, periodCount, created, closed, openNow }: FlowSummary): string =>
+      `${periods(grain, periodCount)}: создано ${whole(created)}, закрыто ${whole(closed)}, открыто сейчас ${whole(openNow)}`,
     createdBy: { week: "Создано по неделям", day: "Создано по дням" } satisfies Record<Grain, string>,
     createdTasks: "создано задач",
     intakeSummary: ({ grain, periodCount, created, average }: IntakeSummary): string => {
       const period = periods(grain, periodCount);
       if (created === 0) return `${period}: задач не создавали`;
-      if (average === null) return `${period}: создано ${created}`;
+      if (average === null) return `${period}: создано ${whole(created)}`;
       const since = average.since === null ? "" : ` ${AVERAGE_SINCE[grain]}${NBSP}${formatDay("ru", average.since)}`;
-      return `${period}: создано ${created}, в среднем ${formatDecimal("ru", average.perPeriod)} ${PER_PERIOD[grain]}${since}`;
+      return `${period}: создано ${whole(created)}, в среднем ${formatDecimal("ru", average.perPeriod)} ${PER_PERIOD[grain]}${since}`;
     },
     hotspots: "Где болит",
     noSourceFolders: "У открытых задач нет source",
     tags: "Теги",
     noTags: "У открытых задач нет тегов",
     openAge: "Возраст открытых",
-    ageBuckets: { week: "до 7 дней", month: "7–30 дней", quarter: "30–90 дней", older: "больше 90 дней" } satisfies Record<AgeBucket, string>,
+    ageBuckets: {
+      week: `до ${countRu(week, "дня", "дней", "дней")}`,
+      month: `${week}–${dayCount(month)}`,
+      quarter: `${month}–${dayCount(quarter)}`,
+      older: `от ${countRu(quarter, "дня", "дней", "дней")}`,
+    } satisfies Record<AgeBucket, string>,
     priorityCounts: { critical: "критичных", high: "высоких", medium: "средних", low: "низких" } satisfies Record<Priority, string>,
-    urgentStale: (n: number): string => `Критичные и высокие старше ${constants.staleUrgentDays} дней: ${n}`,
+    urgentStale: (n: number): string => `Критичные и высокие от ${countRu(constants.staleUrgentDays, "дня", "дней", "дней")}: ${whole(n)}`,
     closing: "Как закрываются",
+    noClosings: "За этот период задач не закрывали.",
     closingReasons: { done: "сделано", cancelled: "отменено", unknown: "резолюция не распознана" } satisfies Record<Extract<ClosingReason, "done" | "cancelled" | "unknown">, string>,
     noiseAndReopens: "Шум и возвраты",
     duplicatesAmongClosed: "Дубли среди закрытых",
@@ -108,7 +119,7 @@ export function createStatsRu(constants: StatsConstants) {
     churnHint: `Место в списке — коммиты за ${churnPeriod} × вес открытых задач папки`,
     churnEmpty: `Долг не лежит в коде, который меняли за ${churnPeriod}`,
     commits: (n: number): string => countRu(n, "коммит", "коммита", "коммитов"),
-    churnTasks: (n: number, weight: number): string => `${tasks(n)}, вес ${weight}`,
+    churnTasks: (n: number, weight: number): string => `${tasks(n)}, вес ${whole(weight)}`,
     densityTitle: "Плотность долга",
     perKloc: (value: number): string => `${formatDecimal("ru", value)} на 1000${NBSP}строк`,
 
@@ -117,7 +128,7 @@ export function createStatsRu(constants: StatsConstants) {
     noCandidates: "Проверка ещё не находила кандидатов",
     accuracyHint: "Доля кандидатов проверки, после которых задача закрылась; остальные подтверждены как актуальные",
     accuracyTable: (period: string): string => `Точность проверки, ${period}`,
-    accuracyHead: ["Улика", "Кандидатов", "Закрыто", "Подтверждено", "Без решения", "Точность"],
+    accuracyHead: { label: "Улика", candidates: "Кандидатов", closed: "Закрыто", verified: "Подтверждено", open: "Без решения", precision: "Точность" },
     modelAccuracyTitle: "Точность по моделям",
     modelAccuracyTable: (period: string): string => `Точность по моделям, ${period}`,
     modelAccuracyColumn: "Модель",
@@ -129,7 +140,7 @@ export function createStatsRu(constants: StatsConstants) {
     decidedCandidates: "решено кандидатов",
     precision: "точность",
     accuracySummary: ({ grain, periodCount, decided, latestPrecision }: AccuracySummary): string =>
-      latestPrecision === null ? `${periods(grain, periodCount)}: решённых кандидатов нет` : `${periods(grain, periodCount)}: решено ${decided}, точность ${LAST_PERIOD[grain]} ${latestPrecision}`,
+      latestPrecision === null ? `${periods(grain, periodCount)}: решённых кандидатов нет` : `${periods(grain, periodCount)}: решено ${whole(decided)}, точность ${LAST_PERIOD[grain]} ${latestPrecision}`,
     graphTitle: "Граф кода",
     graphMissing: <T>(code: (text: string) => T): Array<string | T> => [
       "Графа кода нет: проверка сравнивает строки source и файл целиком. ",
@@ -140,40 +151,39 @@ export function createStatsRu(constants: StatsConstants) {
     filteredTitle: `Отсеяно за ${statsPeriod}`,
     nothingFiltered: "Граф не отсеял ни одного кандидата",
     filteredTable: "Что стало с отсеянными кандидатами",
-    filteredHead: ["Исход", "Кандидатов"],
+    filteredHead: { label: "Исход", candidates: "Кандидатов" },
     filteredByGraph: "Отсеяно графом",
     filteredCaught: "└ позже всё же стал кандидатом",
     filteredMissed: "└ закрыта без сигнала проверки — возможный промах",
     filteredQuiet: "└ без последствий",
     graphByProject: "Граф кода по проектам",
-    graphHead: ["Проект", "Граф", "Задач со строками source", "Символ найден"],
+    graphHead: { label: "Проект", state: "Граф", pinned: "Задач со строками source", resolved: "Символ найден" },
     categoriesTitle: "Категории",
     categoriesEmpty: `За ${statsPeriod} задач не было`,
-    categoriesHead: ["Категория", "Открыто", "Вес", "Создано", "Закрыто"],
+    categoriesHead: { label: "Категория", open: "Открыто", weight: "Вес", created: "Создано", closed: "Закрыто" },
     originTitle: "Происхождение",
     foundTitle: "Как найдены",
-    foundHead: ["Как найдена", "Создано", "Открыто", "Исправлено"],
+    foundHead: { label: "Как найдена", created: "Создано", open: "Открыто", fixed: "Исправлено" },
     branchesTitle: "Ветки",
     branchesEmpty: "Ветки появятся у задач, заведённых через backlog new в репозитории",
-    branchesHead: ["Ветка", "Создано", "Открыто"],
+    branchesHead: { label: "Ветка", created: "Создано", open: "Открыто" },
 
     linesText,
     codeAndTests: ({ code, tests }: CodeAndTestsLines): string => `код ${code}, тесты ${tests}`,
     keptOut: "Посторонних правок вынесено",
-    keptOutPending: (fixed: string): string => `исправлено ${fixed}; оценка ожидающих появится после ${constants.minFixesForEstimate} исправлений`,
+    keptOutPending: (fixed: string): string => `исправлено ${fixed}; оценка ожидающих появится после ${fixes}`,
     keptOutEstimated: (fixed: string, pending: string): string => `исправлено ${fixed} + ожидают ${pending}`,
     noiseWithoutBacklog: "Шум без беклога",
     noiseNote: "доля посторонних правок в пулреквестах",
     deferredToBacklog: "Вынесено в беклог",
-    deferredNote: (fixed: number, pending: number): string => `исправлено ${fixed}, ожидают ${pending}`,
+    deferredNote: (fixed: number, pending: number): string => `исправлено ${whole(fixed)}, ожидают ${whole(pending)}`,
     pullRequestLines: "Строк в пулреквестах",
     effectWindow: `за ${effectWindow}`,
     chartScale: (chart: string): string => `Масштаб графика «${chart}»`,
-    chartNames: { flow: "Долг", intake: "Создано", accuracy: "Точность проверки", effect: "Эффект", spend: "Расход" } satisfies Record<ChartId, string>,
+    chartNames: { flow: "Долг", intake: "Создано", accuracy: "Точность проверки", effect: "Эффективность", spend: "Расход" } satisfies Record<ChartId, string>,
     grainNames: { week: "неделя", day: "день" } satisfies Record<Grain, string>,
-    effectTitle: "Эффективность",
     byProject: "По проектам",
-    projectsHead: ["Проект", "Вынесено задач", "Исправлено строк", "Оценка ожидающих", "Строк в пулреквестах", "Шум без беклога"],
+    projectsHead: { label: "Проект", deferredTasks: "Вынесено задач", fixedLines: "Исправлено строк", estimatedLines: "Оценка ожидающих", realLines: "Строк в пулреквестах", noiseShare: "Шум без беклога" },
     onTopicSeries: "по теме пулреквестов",
     deferredSeries: "вынесено в беклог",
     codeLines: "код",
@@ -208,7 +218,7 @@ export function createStatsRu(constants: StatsConstants) {
 
     scanStarting: "Считаем расход по расшифровкам Claude Code и Codex…",
     noTranscripts: "Расшифровки Claude Code и Codex не найдены.",
-    scanProgress: (done: number, total: number): string => `Считаем расход по расшифровкам Claude Code и Codex: прочитано ${done} из ${countRu(total, "файла", "файлов", "файлов")}`,
+    scanProgress: (done: number, total: number): string => `Считаем расход по расшифровкам Claude Code и Codex: прочитано ${whole(done)} из ${countRu(total, "файла", "файлов", "файлов")}`,
     costNote:
       "Расходы беклога считаются по расшифровкам Claude Code и Codex. Токены ходов, запущенных Stop-хуком, берутся из журнала, а вывод команд и скилла оценивается по длине текста. Стоимость рассчитывается по стандартным ценам API Anthropic и OpenAI. У подписки может быть другая стоимость.",
     backlogTokens: "Токены из-за беклога",
@@ -221,13 +231,13 @@ export function createStatsRu(constants: StatsConstants) {
     costSince: (date: string): string => `Данные о расходе есть с ${date}`,
     byModel: "По моделям",
     noModels: "Моделей пока нет",
-    modelsHead: ["Модель", "Токены", "По ценам API"],
+    modelsHead: { label: "Модель", tokens: "Токены", cost: "По ценам API" },
     fastModel: (model: string): string => `${model} (быстрый режим)`,
     commandsTitle: "Команды",
     noCommands: "Команд пока не было",
-    commandsHead: ["Команда", "Запусков", "Среднее время", "Средняя память", "Пиковая память"],
+    commandsHead: { label: "Команда", runs: "Запусков", avgMs: "Среднее время", avgRssMb: "Средняя память", maxRssMb: "Пиковая память" },
     mebibytes: (value: number): string => `${formatDecimal("ru", value)}${NBSP}МиБ`,
-    milliseconds: (value: number): string => `${formatWhole("ru", value)}${NBSP}мс`,
+    milliseconds: (value: number): string => `${whole(value)}${NBSP}мс`,
     spendBy: { week: "Расход по неделям", day: "Расход по дням" } satisfies Record<Grain, string>,
     hookTurnTokens: "токены ходов хука",
     cliOutputTokens: "токены вывода CLI и скилла",
@@ -238,7 +248,7 @@ export function createStatsRu(constants: StatsConstants) {
     apiPriceTooltip: "по ценам API",
     tokens,
     spendSummary: ({ grain, periodCount, hookTokens, cliTokens, money, hookRuns, cliRuns }: SpendSummary): string =>
-      `За ${countRu(periodCount, ...OVER_PERIOD_FORMS[grain])}: из-за хука ${tokens(hookTokens)}, вывод CLI и скилл ${cliTokens}, по ценам API ${money}; запусков хука ${hookRuns}, других команд ${cliRuns}`,
+      `За ${countRu(periodCount, ...OVER_PERIOD_FORMS[grain])}: из-за хука ${tokens(hookTokens)}, вывод CLI и скилл ${whole(cliTokens)}, по ценам API ${money}; запусков хука ${whole(hookRuns)}, других команд ${whole(cliRuns)}`,
     serverMemory: "Память сервера",
     memoryRestartNote: "После перезапуска сервера история начинается заново",
     memorySummary: (current: string, max: string): string => `Сейчас ${current}, максимум за ${memoryHistoryPeriod} ${max}`,

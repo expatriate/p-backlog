@@ -1,3 +1,4 @@
+import { formatWhole } from "../../core/i18n/format";
 import type { GraphState } from "../../core/check/graph-health";
 import { NBSP, pluralRu } from "../../core/i18n/plural";
 
@@ -21,6 +22,7 @@ export const layoutRu = {
   sectionsLabel: "Разделы",
   tasksNav: "Задачи",
   statsNav: "Статистика",
+  signalsUnavailable: "Не удалось загрузить тревоги",
   signalsHidden: (n: number): string => `, тревог: ${n}`,
   collapseSidebar: "Свернуть навигацию",
   expandSidebar: "Развернуть навигацию",
@@ -30,6 +32,7 @@ export const layoutRu = {
   collapseProjects: "Свернуть список проектов",
   expandProjects: "Развернуть список проектов",
   projects: "Проекты",
+  openTasks: (n: number): string => `Открытых задач: ${formatWhole("ru", n)}`,
   taskWord: (n: number): string => pluralRu(n, "задача", "задачи", "задач"),
   checkedSuffix: `${NBSP}— с${NBSP}галочкой`,
   languageSwitchLabel: "Язык интерфейса",
@@ -37,6 +40,7 @@ export const layoutRu = {
   graphNotes: graphNotesRu,
   checkboxLabel: (name: string): string => `Учитывать проект ${name} в области «Проекты»`,
   setActiveFailed: (active: boolean): string => `Не удалось ${active ? "учесть" : "исключить"} проект`,
+  deletingProject: (name: string): string => `Удаляем проект ${name}…`,
   deleteButtonLabel: (name: string): string => `Удалить проект ${name}`,
   deleteButtonTitle: "Удалить проект",
   deleteFailed: "Не удалось удалить проект",

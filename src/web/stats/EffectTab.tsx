@@ -5,7 +5,6 @@ import { useMessages } from "../i18n";
 import { EffectExplainer } from "./EffectExplainer";
 import { EffectChartPanel, EffectFigures, ProjectsPanel } from "./EffectPanels";
 import { StatsTabState, TabNote } from "./StatsTabState";
-import { UnavailableRepos } from "./UnavailableRepos";
 
 export function EffectTab() {
   const { projectId } = useParams();
@@ -18,7 +17,6 @@ function Effect({ report }: { report: EffectReport }) {
   const nothingDeferred = report.totals.deferredTasks === 0;
   return (
     <>
-      <UnavailableRepos repos={report.unavailableRepos} />
       <EffectFigures totals={report.totals} period={report.periods.weeks} />
       {nothingDeferred && <TabNote>{stats.noDeferredTasks}</TabNote>}
       <EffectChartPanel weeks={report.weeks} days={report.days} windows={report.periods} totals={report.totals} />

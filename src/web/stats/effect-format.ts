@@ -7,31 +7,33 @@ import { NO_VALUE } from "../labels";
 
 type DeferredLines = Pick<EffectPeriod, "deferredLines" | "deferredTestLines">;
 
-function includesEstimate(estimatedLines: number | null): boolean {
-  return estimatedLines !== null && estimatedLines > 0;
+export type LinePrecision = "exact" | "estimated";
+
+export function linePrecision({ estimatedLines }: Pick<EffectPeriod, "estimatedLines">): LinePrecision {
+  return estimatedLines !== null && estimatedLines > 0 ? "estimated" : "exact";
 }
 
-export function formatLines(language: Language, lines: number, estimatedLines: number | null): string {
-  return markEstimated(formatWhole(language, lines), estimatedLines);
+export function formatLines(language: Language, lines: number, precision: LinePrecision): string {
+  return markEstimated(formatWhole(language, lines), precision);
 }
 
 export function formatEstimate(language: Language, estimatedLines: number): string {
-  return formatLines(language, estimatedLines, estimatedLines);
+  return formatLines(language, estimatedLines, linePrecision({ estimatedLines }));
 }
 
 export function deferredCodeLines({ deferredLines, deferredTestLines }: DeferredLines): number {
   return deferredLines - deferredTestLines;
 }
 
-export function formatNoiseShare(noiseShare: number | null, estimatedLines: number | null): string {
-  return noiseShare === null ? NO_VALUE : markEstimated(formatShare(noiseShare), estimatedLines);
+export function formatNoiseShare(noiseShare: number | null, precision: LinePrecision): string {
+  return noiseShare === null ? NO_VALUE : markEstimated(formatShare(noiseShare), precision);
 }
 
-export function formatFormulaShare(noiseShare: number, estimatedLines: number | null): string {
+export function formatFormulaShare(noiseShare: number, precision: LinePrecision): string {
   const share = formatShare(noiseShare);
-  return includesEstimate(estimatedLines) ? approx(share) : exactly(share);
+  return precision === "estimated" ? approx(share) : exactly(share);
 }
 
-function markEstimated(text: string, estimatedLines: number | null): string {
-  return includesEstimate(estimatedLines) ? approx(text) : text;
+function markEstimated(text: string, precision: LinePrecision): string {
+  return precision === "estimated" ? approx(text) : text;
 }
