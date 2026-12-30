@@ -72,6 +72,26 @@ describe("блокировка файла", () => {
     expect(reported).toEqual([path]);
   });
 
+  it.each(["успех", "ошибка"])("уведомляет обо всех сбоях снятия, когда сам обработчик падает, исход записи — %s", async (outcome) => {
+    const dir = await makeTempDir();
+    const paths = ["T-1.md", "T-2.md"].map((name) => join(dir, name));
+    const reported: string[] = [];
+    const writeError = outcome === "ошибка" ? new Error("write") : undefined;
+    const reportError = new Error("report");
+    const write = async () => {
+      if (writeError) throw writeError;
+    };
+    const onErrorAfterPublish = (path: string) => {
+      reported.push(path);
+      throw reportError;
+    };
+
+    const result = failingEvery(readFile, endingWith(".lock"), () => withAvailableLocks(paths, write, { onErrorAfterPublish }));
+
+    await expect(result).rejects.toBe(writeError ?? reportError);
+    expect(reported).toEqual(paths);
+  });
+
   it("на Windows постоянный отказ в создании блокировки по истечении предела выдаётся как есть, а не как «занято»", async () => {
     const path = join(await makeTempDir(), "SPA-1.md");
 

@@ -76,14 +76,23 @@ export async function withAvailableLocks<T>(
 }
 
 async function releasingAfter<T>(held: readonly HeldLock[], action: () => Promise<T>, onErrorAfterPublish: PathErrorHandler): Promise<T> {
+  let result: T;
+  let firstReportFailure: { error: unknown } | undefined;
   try {
-    return await action();
+    result = await action();
   } finally {
     const failures = await Promise.all(held.map((lock) => release(lock).catch((error: unknown) => ({ path: lock.path, error }))));
     for (const failure of failures) {
-      if (failure) onErrorAfterPublish(failure.path, failure.error);
+      if (!failure) continue;
+      try {
+        onErrorAfterPublish(failure.path, failure.error);
+      } catch (error) {
+        firstReportFailure ??= { error };
+      }
     }
   }
+  if (firstReportFailure) throw firstReportFailure.error;
+  return result;
 }
 
 type RefusalStreak = { refusal: Refusal; since: number };
