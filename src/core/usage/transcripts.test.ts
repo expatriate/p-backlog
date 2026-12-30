@@ -349,10 +349,10 @@ describe("чтение расшифровок по частям", () => {
     const sixtyDaysAfter = await scanTranscripts({ files: [], cache: soonAfter.cache, byteBudget: BIG_BUDGET, now: new Date("2026-11-18T12:00:00Z") });
     const beyondTwelveWeeks = await scanTranscripts({ files: [], cache: sixtyDaysAfter.cache, byteBudget: BIG_BUDGET, now: new Date("2026-12-18T12:00:00Z") });
 
-    expect(totalTokens(soonAfter.cache.files)).toBe(120);
+    expect(weeklyHookTokens(soonAfter.cache)).toBe(120);
     expect(soonAfter).toMatchObject({ filesDone: 0, bytesLeft: 0 });
-    expect(totalTokens(sixtyDaysAfter.cache.files)).toBe(120);
-    expect(beyondTwelveWeeks.cache.files).toEqual({});
+    expect(weeklyHookTokens(sixtyDaysAfter.cache)).toBe(120);
+    expect(usageBucketsOf(beyondTwelveWeeks.cache)).toEqual([]);
   });
 
   it("та же расшифровка под другим путём (симлинк ~/.claude, другой CLAUDE_CONFIG_DIR) не считается второй раз", async () => {
@@ -363,7 +363,7 @@ describe("чтение расшифровок по частям", () => {
 
     const pass2 = await scanTranscripts({ files: [await listed(join(root, "new/proj1/session.jsonl"))], cache: pass1.cache, byteBudget: BIG_BUDGET, now: NOW });
 
-    expect(totalTokens(pass2.cache.files)).toBe(120);
+    expect(weeklyHookTokens(pass2.cache)).toBe(120);
   });
 
   it("кэш на диске после записи читается обратно", async () => {
@@ -402,6 +402,10 @@ function hookBucket(slot: string, input: number): UsageBucket {
   return { slot, cwd: CWD, model: "claude-sonnet-5", kind: "hook", tokens: { input, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 0 }, hookTurns: 0 };
 }
 
+function weeklyHookTokens(cache: UsageCache): number {
+  return sum(reportOf(usageBucketsOf(cache)).weeks.map((week) => week.hookTokens));
+}
+
 function reportOf(buckets: readonly UsageBucket[]) {
   return costReport({ buckets, runs: [], projectOf: () => null, now: NOW, scan: SCAN });
 }
@@ -409,10 +413,6 @@ function reportOf(buckets: readonly UsageBucket[]) {
 describe("кэш другой версии или с испорченной записью", () => {
   function entryOf(file: TranscriptFile, buckets: unknown): unknown {
     return { size: file.size, mtimeMs: file.mtimeMs, offset: file.size, fingerprint: "old-rules", state: newTranscriptState(), buckets };
-  }
-
-  function weeklyHookTokens(cache: UsageCache): number {
-    return sum(reportOf(usageBucketsOf(cache)).weeks.map((week) => week.hookTokens));
   }
 
   async function liveTranscript(root: string): Promise<TranscriptFile> {
@@ -439,6 +439,26 @@ describe("кэш другой версии или с испорченной за
     await writeUsageCache(root, cache, failOnPathError);
 
     expect(weeklyHookTokens(await readUsageCache(root))).toBe(100 + 20 + 7);
+  });
+
+  it("удаление во время пересчёта не теряет прежний вклад и не удваивает первые строки", async () => {
+    const root = await makeTempDir();
+    const file = await liveTranscript(root);
+    const previous = { ...emptyUsageCache(), carried: { [file.path]: [hookBucket(NOW.toISOString(), 45)] } };
+    const first = await scanTranscripts({ files: [file], cache: previous, byteBudget: Math.floor(file.size / 2), now: NOW });
+    expect(weeklyHookTokens(first.cache)).toBe(45);
+    const removed = await scanTranscripts({ files: [], cache: first.cache, byteBudget: BIG_BUDGET, now: NOW });
+    expect(weeklyHookTokens(removed.cache)).toBe(45);
+  });
+
+  it("одинаковые имена файлов разных субагентов не заменяют удалённую сессию", async () => {
+    const root = await makeTempDir();
+    const other = join(root, "old/subagents/agent-1.jsonl");
+    const file = join(root, "new/subagents/agent-1.jsonl");
+    await writeFiles(root, { "new/subagents/agent-1.jsonl": "{}\n" });
+    const previous = { ...emptyUsageCache(), carried: { [other]: [hookBucket(NOW.toISOString(), 45)] } };
+    const result = await scanTranscripts({ files: [await listed(file)], cache: previous, byteBudget: BIG_BUDGET, now: NOW });
+    expect(weeklyHookTokens(result.cache)).toBe(45);
   });
 
   it.each([
@@ -504,7 +524,8 @@ describe("обрезка корзин старше окна хранения", (
     const result = await scanTranscripts({ files: [], cache, byteBudget: BIG_BUDGET, now: NOW });
 
     expect(result.prunedBuckets).toBe(1);
-    expect(result.cache.files[path]).toEqual({ ...previous, buckets: [freshBucket] });
-    expect(reportOf(result.cache.files[path]?.buckets ?? [])).toEqual(reportOf(previous.buckets));
+    expect(result.cache.files).toEqual({});
+    expect(result.cache.carried[path]).toEqual([freshBucket]);
+    expect(reportOf(usageBucketsOf(result.cache))).toEqual(reportOf(previous.buckets));
   });
 });

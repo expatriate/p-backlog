@@ -281,13 +281,13 @@ describe("createUsageScanner", () => {
     now = new Date("2026-10-10T12:00:00Z");
     await scanner.scanOnce();
     const stillWithinWindow = scanner.snapshot().revision;
-    expect(Object.keys(scanner.snapshot().cache.files)).toContain(filePath);
+    expect(Object.keys(scanner.snapshot().cache.carried)).toContain(filePath);
 
     now = new Date("2026-12-18T12:00:00Z");
     await scanner.scanOnce();
 
     expect(scanner.snapshot().revision).toBeGreaterThan(stillWithinWindow);
-    expect(scanner.snapshot().cache.files).toEqual({});
+    expect(scanner.snapshot().cache.carried).toEqual({});
   });
 
   it("обрезанный кэш сохраняется без новых байтов", async () => {

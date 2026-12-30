@@ -9,6 +9,7 @@ import type { PathErrorHandler } from "../errors";
 const USAGE_CACHE_FILE = ".usage-cache.json";
 
 export const USAGE_CACHE_VERSION = 10;
+const RETAIN_HISTORY_FROM_VERSION = 1;
 
 const bucketsSchema = z.array(usageBucketSchema);
 
@@ -40,12 +41,14 @@ const salvagedEntrySchema = z.object({ buckets: bucketsSchema }).transform((entr
 
 const salvagedCacheSchema = z
   .object({
+    version: z.number().catch(0),
     files: z.record(z.string(), salvagedEntrySchema.nullable().catch(null)).catch({}),
     carried: z.record(z.string(), bucketsSchema.nullable().catch(null)).catch({}),
     worktreeRepos: worktreeReposSchema.catch({}),
   })
-  .transform(({ files, carried, worktreeRepos }): UsageCache => {
-    const salvaged = [...Object.entries(carried), ...Object.entries(files)].flatMap(([path, buckets]) => (buckets === null ? [] : [[path, buckets] as const]));
+  .transform(({ version, files, carried, worktreeRepos }): UsageCache => {
+    if (version < RETAIN_HISTORY_FROM_VERSION) return { ...emptyUsageCache(), worktreeRepos };
+    const salvaged = [...Object.entries(files), ...Object.entries(carried)].flatMap(([path, buckets]) => (buckets === null ? [] : [[path, buckets] as const]));
     return { ...emptyUsageCache(), carried: Object.fromEntries(salvaged), worktreeRepos };
   });
 
@@ -58,8 +61,13 @@ export function emptyUsageCache(): UsageCache {
   return { version: USAGE_CACHE_VERSION, files: {}, carried: {}, worktreeRepos: {} };
 }
 
+function reportedBucketGroups(cache: UsageCache): UsageBucket[][] {
+  const active = Object.entries(cache.files).flatMap(([path, entry]) => (Object.hasOwn(cache.carried, path) ? [] : [entry.buckets]));
+  return [...active, ...Object.values(cache.carried)];
+}
+
 export function usageBucketsOf(cache: UsageCache): UsageBucket[] {
-  const buckets = [...Object.values(cache.files).flatMap((entry) => entry.buckets), ...Object.values(cache.carried).flat()];
+  const buckets = reportedBucketGroups(cache).flat();
   const parentPrefixes = new Map<string, Set<string>>();
   for (const { history } of buckets) {
     const parent = history?.forkedFrom;
