@@ -41,6 +41,21 @@ function skillBodyLine(timestamp: string) {
 }
 
 describe("отнесение строк расшифровки к накладным расходам беклога", () => {
+  it.each(["См. Беклог spa: текст", "Backlog status unavailable"])("упоминание в чужом Stop-хуке не относит ответ к беклогу: %s", (text) => {
+    const state = newTranscriptState();
+    attributeLine(hookFeedbackLine("2026-09-19T09:00:00Z", text), state);
+    expect(attributeLine(assistantLine("2026-09-19T09:00:01Z", "claude-opus-5", usage(100, 20)), state)).toEqual([]);
+  });
+
+  it("учитывает скилл с путём Windows", () => {
+    const state = newTranscriptState();
+    const line = skillBodyLine("2026-09-19T09:00:00Z");
+    line.message.content = line.message.content.replaceAll("/", "\\");
+    attributeLine(line, state);
+    const buckets = attributeLine(assistantLine("2026-09-19T09:00:01Z", "claude-opus-5", usage(100, 20)), state);
+    expect(buckets).toMatchObject([{ kind: "skill", tokens: { cacheWrite5m: expect.any(Number) } }]);
+  });
+
   it("ход хука открывается сообщением Stop hook feedback, оба ответа модели внутри — kind hook, ходов — один", () => {
     const state = newTranscriptState();
 

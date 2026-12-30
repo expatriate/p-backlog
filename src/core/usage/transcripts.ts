@@ -10,6 +10,8 @@ import type { TranscriptState, UsageBucket } from "../stats/cost/usage-state";
 import { attemptReportingFailure, EMPTY_FINGERPRINT, listDir, NEWLINE, readAt, readFileAt, statOrNull, withFile } from "../store/fs-utils";
 import { parseJson } from "../store/json-file";
 import type { UsageCache, UsageCacheEntry } from "./usage-cache";
+import { partition } from "../collections";
+import { MINUTE_MS } from "../model/dates";
 import { retainedSince } from "../model/history-window";
 
 export type TranscriptFile = { path: string; size: number; mtimeMs: number; codex?: true };
@@ -25,7 +27,7 @@ export type ScanTranscriptsInput = {
 export type ScanTranscriptsResult = { cache: UsageCache; bytesRead: number; bytesLeft: number; filesDone: number; prunedBuckets: number };
 
 const FINGERPRINT_BYTES = 256;
-const ABANDONED_LINE_MS = 10 * 60 * 1000;
+const ABANDONED_LINE_MS = 10 * MINUTE_MS;
 const COUNTED_LINE_MARKERS = ['"type":"assistant"', '"type":"user"'];
 
 export async function listTranscripts(claudeProjectsDir: string): Promise<TranscriptFile[]> {
@@ -76,7 +78,12 @@ export async function scanTranscripts({ files, cache, byteBudget, now, onUnreada
   let remainingBudget = byteBudget;
   const listedFiles: Record<string, UsageCacheEntry> = {};
 
-  for (const file of files) {
+  const [unfinished, remaining] = partition(files, ({ path }) => {
+    const previous = cache.files[path];
+    return previous !== undefined && previous.size > previous.offset;
+  });
+
+  for (const file of [...unfinished, ...remaining]) {
     const read = () => scanFile(file, cache.files[file.path], remainingBudget, { longestReadableLine: byteBudget, now });
     const result = onUnreadable === undefined ? await read() : await attemptReportingFailure(file.path, read, onUnreadable);
     if (result !== null) {

@@ -25,7 +25,9 @@ export type CostInput = {
   scan: ScanProgress;
 };
 
-type UsageInPeriod = { buckets: UsageBucket[]; runs: CliRun[] };
+type PricedBucket = Pick<UsageBucket, "model" | "kind" | "hookTurns"> & { cost: number | null; tokens: number };
+
+type UsageInPeriod = { buckets: PricedBucket[]; runs: CliRun[] };
 
 type Timed<T> = { item: T; at: number };
 
@@ -35,7 +37,7 @@ export function costReport({ buckets, runs, projectOf, projectId, now, scan }: C
     timed(buckets, (bucket) => bucket.slot),
     projectId,
     projectOfTimed,
-  );
+  ).map(({ item, at }) => ({ item: priced(item), at }));
   const timedRuns = filterByProject(
     timed(
       runs.filter((run) => run.command !== SERVE_COMMAND_NAME),
@@ -67,24 +69,21 @@ function itemsWithin<T>(timedItems: readonly Timed<T>[], period: Period): T[] {
   return timedItems.filter(({ at }) => period.contains(at)).map(({ item }) => item);
 }
 
-function tokensTotalOf(buckets: readonly UsageBucket[]): number {
-  return sum(buckets.map((bucket) => totalTokens(bucket.tokens)));
+function priced({ model, kind, hookTurns, tokens }: UsageBucket): PricedBucket {
+  return { model, kind, hookTurns, tokens: totalTokens(tokens), cost: costOf(model, tokens) };
 }
 
-function costOfBuckets(buckets: readonly UsageBucket[]): number | null {
+function tokensTotalOf(buckets: readonly PricedBucket[]): number {
+  return sum(buckets.map((bucket) => bucket.tokens));
+}
+
+function costOfBuckets(buckets: readonly PricedBucket[]): number | null {
   if (tokensTotalOf(buckets) === 0) return 0;
-  const priced = buckets.flatMap((bucket) => {
-    const cost = costOf(bucket.model, bucket.tokens);
-    return cost === null ? [] : [{ cost, tokens: totalTokens(bucket.tokens) }];
-  });
-  return sum(priced.map((entry) => entry.tokens)) === 0 ? null : sum(priced.map((entry) => entry.cost));
+  const priced = buckets.filter((bucket) => bucket.cost !== null);
+  return tokensTotalOf(priced) === 0 ? null : sum(priced.map((bucket) => bucket.cost ?? 0));
 }
 
-function hasUnpricedTokens(buckets: readonly UsageBucket[]): boolean {
-  return buckets.some((bucket) => totalTokens(bucket.tokens) > 0 && costOf(bucket.model, bucket.tokens) === null);
-}
-
-function sinceOf(timedBuckets: readonly Timed<UsageBucket>[], period: Period): string | null {
+function sinceOf(timedBuckets: readonly Timed<PricedBucket>[], period: Period): string | null {
   const earliest = smallest(timedBuckets.map(({ at }) => at).filter((at) => period.contains(at)));
   return earliest === null ? null : formatLocalDay(new Date(earliest));
 }
@@ -105,13 +104,13 @@ function costNumbers({ buckets, runs }: UsageInPeriod): CostNumbers {
     hookTokens: tokensTotalOf(hookBuckets),
     cliTokens: tokensTotalOf(cliBuckets),
     cost: costOfBuckets(buckets),
-    hasUnpricedTokens: hasUnpricedTokens(buckets),
+    hasUnpricedTokens: buckets.some((bucket) => bucket.tokens > 0 && bucket.cost === null),
     hookTurns: sum(buckets.map((bucket) => bucket.hookTurns)),
     ...runCounts(runs),
   };
 }
 
-function modelsOf(buckets: readonly UsageBucket[]): CostModel[] {
+function modelsOf(buckets: readonly PricedBucket[]): CostModel[] {
   return [...groupBy(buckets, (bucket) => modelRowKey(bucket.model)).entries()]
     .map(([key, modelBuckets]) => ({ ...splitFastModel(key), tokens: tokensTotalOf(modelBuckets), cost: costOfBuckets(modelBuckets) }))
     .filter((row) => row.tokens > 0)

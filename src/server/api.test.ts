@@ -1,3 +1,5 @@
+import { Hono } from "hono";
+import { allowLocalHostsOnly, localHosts } from "./guards";
 import { getEventListeners } from "node:events";
 import { mkdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -395,11 +397,22 @@ describe("неизвестный адрес API", () => {
 });
 
 describe("защита локального API", () => {
-  it("отклоняет не-JSON тело", async () => {
+  it("на порту 80 принимает локальный адрес с портом и без него, отвергает чужой порт", async () => {
+    const app = new Hono().use(allowLocalHostsOnly(localHosts(80), async () => "ru")).get("/", (c) => c.text("ok"));
+    expect((await app.request("http://127.0.0.1:80/")).status).toBe(200);
+    expect((await app.request("http://localhost/")).status).toBe(200);
+    expect((await app.request("http://localhost:81/")).status).toBe(403);
+  });
+
+  it.each([
+    ["text/plain", 415],
+    ["application/jsonx", 415],
+    ["Application/JSON; charset=utf-8", 400],
+  ])("проверяет тип тела до разбора JSON для %s", async (contentType, status) => {
     const backlog = await makeTestApp(SAMPLE_FILES);
 
-    const plain = await backlog.request("/api/tasks/SPA-1", { method: "PATCH", body: "status=done" });
-    expect(plain.status).toBe(415);
+    const response = await backlog.request("/api/tasks/SPA-1", { method: "PATCH", body: "status=done", headers: { "content-type": contentType } });
+    expect(response.status).toBe(status);
   });
 
   it.each([

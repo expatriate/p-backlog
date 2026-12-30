@@ -133,6 +133,7 @@ export type ProjectLookupAt = (at: number) => ProjectLookup;
 type OwnerLookup = { since: number; lookup: ProjectLookup };
 
 export async function lookupProjectForRecordedDir(known: KnownProjects, dir: string, { lookupRepoRoot, worktreeRepos }: RecordedRepos, context: RepoContext): Promise<ProjectLookupAt> {
+  if (!isAbsolute(dir)) return () => ({ broken: [] });
   const leniently: LookupContext = { ...context, canonicalize: realpathThroughExistingAncestor };
   const live = await lookupLiveProject(known, dir, lookupRepoRoot, leniently);
   const owners = recordedOwnersOf(known, dir, worktreeRepos, leniently);

@@ -119,7 +119,7 @@ function attributeMetaText(text: string, state: TranscriptState, context: LineCo
     state.hookOpen = true;
     return [{ ...context, model: state.lastModel ?? UNKNOWN_MODEL, kind: "hook", tokens: ZERO_TOKENS, hookTurns: 1 }];
   }
-  if (!state.hookOpen && text.startsWith(SKILL_PREAMBLE) && text.includes(BACKLOG_SKILL_PATH)) {
+  if (!state.hookOpen && text.startsWith(SKILL_PREAMBLE) && text.replaceAll("\\", "/").includes(BACKLOG_SKILL_PATH)) {
     state.pendingEstimates.push({ kind: "skill", chars: text.length, ...context });
   }
   return [];

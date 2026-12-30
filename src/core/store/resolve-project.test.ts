@@ -101,6 +101,14 @@ describe("lookupProjectForDir", () => {
     expect(projectForDir([project("spa", [join(home, "spa")])], neighbour, contextIn(home))).toBeUndefined();
   });
 
+  it.each(["", ".", "src"])("запись с cwd %j не приписывается проекту сервера", async (cwd) => {
+    const context = contextIn(await makeTempDir());
+    const known = { projects: [project("server", [process.cwd()])], errors: [] };
+    const owner = await lookupProjectForRecordedDir(known, cwd, { lookupRepoRoot: cachedRepoRoots(context), worktreeRepos: {} }, context);
+
+    expect("project" in owner(Date.now())).toBe(false);
+  });
+
   it.each([[""], ["."], ["src"]])("относительный путь %j в repos не покрывает каталог, из которого запущен процесс", async (repo) => {
     const context = contextIn(await makeTempDir());
     const known = { projects: [project("relative", [repo])], errors: [] };

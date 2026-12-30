@@ -172,6 +172,26 @@ describe("startServer", () => {
     await Promise.allSettled([events.body?.cancel()]);
   });
 
+  it("при остановке отключает клиента, который не закончил отправку тела", async () => {
+    const home = await makeTempDir();
+    const server = await startServer({ ...QUIET_HOST, root: join(home, "backlog"), port: 0, home, env: {} });
+    const arrived = requestArrived("PATCH");
+    const client = connect(server.port, "127.0.0.1");
+    client.write(`PATCH /api/tasks/SPA-1 HTTP/1.1\r\nHost: localhost:${server.port}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{`);
+    await arrived;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const stopped = server.close();
+      await stoppedListening(server.port);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await stopped;
+      await vi.waitFor(() => expect(client.destroyed).toBe(true));
+    } finally {
+      client.destroy();
+      vi.useRealTimers();
+    }
+  });
+
   it("дожидается правки, пришедшей до остановки, и не ждёт таймаута keep-alive после её ответа", async () => {
     const home = await makeTempDir();
     const root = join(home, "backlog");

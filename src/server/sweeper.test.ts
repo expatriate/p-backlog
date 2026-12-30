@@ -18,51 +18,56 @@ describe("startSweeper", () => {
     const reports: SweepReport[] = [
       { ...EMPTY_REPORT, deleted: ["SPA-1", "SPA-4"] },
       { ...EMPTY_REPORT, conflicts: ["SPA-2"] },
+      { ...EMPTY_REPORT, deleted: ["SPA-5"] },
     ];
-    const sweep = vi.fn(async () => reports.shift() ?? EMPTY_REPORT);
-    const log = vi.fn();
-    const warn = vi.fn();
-
-    const stop = startSweeper({ maintain: sweep, intervalMs: 1000, log, warn, messages: inRussian });
+    const lines: string[] = [];
+    const stop = startSweeper({ maintain: async () => reports.shift() ?? EMPTY_REPORT, intervalMs: 1000, log: (line) => lines.push(line), warn: vi.fn(), messages: inRussian });
     await vi.advanceTimersByTimeAsync(0);
-    expect(sweep).toHaveBeenCalledTimes(1);
-    expect(log).toHaveBeenCalledWith("Удалены закрытые задачи: SPA-1, SPA-4");
+    expect(lines).toEqual(["Удалены закрытые задачи: SPA-1, SPA-4"]);
 
     await vi.advanceTimersByTimeAsync(1000);
-    expect(sweep).toHaveBeenCalledTimes(2);
-    expect(log).toHaveBeenLastCalledWith("Задачи менялись во время прохода, повторю при следующем: SPA-2");
-
+    expect(lines.at(-1)).toBe("Задачи менялись во время прохода, повторю при следующем: SPA-2");
     await stop();
     await vi.advanceTimersByTimeAsync(5000);
-    expect(sweep).toHaveBeenCalledTimes(2);
+    expect(lines).toHaveLength(2);
+  });
+
+  it("пока проход не закончился, следующий не запускается и stop ждёт итог", async () => {
+    useFakeClock();
+    const pending = Promise.withResolvers<SweepReport>();
+    const lines: string[] = [];
+    const stop = startSweeper({ maintain: () => pending.promise, intervalMs: 1000, log: (line) => lines.push(line), warn: vi.fn(), messages: inRussian });
+    await vi.advanceTimersByTimeAsync(2500);
+    const stopped = stop().then(() => lines.push("остановлен"));
+    await vi.advanceTimersByTimeAsync(0);
+    pending.resolve({ ...EMPTY_REPORT, deleted: ["SPA-4"] });
+    await stopped;
+
+    expect(lines).toEqual(["Удалены закрытые задачи: SPA-4", "остановлен"]);
   });
 
   it("ошибка прохода попадает в лог и не останавливает следующие", async () => {
     useFakeClock();
-    const sweep = vi.fn().mockRejectedValueOnce(new Error("EACCES")).mockResolvedValue(EMPTY_REPORT);
-    const log = vi.fn();
-    const warn = vi.fn();
+    const sweep = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("EACCES"))
+      .mockResolvedValue({ ...EMPTY_REPORT, deleted: ["SPA-1"] });
+    const lines: string[] = [];
+    const record = (line: string) => lines.push(line);
 
-    const stop = startSweeper({ maintain: sweep, intervalMs: 1000, log, warn, messages: inRussian });
+    const stop = startSweeper({ maintain: sweep, intervalMs: 1000, log: record, warn: record, messages: inRussian });
     await vi.advanceTimersByTimeAsync(1000);
     await stop();
 
-    expect(warn).toHaveBeenCalledWith("EACCES");
-    expect(log).not.toHaveBeenCalled();
-    expect(sweep).toHaveBeenCalledTimes(2);
+    expect(lines).toEqual(["EACCES", "Удалены закрытые задачи: SPA-1"]);
   });
 
-  it("сбой чтения сообщений не роняет сервер: проход выполнен, причина — в лог", async () => {
+  it("сбой чтения сообщений не роняет сервер, причина попадает в лог", async () => {
     useFakeClock();
-    const sweep = vi.fn(async () => EMPTY_REPORT);
-    const warn = vi.fn();
-
-    const stop = startSweeper({ maintain: sweep, intervalMs: 1000, log: vi.fn(), warn, messages: () => Promise.reject(new Error("EACCES")) });
-    await vi.advanceTimersByTimeAsync(0);
-
-    await expect(stop()).resolves.toBeUndefined();
-    expect(sweep).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith("EACCES");
+    const warnings: string[] = [];
+    const stop = startSweeper({ maintain: async () => EMPTY_REPORT, intervalMs: 1000, log: vi.fn(), warn: (line) => warnings.push(line), messages: () => Promise.reject(new Error("EACCES")) });
+    await stop();
+    expect(warnings).toEqual(["EACCES"]);
   });
 
   it("каждая непустая часть итога — отдельной строкой лога", async () => {

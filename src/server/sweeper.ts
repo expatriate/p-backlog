@@ -12,19 +12,23 @@ export type SweeperOptions = {
 };
 
 export function startSweeper({ maintain, intervalMs, log, warn, messages }: SweeperOptions): () => Promise<void> {
-  let current = Promise.resolve();
+  let current: Promise<void> | undefined;
   const run = async () => {
     const report = await maintain();
     if (report !== null) logReport(report, await messages(), log);
   };
   const trigger = () => {
-    current = run().catch((error: unknown) => warn(errorText(error)));
+    current ??= run()
+      .catch((error: unknown) => warn(errorText(error)))
+      .finally(() => {
+        current = undefined;
+      });
   };
   trigger();
   const timer = setInterval(trigger, intervalMs);
   return () => {
     clearInterval(timer);
-    return current;
+    return current ?? Promise.resolve();
   };
 }
 

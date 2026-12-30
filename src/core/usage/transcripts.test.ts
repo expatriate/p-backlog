@@ -271,6 +271,33 @@ describe("чтение расшифровок по частям", () => {
     expect(Object.values(cache.files)[0]?.offset).toBe(file.size);
   });
 
+  it.each([398, 798])("дочитывает строку из %i байт при постоянной записи в предыдущий файл", async (size) => {
+    const root = await makeTempDir();
+    const active = join(root, "active.jsonl");
+    const file = await transcriptFile(join(root, "blocked.jsonl"), "x".repeat(size - 1) + "\n");
+    let cache = emptyUsageCache();
+    for (let pass = 0; pass < 4; pass++) {
+      await appendFile(active, "{}\n");
+      cache = (await scanTranscripts({ files: [await listed(active), file], cache, byteBudget: 400, now: NOW })).cache;
+    }
+    expect(cache.files[file.path]?.offset).toBe(size);
+  });
+
+  it("дочитывает расшифровку за длинной строкой, даже когда предыдущий файл постоянно дописывается", async () => {
+    const root = await makeTempDir();
+    const active = join(root, "active.jsonl");
+    const timestamp = NOW.toISOString();
+    const file = await transcriptFile(join(root, "large.jsonl"), jsonl(["x".repeat(900), hookFeedbackLine(timestamp), assistantLine(timestamp, "claude-sonnet-5", { input: 7, output: 3 })]));
+    let cache = emptyUsageCache();
+    for (let pass = 0; pass < 6; pass++) {
+      await appendFile(active, "{}\n");
+      const result = await scanTranscripts({ files: [await listed(active), file], cache, byteBudget: 400, now: NOW });
+      expect(result.bytesRead).toBeLessThanOrEqual(400);
+      cache = result.cache;
+    }
+    expect(totalTokens(cache.files)).toBe(10);
+  });
+
   it("файл перезаписан с тем же размером — читается заново, старый вклад не остаётся", async () => {
     const root = await makeTempDir();
     const path = join(root, "session.jsonl");

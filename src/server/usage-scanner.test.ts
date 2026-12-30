@@ -1,4 +1,4 @@
-import { appendFile, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -322,32 +322,45 @@ describe("createUsageScanner", () => {
     expect(cache.files[path]?.buckets).toEqual([]);
   });
 
+  it("не перезаписывает кэш при повторном чтении незаконченной строки", async () => {
+    const root = await makeTempDir();
+    const claudeProjectsDir = await makeTempDir();
+    await writeFiles(claudeProjectsDir, { "proj/a.jsonl": '{}\n{"type":' });
+    const scanner = scannerOf({ root, claudeProjectsDir, now: () => new Date("2026-09-19T09:00:00Z") });
+    await scanner.scanOnce();
+    const path = join(root, ".usage-cache.json");
+    await utimes(path, 1, 1);
+    await appendFile(join(claudeProjectsDir, "proj/a.jsonl"), '"user"');
+
+    await scanner.scanOnce();
+
+    expect((await stat(path)).mtimeMs).toBe(1000);
+  });
+
   it("упавший проход не оставляет сканер в догоняющем режиме", async () => {
     const root = await makeTempDir();
     const transcriptsDir = await makeTempDir();
     const line = JSON.stringify({ type: "assistant", timestamp: "2026-09-19T09:00:00.000Z", cwd: "/x", message: { model: "claude-opus-5", usage: { input_tokens: 1, output_tokens: 1 } } });
-    await writeFiles(transcriptsDir, { "proj/a.jsonl": `${line}\n`, "proj/b.jsonl": `${line}\n` });
-    const failures: string[] = [];
+    await writeFiles(transcriptsDir, { "proj/a.jsonl": `${line}\n`, "proj/b.jsonl": `${line}\n`, "proj/c.jsonl": `${line}\n` });
+    const failed = Promise.withResolvers<string>();
     vi.useFakeTimers({ toFake: ["setTimeout"] });
-    const schedule = vi.spyOn(globalThis, "setTimeout");
     onTestFinished(() => {
       vi.useRealTimers();
     });
-    const delays = () => schedule.mock.calls.map(([, delay]) => delay);
-    const scanner = scannerOf({ root, claudeProjectsDir: transcriptsDir, byteBudget: line.length + 1, intervalMs: 60_000 }, (failure) => failures.push(failure));
+    const scanner = scannerOf({ root, claudeProjectsDir: transcriptsDir, byteBudget: line.length + 1, intervalMs: 60_000 }, failed.resolve);
 
     scanner.start();
     await scanner.scanOnce();
 
-    expect(delays().at(-1)).toBe(CATCH_UP_DELAY_MS);
+    expect(scanner.snapshot().scan.filesDone).toBe(1);
 
     await rm(root, { recursive: true });
     await writeFile(root, "");
     await vi.advanceTimersByTimeAsync(CATCH_UP_DELAY_MS);
-    await scanner.scanOnce();
+    await expect(failed.promise).resolves.toContain(root);
+    await vi.advanceTimersByTimeAsync(CATCH_UP_DELAY_MS);
     await scanner.stop();
 
-    expect(failures).toHaveLength(1);
-    expect(delays().at(-1)).toBe(60_000);
+    expect(scanner.snapshot().scan.filesDone).toBe(2);
   });
 });

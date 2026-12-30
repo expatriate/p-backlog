@@ -70,11 +70,12 @@ export function createUsageScanner({ root, claudeProjectsDir, codexHome, byteBud
     const result = await scanTranscripts({ files, cache: current, byteBudget, now: moment, onUnreadable: reportPathError });
     const added = await newOutsideOwners(result.cache);
     const next = added.length === 0 ? result.cache : { ...result.cache, worktreeRepos: withNewOwners(result.cache.worktreeRepos, added, now()) };
-    if (cacheChanged(cache ?? initialCache, next)) revision += 1;
+    const changed = cacheChanged(current, next);
+    if (changed || (cache === null && cacheChanged(initialCache, next))) revision += 1;
     cache = next;
     setScan({ listed: true, filesTotal: files.length, filesDone: result.filesDone, bytesLeft: result.bytesLeft });
-    if (result.bytesRead > 0 || result.prunedBuckets > 0 || added.length > 0) await writeUsageCache(root, next, reportPathError);
-    return result.bytesRead >= byteBudget ? "budget-spent" : "settled";
+    if (changed) await writeUsageCache(root, next, reportPathError);
+    return changed && result.bytesLeft > 0 && result.bytesRead >= byteBudget ? "budget-spent" : "settled";
   };
 
   const scanOnce = (): Promise<PassEnd> => {
@@ -181,7 +182,7 @@ function cacheChanged(previous: UsageCache, next: UsageCache): boolean {
 
 function entryChanged(previous: UsageCacheEntry | undefined, next: UsageCacheEntry | undefined): boolean {
   if (previous === undefined || next === undefined) return previous !== next;
-  return previous.size !== next.size || previous.offset !== next.offset || previous.fingerprint !== next.fingerprint || !isDeepStrictEqual(previous.buckets, next.buckets);
+  return previous.offset !== next.offset || previous.fingerprint !== next.fingerprint || !isDeepStrictEqual(previous.buckets, next.buckets);
 }
 
 function progressBefore(files: readonly TranscriptFile[], cache: UsageCache): ScanProgress {

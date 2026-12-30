@@ -4,7 +4,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { claudeProjectsDir } from "../core/claude-dir";
-import { HOUR_MS } from "../core/model/dates";
+import { HOUR_MS, SECOND_MS } from "../core/model/dates";
 import { errorText, oncePerKey } from "../core/errors";
 import type { Language } from "../core/i18n/language";
 import { coreMessages } from "../core/messages";
@@ -25,6 +25,7 @@ import { warmStats } from "./stats-warmup";
 import { startSweeper } from "./sweeper";
 import { createUsageScanner, type UsageScanner } from "./usage-scanner";
 
+const SHUTDOWN_GRACE_MS = 10 * SECOND_MS;
 const SWEEP_INTERVAL_MS = HOUR_MS;
 const STOP_SIGNALS: readonly NodeJS.Signals[] = ["SIGTERM", "SIGINT", "SIGHUP"];
 
@@ -133,7 +134,16 @@ function dropIdleWhenClosing(server: HttpServer): void {
 }
 
 function closeServer(server: HttpServer): Promise<void> {
-  return new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      if ("closeAllConnections" in server) server.closeAllConnections();
+    }, SHUTDOWN_GRACE_MS);
+    server.close((error) => {
+      clearTimeout(timeout);
+      if (error) reject(error);
+      else resolve();
+    });
+  });
 }
 
 function startBackground({ usage, memory, maintain, messages, log, warn }: BackgroundJobs): () => Promise<void> {
