@@ -41,6 +41,7 @@
     "dist/orca-tasks",
     "skill",
     "plugins/orca/README.md",
+    "plugins/orca/orca-pages.json",
     "plugins/orca/orca-plugin.json",
     "plugins/orca/panel.tsx",
     "plugins/orca/worker.mjs",
