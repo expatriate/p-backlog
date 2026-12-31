@@ -125,6 +125,8 @@ Git-репозиторий и выберите **Беклог** справа. И
 
 [Установка и решение проблем](plugins/orca/README.md)
 
+В сборках Orca с [PR #75151](https://github.com/stablyai/orca/pull/75151) тот же плагин добавляет [страницу в левом меню](plugins/orca/README.md#страница-в-левом-меню).
+
 Отдельный [источник для Tasks](plugins/orca/README.md#источник-для-tasks) требует сборку Orca с [PR #26282](https://github.com/stablyai/orca/pull/26282).
 
 ## Где лежат задачи

@@ -125,6 +125,8 @@ Set the backlog directory and local web port (default 4317) in the plugin settin
 
 [Setup and troubleshooting in Russian](plugins/orca/README.md)
 
+Orca builds with [PR #75151](https://github.com/stablyai/orca/pull/75151) can also open the backlog from the left app rail using the same plugin.
+
 A separate [Tasks source preview](plugins/orca/README.md#источник-для-tasks) requires an Orca build with [PR #26282](https://github.com/stablyai/orca/pull/26282).
 
 ## Where tasks live

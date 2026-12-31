@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.14.31
+
+- Add a backlog page to the left app rail in Orca builds with [PR #75151](https://github.com/stablyai/orca/pull/75151). The right sidebar panel stays available.
+
 ## 0.14.30
 
 - Keep edits made while a task is saving. Warn if the checklist context changed before a queued update.

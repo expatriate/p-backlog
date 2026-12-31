@@ -271,18 +271,24 @@ describe("Orca Tasks из tarball", () => {
 });
 
 describe("путь нового пользователя из tarball", () => {
-  it("установленный пакет содержит манифест Orca и файлы, которые он загружает", async () => {
-    const pluginDir = join(packageDir, "plugins", "orca");
-    const manifest = JSON.parse(await readFile(join(pluginDir, "orca-plugin.json"), "utf8")) as {
+  it("из установленного пакета доступны правая панель и отдельная страница Orca без конфликта идентификаторов", async () => {
+    const readPluginFile = (file: string) => readFile(join(packageDir, "plugins", "orca", file), "utf8");
+    type View = { id: string; entry: string; ui: string };
+    const manifest = JSON.parse(await readPluginFile("orca-plugin.json")) as {
       main: string;
-      contributes: { panels: { entry: string }[] };
+      contributes: { panels: View[] };
     };
-
-    expect(manifest.main).toBeTruthy();
-    expect(manifest.contributes.panels.length).toBeGreaterThan(0);
-    for (const entry of [manifest.main, ...manifest.contributes.panels.map((panel) => panel.entry)]) {
-      expect((await readFile(join(pluginDir, entry), "utf8")).trim()).not.toBe("");
+    const { pages } = JSON.parse(await readPluginFile("orca-pages.json")) as { pages: View[] };
+    const { panels } = manifest.contributes;
+    expect(panels.length).toBeGreaterThan(0);
+    expect(pages.length).toBeGreaterThan(0);
+    const views = [...panels, ...pages];
+    expect(new Set(views.map(({ id }) => id)).size).toBe(views.length);
+    for (const { entry, ui } of views) {
+      expect(ui).toBe("components");
+      expect((await readPluginFile(entry)).trim()).not.toBe("");
     }
+    expect((await readPluginFile(manifest.main)).trim()).not.toBe("");
   });
 
   it("поставляет веб-клиент без отладочного React", async () => {

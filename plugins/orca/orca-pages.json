@@ -1,0 +1,12 @@
+{
+  "pages": [
+    {
+      "id": "backlog-page",
+      "title": "Беклог",
+      "icon": "layers",
+      "entry": "panel.tsx",
+      "ui": "components",
+      "workspaceList": "keep"
+    }
+  ]
+}
